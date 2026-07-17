@@ -212,16 +212,74 @@ Python wins every criterion about *who writes the code* and loses every
 criterion about *being the code's runtime inside an editor*. The two-tier
 answer takes both wins.
 
-### Recommendation
+### Second pass: sharpened criteria
 
-**s7 if the soul wins; LuaJIT+Fennel if the ecosystem wins.** The tiebreaker
-is what Kmacs should *feel* like. If the fantasy is "Kakoune with Emacs's
-soul," Scheme is the soul, and s7 is the best-engineered way to embed one in
-C++. The async gap is closable: the core needs one event loop anyway (LSP, AI
-streaming), and exposing it to Scheme via continuations/callbacks is a solved
-pattern.
+Design decisions made after the first survey change the rankings:
 
-Working default until overturned: **s7 Scheme**.
+1. **Capabilities-as-injected-world (§4.6).** The question is no longer "can
+   it be sandboxed?" but "is the extension's world *only what the core
+   injects*?" Promotes languages with no ambient stdlib authority.
+2. **One event loop (§4.5, §6.3).** The core owns the loop; the interpreter
+   must yield into it cheaply. Languages bringing their own loop are a
+   liability — the two-loops problem killed Python.
+3. **The two-tier story deletes "ecosystem" as a Tier-A criterion** —
+   ecosystem access comes from Tier B in any language. It also weakens
+   LLM-fluency pressure, since agents can write Tier B plugins in Python.
+
+Re-scored:
+
+| Candidate | Live/late-bound | Embed in C++ | Async, one loop | Injected-world capabilities | LLM fluency |
+|---|---|---|---|---|---|
+| **s7** | excellent | excellent (one C file) | build on continuations | excellent | decent |
+| **Janet** | good | excellent (amalgamated C) | **excellent — fibers, loop-agnostic** | excellent | weak |
+| **LuaJIT + Fennel** | partial | excellent, proven | good (coroutines) | excellent (env whitelisting idiomatic) | excellent |
+| **QuickJS-ng** | partial | good | good (job queue pumps into host loop) | good — bare QuickJS has no ambient I/O | excellent |
+| **Tcl** | very good | excellent (born for this) | good (notifier integrates) | **excellent — safe interps built in** | weak-ish |
+| **Chibi-Scheme** | good | good | build it | excellent | decent |
+| **ECL (CL)** | the most Emacs | heavy | poor | poor (whole CL image) | good |
+
+What moved:
+
+- **Janet is the big riser.** Fibers are exactly the "interpreter yields into
+  the core loop" shape needed — no second loop, cooperative by construction —
+  and the single-file embed matches s7. Under current criteria Janet arguably
+  beats s7 on paper; its losses are the soft ones (niche → weak LLM fluency,
+  smaller macro tradition, less soul).
+- **Tcl enters, half-seriously.** It was literally designed as an embeddable
+  extension language for C tools (Ousterhout, 1988), everything-is-a-command
+  mirrors Kakoune's command language, and **safe interpreters are a shipping
+  capability model** — required reading for the §4.6 design even if not
+  picked. Loses on string-based (not structural) code-as-data, performance,
+  and fluency.
+- **QuickJS quietly improved:** bare QuickJS has no filesystem, network, or
+  timers — the world genuinely is what the core injects — and quickjs-ng
+  handles maintenance. Still fails the Emacs property (no macros, module
+  bindings resist live redefinition); strongest non-lisp candidate.
+- **Lua holds third — the documented pragmatic fallback.** Neovim proves it
+  at editor scale, but Neovim's bar was "better than vimscript," not the
+  Emacs property: Lua has no images, no structural code-as-data, and advice
+  only works where call sites go through a patchable table. Fennel narrows
+  the macro gap. Environment whitelisting makes capabilities natural — a
+  discipline Neovim itself never applies (plugins get full ambient `os`/`io`).
+- **ECL is out for Tier A** — the most Emacs soul in the field, but a whole
+  CL image flunks injected-world capabilities and the embedding weight
+  contradicts the Kakoune lineage. Phase-2 inspiration (lem) and Tier B.
+  **Chibi** remains "s7 with a cleaner standard, slower" — the fallback if
+  s7's quirks bite. **Steel** stays parked as the phase-2/Rust candidate.
+
+### Recommendation and decision procedure
+
+A two-horse race: **s7 vs Janet — soul versus async.** Phase 0 is the exact
+experiment that decides it: the external daemon is all async plumbing (socket
+I/O, event streams, driving kak) — Janet's home turf and s7's weakest flank.
+
+**Decision procedure: build the phase-0 daemon twice, once in s7 and once in
+Janet** (a few hundred lines each). The winner is the one that makes the
+async layer feel effortless *while still feeling like the language to live
+in*. LuaJIT+Fennel is the documented pragmatic fallback if both lisps
+disappoint; QuickJS-ng behind it.
+
+Working default until the bake-off: **s7 Scheme**.
 
 ---
 
@@ -480,9 +538,8 @@ architecture deletes that failure mode:
 
 ## 7. Open questions
 
-- Final extension language call: s7 vs LuaJIT+Fennel (working default: s7).
-- Phase-0 daemon language — same as the eventual embedded language, so the
-  prototype extensions carry forward.
+- Final extension language call: decided by the phase-0 bake-off, s7 vs
+  Janet (working default: s7; fallback: LuaJIT+Fennel).
 - Persistent-rope buffer storage: adopt in the phase-1 fork, or defer to
   phase 2 and approximate proposal states another way?
 - Capability model granularity (per-command? per-buffer? per-project?).
