@@ -212,6 +212,49 @@ Python wins every criterion about *who writes the code* and loses every
 criterion about *being the code's runtime inside an editor*. The two-tier
 answer takes both wins.
 
+### Why the embedded tier can't be replaced by a fatter API
+
+The symmetric question: if Tier B is language-agnostic, why not delete
+Tier A and just expand the editor's API until any language suffices? That
+experiment has been run — **stock Kakoune is exactly this design** (rich
+command/hook/option surface, `%sh{}` as universal FFI, deliberately no
+interpreter), and its result is this project's founding observation:
+Magit-class extensions never materialized, and kakoune-lsp is heroic and
+contorted. Four mechanisms, not one, break at the wire:
+
+1. **Call direction.** An API serves extension-calls-editor; it cannot
+   serve *editor-calls-extension synchronously on the hot path* —
+   completion filters per keystroke, indentation mid-edit, highlighters
+   inside the render pass, text objects during a selection operation.
+   Being part of the editor means being callable by it at editing-loop
+   speed, not just calling it.
+2. **Grain.** Magit renders via thousands of tiny buffer/keymap/property
+   calls. In-process that is free; over RPC it is either chatty jank or
+   mega-endpoints ("send me a UI description") — a worse display protocol,
+   not an extension mechanism.
+3. **The shared heap.** Packages composing with packages — advice,
+   cross-extension calls, shared state — requires cohabiting one live
+   image. External processes are silos, and live redefinition only means
+   something for code living in the editor's image; nobody can advise
+   another process's internals.
+4. **Consistency.** External extensions race buffer state (kakoune-lsp's
+   position-drift bugs); in-process synchronous calls see consistent
+   snapshots for free.
+
+The natural experiment with a clean readout: Neovim shipped msgpack-RPC
+remote plugins in any language (2014); by 2019 the ecosystem had voted for
+in-process Lua, and remote plugins are a footnote. And the phase-2 endgame
+— the editor's own upper layers written in the extension language — is
+definitionally impossible through an external API.
+
+The right framing, then, is not "real extensions plus a service hatch" but
+**one API at two grains**: the same primitives projected in-process for s7
+(fine-grained, synchronous, hot-path, composable) and over the wire for
+everything else (coarse-grained, async, any language — which is also
+exactly the projection agents need). Tier B is the better projection for
+heavy computation and ecosystem access; Tier A is the projection Kakoune
+proved you cannot skip.
+
 ### Second pass: sharpened criteria
 
 Design decisions made after the first survey change the rankings:
