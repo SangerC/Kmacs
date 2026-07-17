@@ -821,7 +821,69 @@ local prediction is a future problem, not a design input today.
 
 ---
 
-## 9. Open questions
+## 9. Worktrees and parallel agents
+
+Multi-agent development runs on git worktrees — one isolated checkout per
+agent — and a tool ecosystem has grown around managing them. This is a
+live §7-radar item: editors will retrofit worktree awareness badly in a
+few years, so Kmacs designs for it now.
+
+### 9.1 The unification: worktrees are buffer forks on disk
+
+A worktree is a filesystem-level fork of the repo the way a §4.4 proposal
+is an in-memory fork of a buffer and a branch is a repo-level fork. One
+concept, three persistence levels: **variant states of one logical file**.
+The design consequences:
+
+- **Buffer identity is (root, relative-path)** — a logical file that may
+  have N live variants — never a flat absolute path.
+- **Cross-variant diff/review/merge is one first-class operation**,
+  identical whether the variant lives in memory (agent proposal), on disk
+  (worktree), or in the repo (branch). Comparing three agents' takes on
+  one file across three worktrees is the same editor operation as
+  reviewing one agent's in-memory proposal.
+
+### 9.2 Working context is per-client
+
+Stock Kakoune has one global working directory per session (`:cd` is
+global) — poison for multi-worktree work and a textbook retrofit pain.
+In Kmacs each client, human or agent, binds to its own root/worktree.
+This composes with §4.6: **the worktree is the natural capability scope**
+— "agent A edits only under worktree A" is how worktrees are used today
+(isolation by convention), enforced by the editor instead of by hope.
+
+### 9.3 Disk is just another author
+
+With agents writing to disk in parallel, external file modification stops
+being exceptional, and the "file changed on disk — reload?" modal is
+exposed as a single-author-era assumption. External changes arrive as
+authored transactions ("disk/agent-X") through the same §8.1 rebase
+machinery as any concurrent author: attributable, reviewable, mergeable
+with unsaved local edits. The modal dies.
+
+### 9.4 Workspace providers, not worktree management
+
+Viewer-not-host: the editor never reimplements worktree lifecycle. It
+speaks to a **workspace provider** — plain git, or any of the dedicated
+worktree managers — the way it speaks to tmux: list/create/assign
+delegated out, state flowing back for display and navigation. The
+supervision dashboard (N worktrees, which agent is where, diff-vs-base at
+a glance) is a plugin over session + provider state: Magit-test material,
+not core.
+
+### 9.5 Open lean: session topology
+
+Per-worktree sessions (kak lineage, crash isolation, capability
+simplicity; supervision as cross-session tooling over the §7.3
+transport-agnostic protocol) versus one session spanning worktrees
+(shared authorship log, single supervision surface). Current lean:
+**session per worktree**, with §9.1's variant-aware buffer identity
+deliberately keeping the spanning option open. Phase-1 experience votes
+before this locks.
+
+---
+
+## 10. Open questions
 
 - ~~Final extension language call~~ — **decided: s7 Scheme**, via the
   phase-0 bake-off (§3 verdict; notes in `phase0/README.md`).
@@ -855,6 +917,11 @@ local prediction is a future problem, not a design input today.
   reject-only in v1?
 - Hook time budgets (§8.4): budget values, measurement points, and the
   demotion protocol for over-budget scheme hooks.
+- Session topology for worktrees (§9.5): per-worktree sessions vs one
+  spanning session — decided by phase-1 experience.
+- The workspace-provider interface (§9.4): the minimal
+  list/create/assign/status contract that both plain git and dedicated
+  worktree managers can satisfy.
 - Async scheduler priority lanes: how interactive vs batch/agent request
   classes are expressed and enforced (per-client priority? per-request
   tags?).
