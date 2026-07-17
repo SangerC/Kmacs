@@ -1,0 +1,18 @@
+all: build
+
+build:
+	$(MAKE) -C kakoune/src
+
+test: build
+	cd kakoune/test && LC_ALL=C.UTF-8 ./run
+	phase1/run.sh
+
+phase0-test:
+	$(MAKE) -C phase0
+	phase0/test/run.sh
+
+clean:
+	$(MAKE) -C kakoune/src clean
+	$(MAKE) -C phase0 clean
+
+.PHONY: all build test phase0-test clean

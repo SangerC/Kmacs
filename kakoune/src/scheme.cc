@@ -485,6 +485,68 @@ constexpr const char* bootstrap = R"scm(
            (loop (kak-await-line sid))))))
     sid))
 
+;; ---- workspace model (DESIGN §9.5) ---------------------------------------
+;; core knows the shape: an ordered set of roots, an opaque metadata map,
+;; an identity. Meaning (git, worktrees, layout) lives in providers.
+
+(define kmacs--workspace-roots ())
+(define kmacs--workspace-meta (make-hash-table))
+(define kmacs--workspace-meta-keys ())
+(define kmacs--workspace-id #f)
+
+(define (kak-workspace-id)
+  "(kak-workspace-id) workspace identity; defaults to the session name"
+  (or kmacs--workspace-id (kak-session)))
+
+(define (kak-workspace-set-id id)
+  "(kak-workspace-set-id id) set the workspace identity"
+  (set! kmacs--workspace-id id)
+  #t)
+
+(define (kak-workspace-roots)
+  "(kak-workspace-roots) ordered list of workspace root directories"
+  kmacs--workspace-roots)
+
+(define (kak-workspace-add-root path)
+  "(kak-workspace-add-root path) append a root directory to the workspace"
+  (unless (member path kmacs--workspace-roots)
+    (set! kmacs--workspace-roots (append kmacs--workspace-roots (list path))))
+  #t)
+
+(define (kak-workspace-meta-set key value)
+  "(kak-workspace-meta-set key value) set an opaque workspace metadata entry"
+  (unless (hash-table-ref kmacs--workspace-meta key)
+    (set! kmacs--workspace-meta-keys (append kmacs--workspace-meta-keys (list key))))
+  (hash-table-set! kmacs--workspace-meta key value)
+  #t)
+
+(define (kak-workspace-meta-get key)
+  "(kak-workspace-meta-get key) workspace metadata entry, or #f"
+  (hash-table-ref kmacs--workspace-meta key))
+
+(define (kak-workspace-meta-keys)
+  "(kak-workspace-meta-keys) all workspace metadata keys, in insertion order"
+  kmacs--workspace-meta-keys)
+
+;; longest-prefix root resolution (§9.1 buffer identity feeds on this)
+(define (kmacs--prefix? prefix s)
+  (and (<= (length prefix) (length s))
+       (string=? prefix (substring s 0 (length prefix)))
+       ;; boundary: exact match or the next char is a path separator
+       (or (= (length prefix) (length s))
+           (char=? (s (length prefix)) #\/))))
+
+(define (kak-root-of path)
+  "(kak-root-of path) the workspace root containing path (longest prefix), or #f"
+  (let loop ((roots kmacs--workspace-roots) (best #f))
+    (if (null? roots)
+        best
+        (loop (cdr roots)
+              (if (and (kmacs--prefix? (car roots) path)
+                       (or (not best) (> (length (car roots)) (length best))))
+                  (car roots)
+                  best)))))
+
 ;; ---- typed signatures: one source -> contracts, docs, tool schemas ------
 ;; DESIGN §3 (type the boundary) and §4.2 (one API, two consumers): each
 ;; FFI primitive declares a signature once; from it come runtime contract
@@ -661,11 +723,27 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-session-dir" "per-user directory holding session sockets and registry files" 'string #f)
 (kak-defsig "kak-mkdir" "create a directory (and parents); idempotent" 'boolean #f
   '("path" string "directory path"))
+(kak-defsig "kak-workspace-id" "workspace identity; defaults to the session name" 'string #f)
+(kak-defsig "kak-workspace-set-id" "set the workspace identity" 'boolean #f
+  '("id" string "workspace identity"))
+(kak-defsig "kak-workspace-roots" "ordered list of workspace root directories" 'list-of-string #f)
+(kak-defsig "kak-workspace-add-root" "append a root directory to the workspace" 'boolean #f
+  '("path" string "root directory"))
+(kak-defsig "kak-workspace-meta-set" "set an opaque workspace metadata entry" 'boolean #f
+  '("key" string "metadata key")
+  '("value" string "metadata value"))
+(kak-defsig "kak-workspace-meta-get" "workspace metadata entry, or #f" 'string #f
+  '("key" string "metadata key"))
+(kak-defsig "kak-workspace-meta-keys" "all workspace metadata keys, in insertion order" 'list-of-string #f)
+(kak-defsig "kak-root-of" "the workspace root containing path (longest prefix), or #f" 'string #f
+  '("path" string "file path to resolve"))
 
 (for-each kmacs--wrap-contract!
           '("kak-exec" "kak-replace-selections" "kak-option" "kak-show-location"
             "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"
-            "kak-workspace-announce" "kak-register" "kak-set-register" "kak-mkdir"))
+            "kak-workspace-announce" "kak-register" "kak-set-register" "kak-mkdir"
+            "kak-workspace-set-id" "kak-workspace-add-root" "kak-workspace-meta-set"
+            "kak-workspace-meta-get" "kak-root-of"))
 
 ;; the schema fetch channel for external harnesses, itself a scheme-defined
 ;; command: `echo "kmacs-tools <file>" | kak -p <session>` then read the file

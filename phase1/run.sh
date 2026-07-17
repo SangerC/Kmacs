@@ -147,6 +147,24 @@ assert 'kak_shared_reg_set' in names  # extension-declared sig projects too
 print('valid')" 2>&1)
 assert_eq "kmacs-tools wire fetch" "valid" "$wire_check"
 
+# 13. workspace model: roots, metadata, longest-prefix resolution
+echo 's7 %{(begin
+  (kak-workspace-set-id "task-1234")
+  (kak-workspace-add-root "/w/frontend")
+  (kak-workspace-add-root "/w/frontend/vendor")
+  (kak-workspace-add-root "/w/backend")
+  (kak-workspace-meta-set "ticket" "JIRA-42")
+  (call-with-output-file "'"$tmp"'/ws" (lambda (p)
+    (write (list (kak-workspace-id)
+                 (kak-root-of "/w/frontend/vendor/lib/a.ts")
+                 (kak-root-of "/w/frontends/evil.ts")
+                 (kak-root-of "/w/backend/app.py")
+                 (kak-workspace-meta-get "ticket")) p))))}' | "$kak" -p "$S"
+sleep 0.4
+assert_eq "workspace roots + metadata + longest-prefix resolution" \
+    '("task-1234" "/w/frontend/vendor" #f "/w/backend" "JIRA-42")' \
+    "$(cat "$tmp/ws" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

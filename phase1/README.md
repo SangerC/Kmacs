@@ -99,9 +99,17 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   core primitives. Per-session registers stay isolated by default; the
   system clipboard remains the OS-interop boundary.
 
+- **Workspace model** (DESIGN §9.5, core-knows-the-shape): identity
+  (`kak-workspace-id`/`-set-id`, defaulting to the session name),
+  ordered roots (`kak-workspace-roots`/`-add-root`), opaque metadata
+  (`kak-workspace-meta-set`/`-get`/`-keys`), and longest-prefix root
+  resolution with path-boundary correctness (`kak-root-of` — nested
+  roots win; `/w/frontends` does not match root `/w/frontend`). Git,
+  worktrees, and layout meaning stay in providers, per the design.
+
 ## Next
 
-In rough order: workspace model primitives (§9.5 roots + metadata);
-per-connection capability scoping; then the first stock scheme in the
-box (`git.scm`, pickers, the workspace switcher §9.6) toward the Magit
-test.
+In rough order: per-connection capability scoping; the workspace
+resolution provider chain (§9.5) as a stock extension (git fallback
+first); then the stock scheme toward the Magit test (`git.scm`,
+pickers, the workspace switcher §9.6).
