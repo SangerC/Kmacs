@@ -788,7 +788,30 @@ speech or braille renderer is just another client, and the headless test
 (§5) already guarantees nothing requires a visual terminal. Declared now so
 no future decision quietly assumes pixels.
 
-### 7.8 Big buffers set the data-structure bar
+### 7.8 TUI-first is safe — because the UI protocol carries the decision
+
+GUI vs TUI is a false dichotomy under this architecture. The core is
+UI-agnostic behind a **semantic UI protocol** (already required by §7.7:
+text, faces, roles, structure — never painted cells); the TUI is the
+first-class reference client, and a GUI is *just another client* someone
+can build later without touching core. This is the proven Neovim path —
+headless core + UI protocol yielded Neovide and a whole GUI ecosystem for
+free — and Kakoune's own JSON UI is the seed of it in our tree already.
+
+What staying TUI actually costs, honestly: proportional fonts and mixed
+type sizes (real for prose/org-style work, cosmetic for code); polished
+inline rich media; pixel-level rendering effects. Two mitigations narrow
+the gap from inside the terminal: modern terminal protocols (kitty
+graphics for inline images, kitty keyboard for full key fidelity — the
+ctrl-i/tab class of TUI pain is a solved protocol problem now), and the
+provider philosophy for the rest (an image/preview viewer is a provider
+pane, like everything else). The one loss that matters in the AI era —
+an agent handing back a screenshot or diagram to review — is covered by
+either path. Decision: **TUI-first forever, GUI-possible always**, and
+the only day-1 obligation is the one already made: nothing in core may
+assume a cell grid.
+
+### 7.9 Big buffers set the data-structure bar
 
 Editors die in 2 GB logs and minified single-line JS — unfixable later
 because naive buffer/highlight assumptions metastasize. The §4.4 persistent

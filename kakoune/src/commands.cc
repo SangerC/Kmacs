@@ -25,6 +25,7 @@
 #include "regex.hh"
 #include "register_manager.hh"
 #include "remote.hh"
+#include "scheme.hh"
 #include "shell_manager.hh"
 #include "string.hh"
 #include "user_interface.hh"
@@ -2780,6 +2781,8 @@ void register_commands()
     register_command(enter_user_mode_cmd);
     register_command(provide_module_cmd);
     register_command(require_module_cmd);
+
+    register_scheme_commands();
 }
 
 }

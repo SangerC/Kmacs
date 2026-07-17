@@ -44,6 +44,10 @@ sources := $(sort $(wildcard *.cc))
 objects := $(addprefix ., $(sources:.cc=$(suffix).o))
 deps := $(addprefix ., $(sources:.cc=$(suffix).d))
 
+# embedded s7 scheme interpreter (C, compiled separately from the C++ tree)
+objects += .s7$(suffix).o
+LIBS += -lm -ldl
+
 ifeq ($(static),yes)
     LDFLAGS += -static -pthread
 endif
@@ -102,6 +106,9 @@ kak$(suffix) : $(objects) .version.o
 
 .%$(suffix).o: %.cc
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MD -MP -MF $(addprefix ., $(<:.cc=$(suffix).d)) -c -o $@ $<
+
+.s7$(suffix).o: s7.c s7.h
+	$(CC) -O2 -g -DWITH_C_LOADER=0 -c -o $@ s7.c
 
 .version.o: .version.cc
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c -o $@ $<
