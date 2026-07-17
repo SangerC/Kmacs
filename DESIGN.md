@@ -267,6 +267,44 @@ What moved:
   **Chibi** remains "s7 with a cleaner standard, slower" — the fallback if
   s7's quirks bite. **Steel** stays parked as the phase-2/Rust candidate.
 
+### Static types and correctness feedback
+
+Strong static typing is attractive for agent-written code: a compiler is
+mechanical correctness feedback. The honest scorecard for the front-runners:
+**both are dynamically typed with no meaningful static-checking story.** s7
+is a pure (fast) interpreter — every error is a runtime error. Janet compiles
+to bytecode and `janet -k` gives a compile-only flycheck pass, but it catches
+only syntax and macro-expansion errors; there is no type checker.
+
+**Decision: liveness wins.** The live image gives agents a different — and
+in-editor, arguably stronger — correctness loop: a type checker says "this
+would be wrong if run"; a live system lets the agent run the form and inspect
+what actually happened, in the real session, in milliseconds, compounded by
+the diagnostics × authorship loop (§6.3). This is why agents write elisp
+respectably today: the REPL is the type checker. Static and behavioral
+feedback are complements; Kmacs bets on the behavioral side. The bet is
+hedged three ways:
+
+1. **Type the boundary, not the language.** Most agent errors happen at the
+   API boundary, and the MCP tool-schema projection (§4.2) already requires
+   machine-readable schemas for every FFI primitive. So each primitive gets
+   one typed signature as the source of truth, generating the MCP schema,
+   the docs, and runtime contract checks with structured errors
+   (Racket-style contracts at the FFI and plugin interfaces). Core
+   architecture regardless of language choice.
+2. **Tier B is statically typed whenever wanted** — out-of-process plugins
+   in Rust or TypeScript with real compilers.
+3. **A designated pivot, if the bet fails.** One candidate is built on
+   exactly the "static writing, interpreted running" pattern: QuickJS-ng +
+   TypeScript, with types erased and `tsc --noEmit` as an out-of-process
+   checker (viewer-not-host: the type checker is an external engine). Its
+   unchanged weakness is the Emacs property, which is why it is the pivot
+   and not a bake-off entrant: QuickJS+TS maximizes agent-written
+   correctness; the lisps maximize agent-live interaction — and the fantasy
+   is the latter. (Also noted: Lua has Teal, a weaker TS-analogue; Typed
+   Racket is the real typed lisp but far too heavy to embed; SBCL's
+   compile-time type inference is the dream and remains unembeddable.)
+
 ### Recommendation and decision procedure
 
 A two-horse race: **s7 vs Janet — soul versus async.** Phase 0 is the exact
@@ -274,10 +312,12 @@ experiment that decides it: the external daemon is all async plumbing (socket
 I/O, event streams, driving kak) — Janet's home turf and s7's weakest flank.
 
 **Decision procedure: build the phase-0 daemon twice, once in s7 and once in
-Janet** (a few hundred lines each). The winner is the one that makes the
-async layer feel effortless *while still feeling like the language to live
-in*. LuaJIT+Fennel is the documented pragmatic fallback if both lisps
-disappoint; QuickJS-ng behind it.
+Janet** (a few hundred lines each). Judged on: (a) whether the async layer
+feels effortless while the language still feels like the one to live in, and
+(b) **quality of mechanical correctness feedback for agent-written code** —
+have an agent write a nontrivial chunk of each daemon and compare how far
+runtime errors (plus Janet's `-k` pass) actually get it. LuaJIT+Fennel is the
+documented pragmatic fallback if both lisps disappoint; QuickJS-ng behind it.
 
 Working default until the bake-off: **s7 Scheme**.
 
@@ -555,6 +595,9 @@ architecture deletes that failure mode:
   cell-attribute overlay primitive?
 - The picker-provider interface: what the FFI exposes for external choosers
   (fzf, rofi, tmux menus) so list + select + act round-trips cleanly.
+- The typed-signature format for FFI primitives: one schema source
+  generating MCP tool schemas, docs, and runtime contracts — what does the
+  signature language look like?
 - Async scheduler priority lanes: how interactive vs batch/agent request
   classes are expressed and enforced (per-client priority? per-request
   tags?).
