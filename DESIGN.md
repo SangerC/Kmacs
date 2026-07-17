@@ -349,7 +349,84 @@ What survives of the idea — and is adopted:
 
 ---
 
-## 6. Open questions
+## 6. Language intelligence (LSP)
+
+The goal: LSP support that is good, smooth, and powerful, fits the
+philosophy, and is designed with AI agents in mind — not around them.
+
+### 6.1 LSP already embodies viewer-not-host
+
+The language server owns the engine (parsing, indexing, semantic state); the
+editor is a client over a protocol. LSP was designed editor-agnostic out of
+necessity, but the result is exactly the §4.7 principle. Kmacs never writes
+an indexer; it views language servers. The only real design question is
+**where the client-side plumbing lives**: core C++ or the extension language.
+
+Prior art: Helix bakes the client into core (smooth, but protocol churn lives
+in core forever). kakoune-lsp bolts it on externally, and its contortions —
+no synchronous queries, options abused as a data channel, string-escaping
+hell — are precisely the `%sh{}` pain this project exists to fix; treat it as
+phase-0 prior art. **Emacs's eglot is the model to steal**: the entire client
+is elisp on top of general-purpose primitives, and it is good.
+
+### 6.2 Mechanism in core, policy in the extension language
+
+The Emacs pattern, applied: hot paths are core mechanisms — JSON-RPC framing,
+async transport, UTF-16 position conversion, completion candidate filtering.
+Everything with an opinion is extension code, redefinable live — which
+servers to run, when to trigger completion, how to render diagnostics, code
+action flows. This is how "deeply hackable" and "smooth" coexist.
+
+What the client needs from core is nothing LSP-specific:
+
+- **Structured change deltas** — §4.3 transactions provide these for free;
+  `didChange` falls straight out of the transaction log, no rediffing.
+- **Async subprocess streams** (§4.5) for the server connection.
+- **Overlays/virtual text** (§4.4) for diagnostics underlines and inlay hints.
+- **The picker interface** (§5) for references and symbol lists.
+
+For the third time — after Magit-class UIs and the terminal viewer — a hard
+feature reduces to a test of the same primitive set. That convergence is the
+strongest evidence yet that the core API is shaped right.
+
+### 6.3 Designed with agents in mind
+
+The headless test says agents emphatically need LSP — and today's editors
+fail it everywhere: an agent re-runs `tsc --noEmit` in a subprocess while the
+editor holds the same diagnostics live in memory, unreachable. The agent and
+the editor each maintain a private, redundant picture of the code. This
+architecture deletes that failure mode:
+
+1. **LSP is a session-level service, not a client feature.** The client
+   attaches to the session, so the human and every agent share one server
+   instance, one cache, one diagnostics state. The editor is the natural
+   multiplexer that single-client-ish LSP servers need anyway.
+2. **LSP results land in queryable session state — and become agent tools
+   for free.** §4.2 paying out: if diagnostics, definitions, references, and
+   hover live in introspectable editor state rather than inside a plugin's UI
+   code, then `lsp-diagnostics`, `lsp-references`, `lsp-rename` are
+   automatically part of the FFI, and therefore automatically MCP tools.
+   Agents get semantic navigation — real references, not grep — at zero
+   marginal design cost.
+3. **Diagnostics × authorship = the verification loop.** Transactions are
+   authorship-tagged (§4.3); diagnostics arrive per-change. Cross them and
+   "your last transaction introduced three new errors in two files" is a
+   structured event an agent can subscribe to — the edit→check→fix loop
+   agents currently cobble together with shell commands, native to the
+   editor. Likely the single biggest AI win in the design.
+4. **Capabilities split reads from writes.** Hover, references, and
+   diagnostics are read-only — granted cheaply. Code actions, rename, and
+   `executeCommand` mutate, so they go through the same transactional,
+   capability-gated path as any agent edit (§4.6): an LSP-powered rename by
+   an agent is reviewable and revertible like any other authored transaction.
+5. **Priority lanes in the async core.** An agent grinding through fifty
+   references queries must not starve the human's completion popup:
+   interactive-client requests outrank batch/agent requests in the
+   scheduler. Cheap to design in now, ugly to retrofit.
+
+---
+
+## 7. Open questions
 
 - Final extension language call: s7 vs LuaJIT+Fennel (working default: s7).
 - Phase-0 daemon language — same as the eventual embedded language, so the
@@ -369,3 +446,9 @@ What survives of the idea — and is adopted:
   cell-attribute overlay primitive?
 - The picker-provider interface: what the FFI exposes for external choosers
   (fzf, rofi, tmux menus) so list + select + act round-trips cleanly.
+- Async scheduler priority lanes: how interactive vs batch/agent request
+  classes are expressed and enforced (per-client priority? per-request
+  tags?).
+- LSP server lifecycle: who starts/stops servers (session-scoped service
+  manager?), multi-root workspaces, and how many of LSP's capability
+  negotiations surface into extension-language policy.
