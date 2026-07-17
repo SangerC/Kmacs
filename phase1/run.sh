@@ -106,11 +106,38 @@ assert ke['inputSchema']['properties']['cmds']['type'] == 'string'
 print('valid')" 2>&1)
 assert_eq "MCP tool schemas project from signatures" "valid" "$schema_check"
 
+# 10. session registry: this session announces workspace info; a second
+# server discovers it
+echo 's7 %{(kak-workspace-announce "{\"workspace\":\"alpha\",\"agents\":1}")}' | "$kak" -p "$S"
+sleep 0.4
+S2="kmacs-p1b-$$"
+"$kak" -d -s "$S2" & kakpid2=$!
+sleep 0.7
+echo 's7 %{(call-with-output-file "'"$tmp"'/reg" (lambda (p) (display (object->string (kak-workspace-sessions)) p)))}' | "$kak" -p "$S2"
+sleep 0.4
+case "$(cat "$tmp/reg" 2>/dev/null)" in
+    *"$S"*alpha*) echo "  ok: second server discovers announced workspace" ;;
+    *) echo "  FAIL: registry discovery: [$(cat "$tmp/reg" 2>/dev/null)]"; fails=$((fails + 1)) ;;
+esac
+echo "kill!" | "$kak" -p "$S2"; sleep 0.3; kill "$kakpid2" 2>/dev/null
+
+# 11. wire fetch of the tool schemas via the scheme-defined kmacs-tools command
+echo "kmacs-tools $tmp/tools2" | "$kak" -p "$S"
+sleep 0.4
+wire_check=$(python3 -c "
+import json
+tools = json.load(open('$tmp/tools2'))
+assert any(t['name'] == 'kak_exec' for t in tools)
+print('valid')" 2>&1)
+assert_eq "kmacs-tools wire fetch" "valid" "$wire_check"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null
 wait "$kakpid" 2>/dev/null
 rm -rf "$tmp"
+# registry files outlive their sessions (stale-reaping is future work)
+rm -f "${XDG_RUNTIME_DIR:-/tmp}"/kakoune*/"$S.kmacs" /tmp/kakoune-*/"$S.kmacs" 2>/dev/null
 
 echo
 if [ "$fails" -eq 0 ]; then echo "all tests passed"; else echo "$fails test(s) FAILED"; exit 1; fi

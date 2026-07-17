@@ -8,6 +8,8 @@
 #include "event_manager.hh"
 #include "exception.hh"
 #include "face_registry.hh"
+#include "file.hh"
+#include "remote.hh"
 #include "option_manager.hh"
 #include "parameters_parser.hh"
 #include "selection.hh"
@@ -141,6 +143,44 @@ s7_pointer kak_option(s7_scheme* sc, s7_pointer args)
 }
 
 String call_scheme_str(s7_scheme* sc, const char* fn, s7_pointer arglist, Context& context);
+
+// ---- session registry (DESIGN §9.6) --------------------------------------
+// Each session can advertise workspace identity/metadata in a small file
+// beside its socket; discovery lists live sockets with their info.
+
+s7_pointer kak_session_name(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        return make_str(sc, Server::instance().session());
+    KAK_PRIMITIVE_END
+}
+
+s7_pointer kmacs_session_file(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kmacs--session-file", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        return make_str(sc, format("{}/{}.kmacs", session_directory(), s7_string(s7_car(args))));
+    KAK_PRIMITIVE_END
+}
+
+s7_pointer kak_workspace_sessions(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        s7_pointer res = s7_nil(sc);
+        for (auto& name : list_files(session_directory()))
+        {
+            if (name.length() > 6 and StringView{name}.substr(name.length() - 6) == ".kmacs")
+                continue; // registry file, not a socket
+            String info_path = format("{}/{}.kmacs", session_directory(), name);
+            s7_pointer info = s7_f(sc);
+            if (regular_file_exists(info_path))
+                info = make_str(sc, read_file(info_path));
+            res = s7_cons(sc, s7_list(sc, 2, make_str(sc, name), info), res);
+        }
+        return res;
+    KAK_PRIMITIVE_END
+}
 
 // ---- async streams on the editor's event loop ----------------------------
 // The §8 laws made real: kakoune's EventManager is the only scheduler;
@@ -546,10 +586,28 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-stream-lines" "run shell cmd, calling func per output line as it arrives" 'integer #t
   '("cmd" string "shell command")
   '("func" procedure "per-line closure"))
+(kak-defsig "kak-session" "this session's name" 'string #f)
+(kak-defsig "kak-workspace-announce" "advertise this session's workspace info to the registry" 'boolean #f
+  '("info" string "workspace info payload (JSON recommended)"))
+(kak-defsig "kak-workspace-sessions" "list of (session-name info-or-#f) for live sessions" 'list #f)
+
+(define (kak-workspace-announce info)
+  "(kak-workspace-announce info) advertise this session's workspace info to the registry"
+  (call-with-output-file (kmacs--session-file (kak-session))
+    (lambda (p) (display info p)))
+  #t)
 
 (for-each kmacs--wrap-contract!
           '("kak-exec" "kak-replace-selections" "kak-option" "kak-show-location"
-            "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"))
+            "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"
+            "kak-workspace-announce"))
+
+;; the schema fetch channel for external harnesses, itself a scheme-defined
+;; command: `echo "kmacs-tools <file>" | kak -p <session>` then read the file
+(kak-define-command "kmacs-tools"
+  (lambda (path)
+    (call-with-output-file path
+      (lambda (p) (display (kak-tool-schemas) p)))))
 
 )
 )scm";
@@ -575,6 +633,11 @@ s7_scheme* scheme_instance()
                "(kmacs--register-command name) internal: C half of kak-define-command");
         define("kak-spawn-stream", kak_spawn_stream, 1, 0,
                "(kak-spawn-stream cmd) run shell cmd on the editor event loop; returns stream id");
+        define("kak-session", kak_session_name, 0, 0, "(kak-session) this session's name");
+        define("kmacs--session-file", kmacs_session_file, 1, 0,
+               "(kmacs--session-file name) internal: registry file path for a session");
+        define("kak-workspace-sessions", kak_workspace_sessions, 0, 0,
+               "(kak-workspace-sessions) list of (session-name info-or-#f) for live sessions");
         s7_eval_c_string(g_scheme, bootstrap);
     }
     return g_scheme;
@@ -643,6 +706,10 @@ void register_scheme_commands()
         },
         "kmacs-hook-run <id> <param>...: internal, dispatch a hook to scheme",
         ParameterDesc{ {}, ParameterDesc::Flags::None, 1, (size_t)-1 });
+
+    // eager init: the bootstrap also registers scheme-defined commands
+    // (kmacs-tools), which must exist before the first wire request
+    scheme_instance();
 }
 
 }

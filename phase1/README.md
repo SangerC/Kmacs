@@ -72,9 +72,20 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   task-semantics primitives are marked tier-a-only and excluded). The
   editor's agent tool surface is now generated, not hand-written.
 
+- **Session registry** (DESIGN §9.6): `(kak-workspace-announce info)`
+  writes this session's workspace identity/metadata beside its socket;
+  `(kak-workspace-sessions)` lists every live session with its info —
+  the discovery surface for workspace switchers, dashboards, and
+  orchestrators. Stale-file reaping is future work.
+- **Wire schema fetch**: `echo "kmacs-tools <file>" | kak -p <session>`
+  writes the MCP tool projection for external harnesses — and the
+  command itself is scheme-defined in the bootstrap (self-hosting has
+  begun). The interpreter is eagerly initialized at startup so
+  scheme-defined commands exist before the first wire request.
+
 ## Next
 
-In rough order: the session registry (§9.6); workspace model primitives
-(§9.5); an `kmacs-tools` wire command so external harnesses can fetch
-the schema projection; then the first stock scheme in the box
-(`git.scm`, pickers) toward the Magit test.
+In rough order: workspace model primitives (§9.5 roots + metadata);
+per-connection capability scoping; then the first stock scheme in the
+box (`git.scm`, pickers, the workspace switcher §9.6) toward the Magit
+test.
