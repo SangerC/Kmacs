@@ -299,7 +299,57 @@ rich enough for Magit-class extensions either.
 
 ---
 
-## 5. Open questions
+## 5. The provider boundary: what is core, what is delegated
+
+Kakoune's provider pattern (windows/panes belong to tmux, not the editor) and
+the viewer-not-host principle (§4.7) raise the question of how far delegation
+goes. The tempting maximal version: delegate *buffer switching* too — one
+buffer per tmux window, switching buffers is switching windows, the buffer
+list is `choose-tree`. It has real charm (with agents as clients, the tmux
+tree becomes a live map of who is looking at what), but it breaks in three
+places:
+
+1. **Buffers are semantic, windows are presentational.** A window is an
+   arrangement of screen cells — a domain tmux genuinely owns. A buffer
+   carries undo history, selections, hooks, buffer-local options, LSP
+   association, and authorship-tagged transactions. Tmux has no opinion about
+   undo trees, so the editor would own all that state anyway while pretending
+   the provider does.
+2. **The buffer↔view binding changes at editing speed.** Goto-definition,
+   jumplist motion, and grep-result hopping rebind what a client shows many
+   times a minute, synchronously, and scripts do it constantly. Window
+   switching changes *where you look*; buffer switching changes *what this
+   spot shows*. Different operation, wrong provider — and an async detour on
+   the hottest path in editing.
+3. **The headless agent kills it outright.** An agent attached to the session
+   editing ten files needs ten buffers and zero terminals. If buffer
+   existence or switching depends on a windowing provider, the
+   agent-as-client model (§4.1) breaks for any client with no screen.
+
+The third objection generalizes into the litmus test for every such decision:
+
+> **The headless test: does a headless client with no terminal attached still
+> need this object?** Yes → core semantic state, Kmacs owns it (buffers,
+> selections, transactions, hooks). No → presentation, delegate it (windows,
+> panes, pickers, terminal grids).
+
+The test re-derives every call made so far, including viewer-not-host.
+
+What survives of the idea — and is adopted:
+
+- **Delegate the switching UI, not the buffers.** The buffer list, jumplist
+  browser, and grep-results picker need no native menu widget in core. The
+  FFI exposes the lists; providers render the chooser (fzf in a tmux popup,
+  `choose-tree`-style menus, rofi). Kakoune's fzf plugins prove the pattern.
+  The switch itself remains a core primitive (`buffer-switch`) that works
+  identically for a human picking from fzf and an agent calling the API.
+- **Publish editor state to providers — integration, not delegation.** Tmux
+  window titles reflecting each client's current buffer, status-line
+  integration: the provider reflects editor state without owning it.
+
+---
+
+## 6. Open questions
 
 - Final extension language call: s7 vs LuaJIT+Fennel (working default: s7).
 - Phase-0 daemon language — same as the eventual embedded language, so the
@@ -317,3 +367,5 @@ rich enough for Magit-class extensions either.
 - Grid rendering for the terminal viewer: are batched damage updates
   rewriting a buffer region sufficient, or does the display pipeline need a
   cell-attribute overlay primitive?
+- The picker-provider interface: what the FFI exposes for external choosers
+  (fzf, rofi, tmux menus) so list + select + act round-trips cleanly.
