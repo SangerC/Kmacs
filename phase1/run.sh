@@ -215,6 +215,26 @@ else
 fi
 rm -f /tmp/kmpwnA /tmp/kmpwnB /tmp/kmpwnC
 
+# 16. capability bound to client identity: a confined client's s7 evals are
+# scoped automatically; a trusted (unassigned) client keeps full power
+"$kak" -c "$S" -ui dummy -e "rename-client agent" >/dev/null 2>&1 & cpid6=$!
+sleep 0.7
+echo 's7 %{(kak-set-client-capability "agent" "readonly")}' | "$kak" -p "$S"
+sleep 0.3
+# the agent client evaluates through the plain s7 command -> auto-scoped
+echo 'evaluate-commands -client agent %{ s7 %{(system "touch /tmp/km-agent-pwn")} }' | "$kak" -p "$S"
+sleep 0.4
+# a trusted p-connection (no client) keeps full power
+echo 's7 %{(kak-exec "echo -to-file '"$tmp"'/trusted -- ok")}' | "$kak" -p "$S"
+sleep 0.4
+if [ ! -e /tmp/km-agent-pwn ] && [ "$(cat "$tmp/trusted" 2>/dev/null)" = "ok" ]; then
+    echo "  ok: capability bound to client — agent confined, trusted client full"
+else
+    echo "  FAIL: client capability binding: pwn=$([ -e /tmp/km-agent-pwn ] && echo yes) trusted=[$(cat "$tmp/trusted" 2>/dev/null)]"; fails=$((fails + 1))
+fi
+rm -f /tmp/km-agent-pwn
+kill "$cpid6" 2>/dev/null
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

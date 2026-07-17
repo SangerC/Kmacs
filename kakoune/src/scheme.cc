@@ -192,6 +192,14 @@ s7_pointer kak_session_name(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+s7_pointer kak_current_client(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        Context& c = current_context(sc);
+        return make_str(sc, c.has_client() ? c.name() : StringView{""});
+    KAK_PRIMITIVE_END
+}
+
 s7_pointer kmacs_session_file(s7_scheme* sc, s7_pointer args)
 {
     if (not s7_is_string(s7_car(args)))
@@ -766,6 +774,30 @@ constexpr const char* bootstrap = R"scm(
   "(kak-capability-profiles) names of defined capability profiles"
   (map car kmacs--cap-profiles))
 
+;; ---- binding profiles to client identity ---------------------------------
+;; clients with no assigned profile are trusted (full power); assigning a
+;; profile scopes every s7 evaluation from that client into its injected
+;; world. This is how an agent connection is confined without cooperation.
+
+(define kmacs--client-profiles (make-hash-table))
+
+(define (kak-set-client-capability client profile)
+  "(kak-set-client-capability client profile) confine a client's s7 evals to a profile"
+  (hash-table-set! kmacs--client-profiles client profile)
+  #t)
+
+(define (kak-client-capability client)
+  "(kak-client-capability client) the client's assigned profile, or #f (trusted)"
+  (hash-table-ref kmacs--client-profiles client))
+
+;; evaluate as the current client: scoped if it has a profile, full if not
+(define (kmacs--eval-current-client expr)
+  (let* ((client (kak-current-client))
+         (profile (and (not (equal? client "")) (kak-client-capability client))))
+    (if profile
+        (kak-eval-capability profile expr)
+        (kmacs--eval-str expr))))
+
 ;; ---- the signatures themselves ------------------------------------------
 
 (kak-defsig "kak-exec" "execute kakoune commands in the current context" 'boolean #f
@@ -837,6 +869,12 @@ constexpr const char* bootstrap = R"scm(
   '("profile" string "capability profile name")
   '("expr" string "scheme expression"))
 (kak-defsig "kak-capability-profiles" "names of defined capability profiles" 'list-of-string #f)
+(kak-defsig "kak-current-client" "name of the client in the current context, or empty" 'string #f)
+(kak-defsig "kak-set-client-capability" "confine a client's s7 evals to a capability profile" 'boolean #f
+  '("client" string "client name")
+  '("profile" string "capability profile name"))
+(kak-defsig "kak-client-capability" "the client's assigned capability profile, or #f" 'string #f
+  '("client" string "client name"))
 
 (for-each kmacs--wrap-contract!
           '("kak-exec" "kak-replace-selections" "kak-option" "kak-show-location"
@@ -844,7 +882,8 @@ constexpr const char* bootstrap = R"scm(
             "kak-workspace-announce" "kak-register" "kak-set-register" "kak-mkdir"
             "kak-workspace-set-id" "kak-workspace-add-root" "kak-workspace-meta-set"
             "kak-workspace-meta-get" "kak-root-of" "kak-file-exists"
-            "kak-defcap" "kak-eval-capability"))
+            "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
+            "kak-client-capability"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -917,6 +956,8 @@ s7_scheme* scheme_instance()
         define("kak-file-exists", kak_file_exists, 1, 0,
                "(kak-file-exists path) whether a file or directory exists at path");
         define("kak-session", kak_session_name, 0, 0, "(kak-session) this session's name");
+        define("kak-current-client", kak_current_client, 0, 0,
+               "(kak-current-client) name of the client in the current context, or \"\"");
         define("kmacs--session-file", kmacs_session_file, 1, 0,
                "(kmacs--session-file name) internal: registry file path for a session");
         define("kak-workspace-sessions", kak_workspace_sessions, 0, 0,
@@ -980,7 +1021,9 @@ String scheme_eval(StringView expr, Context& context)
     Context* prev = g_context;
     g_context = &context;
     auto restore = on_scope_end([prev] { g_context = prev; });
-    s7_pointer res = s7_call(sc, s7_name_to_value(sc, "kmacs--eval-str"),
+    // route through the client-aware evaluator: a client with an assigned
+    // capability profile is confined; unassigned clients keep full power
+    s7_pointer res = s7_call(sc, s7_name_to_value(sc, "kmacs--eval-current-client"),
                              s7_list(sc, 1, make_str(sc, expr)));
     return String{s7_string(res)};
 }

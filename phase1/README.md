@@ -129,12 +129,18 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   `symbol->value` reflection, the `rootlet` escape, and ungranted
   primitives are all denied with structured errors and zero side
   effects. Stock profiles `readonly` and `editor`; `s7-as <profile>
-  <expr>` runs capability-scoped from the command line. (Wiring this to
-  per-connection identity is the remaining step — the enforcement
-  mechanism is done, binding it to *which* client/agent is next.)
+  <expr>` runs capability-scoped from the command line.
+- **Capabilities bound to client identity**: `(kak-set-client-capability
+  client profile)` confines a client; the `s7` command routes every
+  evaluation through the calling client's profile automatically
+  (`kak-current-client` + a client→profile registry), so an agent
+  connection is scoped *without its cooperation* — it cannot escape by
+  calling the plain `s7` command. Unassigned clients stay trusted (full
+  power). Verified: an `agent` client assigned `readonly` cannot
+  `system`-touch a file through `s7`, while a trusted connection still
+  drives the editor.
 
 ## Next
 
-In rough order: bind capability profiles to client/agent identity;
-then the stock scheme toward the Magit test (`git.scm`, pickers, the
-workspace switcher §9.6).
+The stock scheme toward the Magit test: the workspace switcher (§9.6),
+`git.scm`, and picker/menu helpers.
