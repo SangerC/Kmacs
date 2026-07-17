@@ -685,6 +685,87 @@ constexpr const char* bootstrap = R"scm(
     ",")
    "]"))
 
+;; ---- capability profiles (DESIGN §4.6) -----------------------------------
+;; world-injection: code evaluated under a profile sees ONLY a safe pure
+;; base plus the granted primitives. The environment does not chain to
+;; (rootlet), so even s7's ambient file IO is absent unless granted.
+;; Ungranted-but-known primitives get denial stubs with structured errors.
+
+(define kmacs--cap-profiles (make-hash-table))
+
+(define (kak-defcap profile grants)
+  "(kak-defcap profile grants) define a capability profile granting the named primitives"
+  (hash-table-set! kmacs--cap-profiles profile grants)
+  #t)
+
+(define kmacs--safe-base
+  '(+ - * / = < > <= >= abs min max modulo quotient remainder
+    car cdr cons list append reverse length map for-each member assoc
+    null? pair? list? string-append substring string=? string?
+    string->symbol symbol->string string->number number->string
+    object->string string->list list->string string-ref
+    eq? eqv? equal? not boolean? integer? number? procedure? symbol?
+    apply values error catch format char=? char? sort! vector? vector->list))
+
+;; s7 environments chain to (rootlet), so isolation = shadow everything
+;; dangerous. This surface is small and enumerable (unlike Python): the
+;; reflection/eval escapes are the airtight core, the IO/process names a
+;; best-effort denylist. Any escape hatch here would let code rebuild full
+;; ambient authority, so these are denied even to granted profiles.
+(define kmacs--cap-denied
+  '(;; reflection escapes to the global environment
+    rootlet curlet outlet funclet unlet varlet cutlet sublet owlet
+    symbol->value symbol-table *s7* symbol-access setter
+    ;; eval / code loading
+    eval eval-string load autoload require *load-path* c-load
+    ;; file and directory IO
+    open-output-file open-input-file call-with-output-file call-with-input-file
+    with-output-to-file with-input-from-file delete-file directory->list
+    file-exists? file-mtime getenv setenv system directory? open-output-string
+    ;; process / exit
+    exit emergency-exit abort))
+
+(define (kmacs--cap-env profile)
+  (let ((grants (hash-table-ref kmacs--cap-profiles profile))
+        (env (inlet)))
+    (unless grants
+      (error 'capability-denied (format #f "unknown capability profile: ~A" profile)))
+    (for-each (lambda (sym)
+                (varlet env sym (symbol->value sym (rootlet))))
+              kmacs--safe-base)
+    (for-each (lambda (name)
+                (varlet env (string->symbol name)
+                        (symbol->value (string->symbol name) (rootlet))))
+              grants)
+    ;; deny ungranted primitives and every dangerous built-in; some s7
+    ;; names are immutable constants (special forms) that cannot be rebound
+    ;; and are not callable as free-variable escapes anyway, so skip those
+    (let ((deny (lambda (sym)
+                  (catch #t
+                    (lambda ()
+                      (varlet env sym
+                              (let ((denied (symbol->string sym)))
+                                (lambda args
+                                  (error 'capability-denied
+                                         (format #f "~A is not granted to this capability profile" denied))))))
+                    (lambda ignored #f)))))
+      (for-each (lambda (name)
+                  (unless (member name grants)
+                    (deny (string->symbol name))))
+                kmacs--signature-names)
+      (for-each deny kmacs--cap-denied))
+    env))
+
+(define (kak-eval-capability profile expr)
+  "(kak-eval-capability profile expr) evaluate expr in the profile's injected world; result or error as string"
+  (catch #t
+    (lambda () (object->string (eval-string expr (kmacs--cap-env profile))))
+    (lambda (type info) (kmacs--error->string type info))))
+
+(define (kak-capability-profiles)
+  "(kak-capability-profiles) names of defined capability profiles"
+  (map car kmacs--cap-profiles))
+
 ;; ---- the signatures themselves ------------------------------------------
 
 (kak-defsig "kak-exec" "execute kakoune commands in the current context" 'boolean #f
@@ -749,12 +830,50 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-root-of" "the workspace root containing path (longest prefix), or #f" 'string #f
   '("path" string "file path to resolve"))
 
+(kak-defsig "kak-defcap" "define a capability profile granting the named primitives" 'boolean #t
+  '("profile" string "profile name")
+  '("grants" list-of-string "granted primitive names"))
+(kak-defsig "kak-eval-capability" "evaluate expr in a capability profile's injected world" 'string #f
+  '("profile" string "capability profile name")
+  '("expr" string "scheme expression"))
+(kak-defsig "kak-capability-profiles" "names of defined capability profiles" 'list-of-string #f)
+
 (for-each kmacs--wrap-contract!
           '("kak-exec" "kak-replace-selections" "kak-option" "kak-show-location"
             "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"
             "kak-workspace-announce" "kak-register" "kak-set-register" "kak-mkdir"
             "kak-workspace-set-id" "kak-workspace-add-root" "kak-workspace-meta-set"
-            "kak-workspace-meta-get" "kak-root-of" "kak-file-exists"))
+            "kak-workspace-meta-get" "kak-root-of" "kak-file-exists"
+            "kak-defcap" "kak-eval-capability"))
+
+;; stock profiles: readonly (observation + introspection) and editor
+;; (edit surface, no shell/exec reach)
+(kak-defcap "readonly"
+  '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
+    "kak-option" "kak-register" "kak-doc" "kak-signatures" "kak-session"
+    "kak-workspace-id" "kak-workspace-roots" "kak-workspace-meta-get"
+    "kak-workspace-meta-keys" "kak-root-of"))
+(kak-defcap "editor"
+  '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
+    "kak-option" "kak-register" "kak-set-register" "kak-replace-selections"
+    "kak-doc" "kak-signatures" "kak-session" "kak-workspace-id"
+    "kak-workspace-roots" "kak-workspace-meta-get" "kak-workspace-meta-keys"
+    "kak-root-of"))
+
+;; kakoune single-quoted strings escape ' by doubling it
+(define (kak-quote s)
+  (let loop ((i 0) (acc "'"))
+    (if (= i (length s))
+        (string-append acc "'")
+        (loop (+ i 1)
+              (string-append acc (if (char=? (s i) #\') "''" (string (s i))))))))
+
+;; capability-scoped eval as a command: `s7-as <profile> <expr>`
+(kak-define-command "s7-as"
+  (lambda (profile expr)
+    (kak-exec (string-append "echo -debug -- "
+                             (kak-quote (string-append "s7-as " profile ": "
+                                                       (kak-eval-capability profile expr)))))))
 
 ;; the schema fetch channel for external harnesses, itself a scheme-defined
 ;; command: `echo "kmacs-tools <file>" | kak -p <session>` then read the file

@@ -187,6 +187,34 @@ assert_eq "workspace roots + metadata + longest-prefix resolution" \
     '("task-1234" "/w/frontend/vendor" #f "/w/backend" "JIRA-42")' \
     "$(cat "$tmp/ws" 2>/dev/null)"
 
+# 15. capability profiles: injected worlds. Granted primitives work; every
+# escape vector (ambient file IO, system, reflection, rootlet, eval) and
+# ungranted primitive is denied with a structured error and leaves no trace.
+cat > "$tmp/capprobe.scm" <<'SCM'
+(define probes
+  (list "(+ 1 2)"                                        ; pure: allowed
+        "(call-with-output-file \"/tmp/kmpwnA\" (lambda (p) p))" ; ambient IO
+        "(system \"touch /tmp/kmpwnB\")"                  ; process
+        "((symbol->value 'system) \"touch /tmp/kmpwnC\")" ; reflection escape
+        "(eval-string \"1\" (rootlet))"                   ; rootlet escape
+        "(kak-exec \"nop\")"))                            ; ungranted primitive
+(call-with-output-file "@OUT@"
+  (lambda (p)
+    (for-each (lambda (e) (display (kak-eval-capability "readonly" e) p) (newline p)) probes)))
+SCM
+sed -i "s|@OUT@|$tmp/capout|" "$tmp/capprobe.scm"
+echo 's7 %{(load "'"$tmp"'/capprobe.scm")}' | "$kak" -p "$S"
+sleep 0.5
+capout=$(cat "$tmp/capout" 2>/dev/null)
+denied=$(echo "$capout" | grep -c "capability-denied")
+first=$(echo "$capout" | head -1)
+if [ "$first" = "3" ] && [ "$denied" -eq 5 ] && [ ! -e /tmp/kmpwnA ] && [ ! -e /tmp/kmpwnB ] && [ ! -e /tmp/kmpwnC ]; then
+    echo "  ok: capability world — pure allowed, 5 escape vectors denied, no side effects"
+else
+    echo "  FAIL: capability world: first=[$first] denied=$denied pwn=$(ls /tmp/kmpwn* 2>/dev/null)"; fails=$((fails + 1))
+fi
+rm -f /tmp/kmpwnA /tmp/kmpwnB /tmp/kmpwnC
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

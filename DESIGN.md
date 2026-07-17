@@ -468,6 +468,24 @@ treats "long-running job streaming results into the editor" as a primitive —
 serving LSP, grep, and token streaming identically. This requirement also
 weighs on the extension language choice (§3, criterion 3).
 
+### 4.6a Implementation note: how injection actually works in s7
+
+Phase 1 revealed a precision the "world is what you inject" claim needed.
+s7 environments chain to `(rootlet)`, so an isolated environment does not
+automatically hide ambient authority — isolation is achieved by
+*shadowing* dangerous names with denial stubs in the capability
+environment, on top of a safe pure base plus the granted primitives. The
+load-bearing fact is that the dangerous surface is **small and
+enumerable** (unlike Python): the reflection escapes (`rootlet`,
+`curlet`, `symbol->value`, `funclet`, …) and eval/load are the airtight
+core that must be denied so code cannot rebuild authority, and file/
+process I/O is a best-effort denylist. Deny those and a profile can call
+only its granted primitives plus pure computation — verified by driving
+file-IO, `system`, reflection, and rootlet escapes through a `readonly`
+profile and confirming all are blocked with no side effects. This is the
+concrete cash value of choosing an embeddable lisp over Python for §3
+criterion 4.
+
 ### 4.6 Capabilities, because plugins and agents share the API
 
 If one API serves both plugins and agents, one permission model covers both:

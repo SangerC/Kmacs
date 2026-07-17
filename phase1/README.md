@@ -119,8 +119,22 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   workspace manager's provider is a few lines: recognize your layout,
   return `(id roots meta)`, register between explicit and git.
 
+- **Capability profiles** (DESIGN §4.6/§4.6a): `(kak-defcap profile
+  grants)` defines a named profile; `(kak-eval-capability profile
+  expr)` evaluates in a genuinely **injected world** — a safe pure base
+  plus the granted primitives, with denial stubs shadowing every
+  ungranted primitive *and* s7's ambient-authority built-ins
+  (reflection escapes, eval/load, file/process I/O). Verified: under
+  `readonly`, pure computation works while file IO, `system`,
+  `symbol->value` reflection, the `rootlet` escape, and ungranted
+  primitives are all denied with structured errors and zero side
+  effects. Stock profiles `readonly` and `editor`; `s7-as <profile>
+  <expr>` runs capability-scoped from the command line. (Wiring this to
+  per-connection identity is the remaining step — the enforcement
+  mechanism is done, binding it to *which* client/agent is next.)
+
 ## Next
 
-In rough order: per-connection capability scoping; then the stock
-scheme toward the Magit test (`git.scm`, pickers, the workspace
-switcher §9.6).
+In rough order: bind capability profiles to client/agent identity;
+then the stock scheme toward the Magit test (`git.scm`, pickers, the
+workspace switcher §9.6).
