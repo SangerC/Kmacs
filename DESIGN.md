@@ -758,7 +758,70 @@ with long-line pathology in the test suite from the start.
 
 ---
 
-## 8. Open questions
+## 8. The chattiness audit: latency budgets for every boundary
+
+The §3 argument against API-only extension cuts both ways, so this section
+audits our *own* externalization decisions against the four wire failure
+modes. The tool is a volume taxonomy — every interaction sorts into:
+
+| band | budget | wire policy |
+|---|---|---|
+| per-render / per-keystroke | sub-ms | never awaits the wire; in-process or async-cached only |
+| per-edit | ms | fire-and-forget notifications fine; round trips not |
+| per-user-action | tens of ms | wire fine |
+| per-agent-turn | seconds+ | anything is fine; model inference dominates |
+
+Audit results: agents out-of-process (per-turn: fine), terminal viewer
+(damage-batched, key forwarding one-way: fine), window providers
+(per-action: fine — but integrations publishing editor state to providers
+must debounce on idle), pickers (bulk throughput, not chattiness: fine).
+Two genuine footguns and two laws emerged:
+
+### 8.1 The agent staleness race (footgun)
+
+Consistency races hit agents *worst*: think time is seconds, so "read
+buffer, reason, edit" spans hundreds of human keystrokes. The fix is core,
+not per-client: **reads are version-stamped, and edit application carries
+the base version — the core rejects or rebases stale applications**
+(optimistic concurrency on the transaction log; §4.4 buffer forks are the
+escape hatch for large proposals). Amends §4.3.
+
+### 8.2 Session services come in two flavors (footgun)
+
+§7.1 grouped tree-sitter with LSP; the hot-path test splits them.
+Highlighting consumes the syntax tree synchronously inside the render pass,
+so tree-sitter must be an **in-process library service** (as Neovim and
+Emacs both concluded); LSP and DAP are **out-of-process protocol services**
+consumed async-only. The classifying question for any future service: *is
+it consumed synchronously by the render or edit path?*
+
+### 8.3 Law: the hot path never awaits the wire
+
+Per-keystroke LSP traffic is safe only under the standard discipline:
+notifications fire-and-forget, queries async-with-cancellation, render
+never blocks. The same law covers AI ghost text — the one agent feature
+that is per-keystroke — safe because suggestions are async overlays that
+arrive when they arrive. FFI corollary: Tier A exposes LSP/agent queries
+exclusively as awaitables on the task system (phase 0 round 3 is the
+shape); no synchronous blocking variant exists to misuse.
+
+### 8.4 Law: the interpreter is budgeted on the hot path
+
+In-process s7 is ~100x faster than a socket and still slower than C++, and
+it pauses for GC. Discipline (per Emacs's jit-lock lesson): scheme
+*configures* hot paths — declares highlighters, supplies queries, defines
+text objects — while per-cell work executes in core/library code, and any
+scheme hook on the render path carries a time budget with demotion to
+async on overrun. Side benefit: per-plugin/per-agent latency blame, which
+the capability model can act on.
+
+Deferred, honestly: remote sessions (§7.3) are latency-bound at the
+keystroke level by physics; the transport commitment stands and mosh-style
+local prediction is a future problem, not a design input today.
+
+---
+
+## 9. Open questions
 
 - ~~Final extension language call~~ — **decided: s7 Scheme**, via the
   phase-0 bake-off (§3 verdict; notes in `phase0/README.md`).
@@ -787,6 +850,11 @@ with long-line pathology in the test suite from the start.
   hiding)?
 - Transaction journal format (§7.5): granularity, compaction, and what
   replay guarantees agents can rely on.
+- Version-stamped reads and rebase-on-apply (§8.1): rebase semantics for
+  non-conflicting concurrent edits — line-relative, anchor-relative, or
+  reject-only in v1?
+- Hook time budgets (§8.4): budget values, measurement points, and the
+  demotion protocol for over-budget scheme hooks.
 - Async scheduler priority lanes: how interactive vs batch/agent request
   classes are expressed and enforced (per-client priority? per-request
   tags?).
