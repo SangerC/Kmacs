@@ -843,14 +843,31 @@ The design consequences:
   one file across three worktrees is the same editor operation as
   reviewing one agent's in-memory proposal.
 
-### 9.2 Working context is per-client
+### 9.2 The unit of work is the workspace, and context is per-client
 
-Stock Kakoune has one global working directory per session (`:cd` is
-global) — poison for multi-worktree work and a textbook retrofit pain.
-In Kmacs each client, human or agent, binds to its own root/worktree.
-This composes with §4.6: **the worktree is the natural capability scope**
-— "agent A edits only under worktree A" is how worktrees are used today
-(isolation by convention), enforced by the editor instead of by hope.
+In practice the unit of agent work is not one worktree but a
+**workspace**: a set of (repo, worktree) pairs spanning multiple
+repositories, plus provider-defined metadata (existing workspace-manager
+tools already have this shape — task, status, agent assignment, custom
+fields). Kmacs adopts the workspace as the primitive:
+
+- **Per-client working context binds to a workspace** — a set of roots,
+  not a single directory. (Stock Kakoune's global `:cd` is the textbook
+  retrofit pain this replaces.) Buffer identity's `root` component (§9.1)
+  ranges over the workspace's roots.
+- **The workspace is the capability scope** (§4.6): "agent A edits only
+  inside workspace A" — the isolation worktrees provide by convention,
+  enforced by the editor across all of the task's repos at once.
+- **Metadata is provider-defined key/value state the editor exposes but
+  never interprets**: queryable through the FFI, therefore visible to
+  plugins, dashboards, and — the sleeper use — attaching agents, who get
+  their task briefing ("workspace X, ticket Y, repos A/B/C") through the
+  same tool projection as everything else.
+- **The workspace is the changeset boundary git cannot express.** Git has
+  no cross-repo atomic changeset; a workspace-scoped transaction log does:
+  "everything this agent did for this task, across three repos" is one
+  ordered, authored, reviewable unit. The editor's history layer offers
+  something the VCS structurally cannot.
 
 ### 9.3 Disk is just another author
 
@@ -861,25 +878,26 @@ authored transactions ("disk/agent-X") through the same §8.1 rebase
 machinery as any concurrent author: attributable, reviewable, mergeable
 with unsaved local edits. The modal dies.
 
-### 9.4 Workspace providers, not worktree management
+### 9.4 Workspace providers, not workspace management
 
-Viewer-not-host: the editor never reimplements worktree lifecycle. It
-speaks to a **workspace provider** — plain git, or any of the dedicated
-worktree managers — the way it speaks to tmux: list/create/assign
-delegated out, state flowing back for display and navigation. The
-supervision dashboard (N worktrees, which agent is where, diff-vs-base at
-a glance) is a plugin over session + provider state: Magit-test material,
-not core.
+Viewer-not-host: the editor never reimplements workspace or worktree
+lifecycle. It speaks to a **workspace provider** — plain git for the
+degenerate one-repo case, or a dedicated workspace manager — the way it
+speaks to tmux: list/create/assign/status and the metadata map delegated
+out, state flowing back for display, navigation, and the FFI. The
+supervision dashboard (N workspaces, which agent is where, cross-repo
+diff-vs-base at a glance) is a plugin over session + provider state:
+Magit-test material, not core.
 
 ### 9.5 Open lean: session topology
 
-Per-worktree sessions (kak lineage, crash isolation, capability
-simplicity; supervision as cross-session tooling over the §7.3
-transport-agnostic protocol) versus one session spanning worktrees
-(shared authorship log, single supervision surface). Current lean:
-**session per worktree**, with §9.1's variant-aware buffer identity
-deliberately keeping the spanning option open. Phase-1 experience votes
-before this locks.
+Per-workspace sessions (one task, one agent team, N repos, one authorship
+log — with crash isolation and capability simplicity; supervision as
+cross-session tooling over the §7.3 transport-agnostic protocol) versus
+one session spanning workspaces (single supervision surface). Current
+lean: **session per workspace**, with §9.1's variant-aware buffer
+identity deliberately keeping the spanning option open. Phase-1
+experience votes before this locks.
 
 ---
 
@@ -917,11 +935,11 @@ before this locks.
   reject-only in v1?
 - Hook time budgets (§8.4): budget values, measurement points, and the
   demotion protocol for over-budget scheme hooks.
-- Session topology for worktrees (§9.5): per-worktree sessions vs one
+- Session topology for workspaces (§9.5): per-workspace sessions vs one
   spanning session — decided by phase-1 experience.
 - The workspace-provider interface (§9.4): the minimal
-  list/create/assign/status contract that both plain git and dedicated
-  worktree managers can satisfy.
+  list/create/assign/status + metadata contract that both plain git and
+  dedicated workspace managers can satisfy.
 - Async scheduler priority lanes: how interactive vs batch/agent request
   classes are expressed and enforced (per-client priority? per-request
   tags?).
