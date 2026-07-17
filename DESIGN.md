@@ -652,6 +652,47 @@ architecture deletes that failure mode:
    interactive-client requests outrank batch/agent requests in the
    scheduler. Cheap to design in now, ugly to retrofit.
 
+### 6.4 LSP × multi-repo workspaces
+
+The §9.5 workspace model is already wire-aligned: `workspaceFolders` is
+LSP's native multi-root shape, and our roots list feeds it without
+translation. The rest is four decisions:
+
+1. **Instance topology is per-server policy.** Multi-root support in the
+   wild is wildly inconsistent (gopls and rust-analyzer mostly yes;
+   tsserver and clangd effectively per-project). The session-service
+   supervisor offers both shapes — one multi-root instance or one
+   instance per root — and `lsp.scm` picks per server (§6.2 split: messy
+   per-server knowledge lives in redefinable scheme). Mid-session root
+   changes map to `didChangeWorkspaceFolders` where supported, restart
+   where not.
+2. **The session layer aggregates what LSP can't federate.** No server
+   answers queries across another server's repo. Workspace-wide
+   references/symbols are a session-level fan-out-and-merge across
+   instances, tagged by (root, server), landing in the same queryable
+   state as everything else — one picker for humans, one tool call for
+   agents.
+3. **Cross-repo linkage is workspace-metadata-driven.** Servers resolve
+   inter-repo references only if the build layer is wired (`go.work`,
+   cargo path overrides, tsconfig paths). That wiring is workspace
+   knowledge: provider metadata declares the links, `lsp.scm` generates
+   or points servers at the overrides. The editor configures the
+   toolchains' existing cross-repo semantics rather than inventing its
+   own.
+4. **Resource multiplication is the real operational problem.** N
+   workspaces × M servers is the RAM apocalypse agent fleets already hit.
+   Levers, all policy-side: lazy start (server starts when a root has
+   open buffers or agent activity), idle shutdown, §6.3 priority lanes so
+   background workspaces' indexing never starves the foreground, and
+   per-service metering exposed through the FFI for supervision
+   dashboards.
+
+The composite payoff: **cross-repo rename as one changeset.** LSP rename
+is per-server; the editor fans out to each instance and lands all edits
+as a single workspace-scoped transaction (§9.2) — atomic, reviewable,
+revertible cross-repo refactoring composed entirely from committed
+pieces.
+
 ---
 
 ## 7. Retrofit radar
