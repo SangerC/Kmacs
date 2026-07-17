@@ -965,15 +965,37 @@ but not in core): a stock `git.scm` — blame, diff state, and the git
 fallback provider itself — written entirely against the FFI. Core stays
 VCS-agnostic; a post-git future is a provider swap, not surgery.
 
-### 9.6 Open lean: session topology
+### 9.6 Decided: one server per workspace
 
-Per-workspace sessions (one task, one agent team, N repos, one authorship
-log — with crash isolation and capability simplicity; supervision as
-cross-session tooling over the §7.3 transport-agnostic protocol) versus
-one session spanning workspaces (single supervision surface). Current
-lean: **session per workspace**, with §9.1's variant-aware buffer
-identity deliberately keeping the spanning option open. Phase-1
-experience votes before this locks.
+The agent-per-workspace workflow settles the topology: **each workspace
+is its own kmacs server** (kak lineage: session = server process),
+hosting its agents, its LSP instances, and its own live s7 image. The
+human attaches a client to whichever workspace they are inspecting —
+window-provider territory, one pane per workspace. Why this wins for
+agent-heavy work:
+
+1. **Containment by topology, not checks.** An agent cannot touch a
+   workspace whose server it is not connected to; the process boundary is
+   the blast wall, with §4.6 capabilities governing behavior inside it.
+2. **Live-image hygiene.** Each workspace's s7 image is isolated: an
+   agent redefining functions in one workspace cannot corrupt another's
+   runtime. Non-optional in an editor whose thesis is agents writing
+   live code.
+3. **Crash containment.** A wedged agent, plugin, or server takes down
+   one workspace, not the fleet.
+4. **Lifecycle = process lifecycle.** Workspace done → server exits →
+   LSPs, tasks, and state die with it. Background workspace → suspend or
+   nice the process; the OS schedules across workspaces, §6.3 lanes only
+   arbitrate within one.
+
+The supervision surface returns as a *client*: a dashboard attaches to
+all workspace servers over the §7.3 transport-agnostic protocol and
+aggregates agent activity, diagnostics deltas, and changeset summaries.
+Supporting primitive: a **session registry** — `kak -l` extended so each
+session advertises its workspace identity and metadata, giving pickers,
+dashboards, and orchestrators a discovery surface. §9.1's variant-aware
+buffer identity still permits a future spanning-session mode if one is
+ever wanted; nothing above depends on its absence.
 
 ---
 
@@ -1011,8 +1033,11 @@ experience votes before this locks.
   reject-only in v1?
 - Hook time budgets (§8.4): budget values, measurement points, and the
   demotion protocol for over-budget scheme hooks.
-- Session topology for workspaces (§9.6): per-workspace sessions vs one
-  spanning session — decided by phase-1 experience.
+- ~~Session topology for workspaces~~ — **decided: one server per
+  workspace** (§9.6), settled by the agent-per-workspace workflow.
+- Session registry (§9.6): advertisement format (workspace identity +
+  metadata), and what the supervisor-dashboard protocol needs beyond
+  ordinary client attachment.
 - Workspace resolution chain details (§9.5): provider registration order,
   tie-breaking when multiple providers claim a path, and re-resolution
   when roots change mid-session.
