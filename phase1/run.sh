@@ -121,7 +121,18 @@ case "$(cat "$tmp/reg" 2>/dev/null)" in
 esac
 echo "kill!" | "$kak" -p "$S2"; sleep 0.3; kill "$kakpid2" 2>/dev/null
 
-# 11. wire fetch of the tool schemas via the scheme-defined kmacs-tools command
+# 11. shared register bank: multi-value register crosses sessions
+S3="kmacs-p1c-$$"
+"$kak" -d -s "$S3" & kakpid3=$!
+sleep 0.7
+echo 's7 %{(begin (kak-set-register "a" (list "one" "two" "three")) (kmacs--run-command "kmacs-reg-push" (list "fleet-x" "a")))}' | "$kak" -p "$S"
+sleep 0.4
+echo 's7 %{(begin (kak-set-register "b" (kak-shared-reg-get "fleet-x")) (call-with-output-file "'"$tmp"'/shreg" (lambda (p) (write (kak-register "b") p))))}' | "$kak" -p "$S3"
+sleep 0.4
+assert_eq "shared register bank across sessions" '("one" "two" "three")' "$(cat "$tmp/shreg" 2>/dev/null)"
+echo "kill!" | "$kak" -p "$S3"; sleep 0.3; kill "$kakpid3" 2>/dev/null
+
+# 12. wire fetch of the tool schemas via the scheme-defined kmacs-tools command
 echo "kmacs-tools $tmp/tools2" | "$kak" -p "$S"
 sleep 0.4
 wire_check=$(python3 -c "
