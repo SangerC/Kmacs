@@ -988,6 +988,18 @@ agent-heavy work:
    nice the process; the OS schedules across workspaces, §6.3 lanes only
    arbitrate within one.
 
+**Read and write scopes split at the wall.** Write scope is absolute:
+agents edit only inside their own workspace. Read scope is separately
+grantable — workspace-only by default, extendable to sibling worktrees or
+arbitrary paths, because a worktree is just a directory and "base your
+work on what's in workspace B" is a filesystem read, not a breach of the
+write wall (agents save constantly, so a worktree's disk state trails its
+live state closely). For the rare case where another session's *unsaved*
+state matters, an agent process can hold a second, **read-only client
+attachment** to that session — a grant the observed session controls.
+Multiple agents (plus humans) in one session remain ordinary: clients are
+cheap, each with its own selections and authorship trail.
+
 The supervision surface returns as a *client*: a dashboard attaches to
 all workspace servers over the §7.3 transport-agnostic protocol and
 aggregates agent activity, diagnostics deltas, and changeset summaries.
