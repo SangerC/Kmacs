@@ -1009,6 +1009,17 @@ dashboards, and orchestrators a discovery surface. §9.1's variant-aware
 buffer identity still permits a future spanning-session mode if one is
 ever wanted; nothing above depends on its absence.
 
+**The reference extension: the workspace switcher.** The supervision
+dashboard doubles as the design's proof piece — an in-editor scheme
+extension that enumerates servers via the session registry, shows each
+workspace's agents and status (read-only observation grants), edits
+workspace metadata through the workspace provider, and on "switch" asks
+the **window provider** to focus — or spawn — the pane whose client is
+attached to the chosen server. The editor never moves the user's view
+itself; it asks tmux. One extension exercising the registry, observation
+grants, both provider families, and the picker UI: the Magit test in
+workspace form.
+
 ---
 
 ## 10. Open questions
