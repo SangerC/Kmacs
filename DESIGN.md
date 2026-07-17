@@ -160,6 +160,58 @@ Notes beyond the table:
   cap how Emacs-like the system can feel, and LuaJIT's bus factor is a known
   worry.
 
+### Why not Python — and the two-tier extension story
+
+Python deserves a serious answer: on criteria (4) and on human familiarity it
+wins outright, and the ecosystem argument (extensions importing tree-sitter,
+numpy, ML libraries) is real. It loses because the interpretation layer's job
+description is dominated by the criteria where Python is structurally — not
+marginally — weakest:
+
+- **Embedding CPython is a known swamp.** The interpreter assumes it owns the
+  process: signals, global state, the GIL, and the eternal "which Python,
+  whose venv?" bug class of every Python-embedded tool (vim, GDB, Sublime).
+  s7 is a C file compiled in; CPython is a system dependency with a version
+  matrix, plus tens of milliseconds of startup in an editor whose clients
+  spawn constantly.
+- **The GIL collides with the async core (§4.5).** One GIL-holding thread of
+  Python-level progress means a single busy plugin stalls all others and the
+  editor bridge; marrying asyncio's loop to the core C++ loop is the classic
+  two-event-loops problem. Telling case study: Sublime Text — the flagship
+  Python-scripted editor — moved plugin execution out of process entirely
+  (`plugin_host`). Even Python's biggest editor success went viewer-not-host
+  about Python.
+- **The Emacs property fails.** Redefinition does not propagate through
+  `from x import y` bindings, `importlib.reload` is half-broken, and there is
+  no macro system to make keymaps/modes/commands a declarative substrate.
+  Emacs config is a program; Python config is a script that calls functions.
+  For agents writing extensions live in the running editor, code-as-data is
+  the mechanism, not an aesthetic.
+- **Capabilities (§4.6) become nearly impossible.** Python is notoriously
+  unsandboxable in-process — ambient authority everywhere (`os`, `socket`,
+  `ctypes`), and the pysandbox postmortem declared the approach broken by
+  design. With s7 or Lua, the world available to an extension is *only what
+  the core injects* — the capability model is the environment itself.
+
+The resolution is the project's own principle applied to plugin runtimes:
+**viewer-not-host, so Python does not need to be embedded to be first-class.**
+The session protocol is language-agnostic; a plugin that wants numpy is an
+external process speaking to the FFI over the socket — the phase-0 daemon
+pattern, the way Neovim's remote-plugin API admits any language while Lua
+stays embedded, and what MCP/ACP already are. This is the **two-tier
+extension story**:
+
+- **Tier A (embedded):** the live layer — UI, keymaps, commands, synchronous
+  editing logic — in the embedded language, chosen for embeddability,
+  liveness, and sandboxability.
+- **Tier B (out-of-process):** heavy analysis, ML tooling, agent harnesses —
+  any language, speaking the session protocol; Python is the natural citizen
+  here.
+
+Python wins every criterion about *who writes the code* and loses every
+criterion about *being the code's runtime inside an editor*. The two-tier
+answer takes both wins.
+
 ### Recommendation
 
 **s7 if the soul wins; LuaJIT+Fennel if the ecosystem wins.** The tiebreaker
