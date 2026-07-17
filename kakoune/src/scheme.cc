@@ -5,6 +5,7 @@
 #include "command_manager.hh"
 #include "context.hh"
 #include "display_buffer.hh"
+#include "event_manager.hh"
 #include "exception.hh"
 #include "face_registry.hh"
 #include "option_manager.hh"
@@ -14,6 +15,12 @@
 #include "utils.hh"
 
 #include "s7.h"
+
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstdio>
+#include <map>
+#include <memory>
 
 namespace Kakoune
 {
@@ -135,6 +142,83 @@ s7_pointer kak_option(s7_scheme* sc, s7_pointer args)
 
 String call_scheme_str(s7_scheme* sc, const char* fn, s7_pointer arglist, Context& context);
 
+// ---- async streams on the editor's event loop ----------------------------
+// The §8 laws made real: kakoune's EventManager is the only scheduler;
+// scheme sees chunks via callbacks and rebuilds fiber ergonomics with
+// continuations (ported from the phase-0 bake-off round 3).
+
+struct SchemeStream
+{
+    FILE* pf = nullptr;
+    std::unique_ptr<FDWatcher> watcher;
+    bool dead = false;
+};
+
+// heap-allocated and deliberately never destroyed: FDWatcher's destructor
+// unregisters from EventManager, which is already gone during static
+// destruction at process exit
+std::map<int, SchemeStream>& streams()
+{
+    static auto* m = new std::map<int, SchemeStream>;
+    return *m;
+}
+
+// stream callbacks fire from the event loop with no command context;
+// results are logged, never thrown (there is no caller to catch)
+void dispatch_stream_event(const char* fn, int fd, const char* data, ssize_t len)
+{
+    Context empty_context{Context::EmptyContextFlag{}};
+    Context* prev = g_context;
+    g_context = &empty_context;
+    auto restore = on_scope_end([prev] { g_context = prev; });
+    s7_pointer args = data
+        ? s7_list(g_scheme, 2, s7_make_integer(g_scheme, fd),
+                  s7_make_string_with_length(g_scheme, data, (s7_int)len))
+        : s7_list(g_scheme, 1, s7_make_integer(g_scheme, fd));
+    s7_pointer res = s7_call(g_scheme, s7_name_to_value(g_scheme, fn), args);
+    if (s7_is_string(res) and s7_string(res)[0] != '\0')
+        write_to_debug_buffer(format("s7 stream: {}", s7_string(res)));
+}
+
+s7_pointer kak_spawn_stream(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-spawn-stream", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        for (auto it = streams().begin(); it != streams().end();) // reap outside dispatch
+            it = it->second.dead ? streams().erase(it) : std::next(it);
+        FILE* pf = popen(s7_string(s7_car(args)), "r");
+        if (not pf)
+            return kak_error(sc, "kak-spawn-stream: popen failed");
+        int fd = fileno(pf);
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        auto& stream = streams()[fd];
+        stream.pf = pf;
+        stream.watcher = std::make_unique<FDWatcher>(fd, FdEvents::Read, EventMode::Normal,
+            [fd](FDWatcher& watcher, FdEvents, EventMode)
+            {
+                char buf[4096];
+                ssize_t n = read(fd, buf, sizeof buf);
+                if (n > 0)
+                    dispatch_stream_event("kmacs--on-chunk", fd, buf, n);
+                else if (n == 0)
+                {
+                    watcher.disable();
+                    auto it = streams().find(fd);
+                    if (it != streams().end())
+                    {
+                        pclose(it->second.pf);
+                        it->second.pf = nullptr;
+                        it->second.dead = true;
+                    }
+                    dispatch_stream_event("kmacs--on-closed", fd, nullptr, 0);
+                }
+                // n < 0 with EAGAIN: spurious wakeup, ignore
+            });
+        return s7_make_integer(sc, fd);
+    KAK_PRIMITIVE_END
+}
+
 // (kmacs--register-command name): C-side half of kak-define-command; the
 // scheme half stores the closure in kmacs--commands
 s7_pointer kmacs_register_command(s7_scheme* sc, s7_pointer args)
@@ -205,6 +289,98 @@ constexpr const char* bootstrap = R"scm(
     (lambda () ((hash-table-ref kmacs--hooks id) param) "")
     (lambda (type info) (kmacs--error->string type info))))
 
+;; ---- cooperative tasks on the editor's event loop -----------------------
+;; ported from the phase-0 bake-off: sequential-looking async code from
+;; continuations, with the C++ event loop as the only scheduler. Tasks
+;; always exit by jumping to the live scheduler continuation, never by
+;; returning into a host callback frame that already ended.
+
+(define kmacs--scheduler-k #f)
+(define kmacs--waiters (make-hash-table))       ; stream id -> suspended continuation
+(define kmacs--queues (make-hash-table))        ; stream id -> list of pending lines
+(define kmacs--stream-closed (make-hash-table)) ; stream id -> #t after EOF
+(define kmacs--line-buffers (make-hash-table))  ; stream id -> partial line
+
+(define (kmacs--resume-with thunk)
+  (let ((prev kmacs--scheduler-k))
+    (call/cc
+     (lambda (return)
+       (set! kmacs--scheduler-k return)
+       (thunk)))
+    (set! kmacs--scheduler-k prev)))
+
+(define (kak-spawn-task thunk)
+  "(kak-spawn-task thunk) run thunk as a suspendable task on the editor loop"
+  (kmacs--resume-with (lambda () (thunk) (kmacs--scheduler-k #t))))
+
+(define (kmacs--enqueue! id line)
+  (hash-table-set! kmacs--queues id
+                   (append (or (hash-table-ref kmacs--queues id) ()) (list line))))
+
+(define (kmacs--pop! id)
+  (let ((q (or (hash-table-ref kmacs--queues id) ())))
+    (and (pair? q)
+         (begin (hash-table-set! kmacs--queues id (cdr q))
+                (car q)))))
+
+(define (kak-await-line id)
+  "(kak-await-line id) next line from stream id, suspending the task; #f at EOF"
+  (let poll ()
+    (or (kmacs--pop! id)
+        (if (hash-table-ref kmacs--stream-closed id)
+            #f
+            (begin
+              (call/cc
+               (lambda (k)
+                 (hash-table-set! kmacs--waiters id k)
+                 (kmacs--scheduler-k #t)))
+              (poll))))))
+
+(define (kmacs--pump! id)
+  (let loop ()
+    (let ((k (hash-table-ref kmacs--waiters id)))
+      (when (and k
+                 (or (pair? (or (hash-table-ref kmacs--queues id) ()))
+                     (hash-table-ref kmacs--stream-closed id)))
+        (hash-table-set! kmacs--waiters id #f)
+        (kmacs--resume-with (lambda () (k #t)))
+        (loop)))))
+
+(define (kmacs--on-chunk id chunk)
+  (catch #t
+    (lambda ()
+      (let loop ((data (string-append (or (hash-table-ref kmacs--line-buffers id) "") chunk)))
+        (let ((i (char-position #\newline data)))
+          (if i
+              (begin
+                (let ((line (substring data 0 i)))
+                  (unless (equal? line "") (kmacs--enqueue! id line)))
+                (loop (substring data (+ i 1))))
+              (hash-table-set! kmacs--line-buffers id data))))
+      (kmacs--pump! id)
+      "")
+    (lambda (type info) (kmacs--error->string type info))))
+
+(define (kmacs--on-closed id)
+  (catch #t
+    (lambda ()
+      (hash-table-set! kmacs--line-buffers id #f)
+      (hash-table-set! kmacs--stream-closed id #t)
+      (kmacs--pump! id)
+      "")
+    (lambda (type info) (kmacs--error->string type info))))
+
+(define (kak-stream-lines cmd func)
+  "(kak-stream-lines cmd func) run shell cmd, calling (func line) per output line as it arrives"
+  (let ((sid (kak-spawn-stream cmd)))
+    (kak-spawn-task
+     (lambda ()
+       (let loop ((line (kak-await-line sid)))
+         (when line
+           (func line)
+           (loop (kak-await-line sid))))))
+    sid))
+
 )
 )scm";
 
@@ -227,6 +403,8 @@ s7_scheme* scheme_instance()
         define("kak-option", kak_option, 1, 0, "(kak-option name) option value as string");
         define("kmacs--register-command", kmacs_register_command, 1, 0,
                "(kmacs--register-command name) internal: C half of kak-define-command");
+        define("kak-spawn-stream", kak_spawn_stream, 1, 0,
+               "(kak-spawn-stream cmd) run shell cmd on the editor event loop; returns stream id");
         s7_eval_c_string(g_scheme, bootstrap);
     }
     return g_scheme;

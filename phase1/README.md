@@ -48,9 +48,19 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
 ../../phase1/run.sh             # embedding e2e: eval, persistence, kak-exec, errors
 ```
 
+- **Async on the editor's own loop** (DESIGN §8.3 made real): kakoune's
+  EventManager is the only scheduler. `(kak-spawn-stream cmd)` runs a
+  subprocess as an FDWatcher source; the phase-0 continuation task
+  library is ported into the bootstrap (`kak-spawn-task`,
+  `kak-await-line`, `kak-stream-lines`), so streaming code reads
+  sequentially while the editor stays fully responsive — verified by an
+  eval answered mid-stream. Stream callbacks run in an empty context;
+  errors are logged to `*debug*`, never thrown into the event loop.
+
 ## Next
 
-In rough order: expose real editor state (buffers, selections, options) as
-scheme values; hooks dispatching into scheme (editor-calls-extension);
-port the phase-0 task library onto the server's event loop; then the
-typed-signature FFI layer from DESIGN §3.
+In rough order: the typed-signature FFI layer from DESIGN §3 (one schema
+source generating docs, runtime contracts, and MCP tool schemas); the
+session registry (§9.6); workspace model primitives (§9.5); then the
+first stock scheme in the box (`git.scm`, pickers) toward the Magit
+test.

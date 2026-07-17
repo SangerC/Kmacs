@@ -62,6 +62,21 @@ assert_eq "kak-replace-selections over multicursor" "<alpha,><beta,><gamma,>" "$
 
 kill "$cpid" 2>/dev/null
 
+# 7. async streaming on the editor loop: editor stays responsive mid-stream
+echo 's7 %{(begin (kak-exec "declare-option str-list stream") (kak-stream-lines "for i in 1 2 3; do echo tok-$i; sleep 0.6; done" (lambda (l) (kak-exec (string-append "set-option -add global stream " l)))))}' | "$kak" -p "$S"
+sleep 0.3
+echo 's7 %{(kak-exec (string-append "echo -to-file '"$tmp"'/mid -- " (object->string (* 6 7))))}' | "$kak" -p "$S"
+sleep 0.4
+assert_eq "eval answered mid-stream" "42" "$(cat "$tmp/mid" 2>/dev/null)"
+case "$(cat "$tmp/mid" 2>/dev/null)$(echo 'echo -to-file '"$tmp"'/snap %opt{stream}' | "$kak" -p "$S"; sleep 0.3; cat "$tmp/snap" 2>/dev/null)" in
+    *tok-3*) echo "  FAIL: stream already complete at eval time (not concurrent)"; fails=$((fails + 1)) ;;
+    *)       echo "  ok: stream still in flight at eval time" ;;
+esac
+sleep 2
+echo 'echo -to-file '"$tmp"'/final %opt{stream}' | "$kak" -p "$S"
+sleep 0.4
+assert_eq "stream complete in order" "tok-1 tok-2 tok-3" "$(cat "$tmp/final" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null
