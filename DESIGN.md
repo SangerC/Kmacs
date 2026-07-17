@@ -889,7 +889,42 @@ supervision dashboard (N workspaces, which agent is where, cross-repo
 diff-vs-base at a glance) is a plugin over session + provider state:
 Magit-test material, not core.
 
-### 9.5 Open lean: session topology
+### 9.5 The core workspace model: roots + metadata, meaning lives in providers
+
+Does the vanilla editor have a workspace concept? Yes — but core knows
+the *shape* while providers know the *meaning*. The entire core model:
+
+- a workspace = an **ordered set of roots** (directories) + an **opaque
+  metadata map** + an identity;
+- buffers map to roots by longest prefix (feeding §9.1 buffer identity);
+  files outside every root are simply rootless and still editable;
+- core never assumes roots share a parent, never assumes the workspace
+  directory is an ancestor of its roots, and never interprets layout —
+  "these roots are worktrees of different repos under a `repos/` folder"
+  is provider knowledge, not core knowledge. Git, branches, and repos do
+  not appear in the core model at all.
+
+Precedents triangulate this shape: **project.el** (a tiny detection
+protocol, providers answer "what project contains this path?"),
+**VS Code multi-root workspaces** (a workspace is literally a folder list
+plus settings, and the open directory needn't be a repo — the proof case
+for workspace-dir-isn't-a-repo layouts), and **LSP `workspaceFolders`**
+(multi-root is already the wire model, so the roots list feeds §6 session
+services directly).
+
+**Resolution is a provider chain**, asked in order when the editor opens
+at a path: explicit user config → dedicated workspace-manager providers
+(recognize their own workspace structure, return N roots + metadata) →
+stock git fallback (walk up to `.git`, single-root workspace) →
+bare-directory fallback (cwd as lone root). Plain-repo workflows get a
+one-root workspace and never notice the machinery.
+
+VCS integration follows the kak precedent (`git.kak` ships in the box
+but not in core): a stock `git.scm` — blame, diff state, and the git
+fallback provider itself — written entirely against the FFI. Core stays
+VCS-agnostic; a post-git future is a provider swap, not surgery.
+
+### 9.6 Open lean: session topology
 
 Per-workspace sessions (one task, one agent team, N repos, one authorship
 log — with crash isolation and capability simplicity; supervision as
@@ -935,8 +970,11 @@ experience votes before this locks.
   reject-only in v1?
 - Hook time budgets (§8.4): budget values, measurement points, and the
   demotion protocol for over-budget scheme hooks.
-- Session topology for workspaces (§9.5): per-workspace sessions vs one
+- Session topology for workspaces (§9.6): per-workspace sessions vs one
   spanning session — decided by phase-1 experience.
+- Workspace resolution chain details (§9.5): provider registration order,
+  tie-breaking when multiple providers claim a path, and re-resolution
+  when roots change mid-session.
 - The workspace-provider interface (§9.4): the minimal
   list/create/assign/status + metadata contract that both plain git and
   dedicated workspace managers can satisfy.
