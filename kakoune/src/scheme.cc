@@ -21,12 +21,16 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 
 namespace Kakoune
 {
+
+String runtime_directory(); // main.cc
 
 namespace
 {
@@ -215,14 +219,22 @@ s7_pointer kak_workspace_sessions(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
-// shared register bank: a per-user directory beside the session sockets,
-// readable by every session (and headless agents — no clipboard involved)
-s7_pointer kmacs_shared_dir(s7_scheme* sc, s7_pointer args)
+// general filesystem primitives: features like the shared register bank
+// are stock extensions composed from these, never core (DESIGN §5)
+s7_pointer kak_session_dir(s7_scheme* sc, s7_pointer args)
 {
     KAK_PRIMITIVE_BEGIN
-        String dir = format("{}/shared-regs", session_directory());
-        make_directory(dir, 0700);
-        return make_str(sc, dir);
+        return make_str(sc, session_directory());
+    KAK_PRIMITIVE_END
+}
+
+s7_pointer kak_mkdir(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-mkdir", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        make_directory(s7_string(s7_car(args)), 0700);
+        return s7_t(sc);
     KAK_PRIMITIVE_END
 }
 
@@ -641,49 +653,19 @@ constexpr const char* bootstrap = R"scm(
     (lambda (p) (display info p)))
   #t)
 
-;; ---- shared register bank ------------------------------------------------
-;; per-session registers stay isolated (a feature: workspaces don't pollute
-;; each other); the bank is the explicit, named, multi-value channel between
-;; sessions — clipboard-free, so headless agents can use it too.
-
-(define (kak-shared-reg-set name strings)
-  "(kak-shared-reg-set name strings) store a list of strings in the shared register bank"
-  (call-with-output-file (string-append (kmacs--shared-dir) "/" name)
-    (lambda (p) (write strings p)))
-  #t)
-
-(define (kak-shared-reg-get name)
-  "(kak-shared-reg-get name) list of strings from the shared register bank, or ()"
-  (catch #t
-    (lambda ()
-      (call-with-input-file (string-append (kmacs--shared-dir) "/" name) read))
-    (lambda ignored ())))
-
 (kak-defsig "kak-register" "register contents as a list of strings" 'list-of-string #f
   '("name" string "register name"))
 (kak-defsig "kak-set-register" "set register to a list of strings" 'boolean #f
   '("name" string "register name")
   '("strings" list-of-string "values, one per selection"))
-(kak-defsig "kak-shared-reg-set" "store strings in the cross-session shared register bank" 'boolean #f
-  '("name" string "shared register name")
-  '("strings" list-of-string "values to store"))
-(kak-defsig "kak-shared-reg-get" "read strings from the cross-session shared register bank" 'list-of-string #f
-  '("name" string "shared register name"))
+(kak-defsig "kak-session-dir" "per-user directory holding session sockets and registry files" 'string #f)
+(kak-defsig "kak-mkdir" "create a directory (and parents); idempotent" 'boolean #f
+  '("path" string "directory path"))
 
 (for-each kmacs--wrap-contract!
           '("kak-exec" "kak-replace-selections" "kak-option" "kak-show-location"
             "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"
-            "kak-workspace-announce" "kak-register" "kak-set-register"
-            "kak-shared-reg-set" "kak-shared-reg-get"))
-
-;; human-facing bridge commands: kak registers <-> shared bank
-(kak-define-command "kmacs-reg-push"
-  (lambda (shared-name reg)
-    (kak-shared-reg-set shared-name (kak-register reg))))
-
-(kak-define-command "kmacs-reg-pull"
-  (lambda (shared-name reg)
-    (kak-set-register reg (kak-shared-reg-get shared-name))))
+            "kak-workspace-announce" "kak-register" "kak-set-register" "kak-mkdir"))
 
 ;; the schema fetch channel for external harnesses, itself a scheme-defined
 ;; command: `echo "kmacs-tools <file>" | kak -p <session>` then read the file
@@ -720,14 +702,38 @@ s7_scheme* scheme_instance()
                "(kak-register name) register contents as a list of strings");
         define("kak-set-register", kak_register_set, 2, 0,
                "(kak-set-register name strings) set register to a list of strings");
-        define("kmacs--shared-dir", kmacs_shared_dir, 0, 0,
-               "(kmacs--shared-dir) internal: per-user shared register bank directory");
+        define("kak-session-dir", kak_session_dir, 0, 0,
+               "(kak-session-dir) per-user directory holding session sockets and registry files");
+        define("kak-mkdir", kak_mkdir, 1, 0,
+               "(kak-mkdir path) create a directory (and parents); idempotent");
         define("kak-session", kak_session_name, 0, 0, "(kak-session) this session's name");
         define("kmacs--session-file", kmacs_session_file, 1, 0,
                "(kmacs--session-file name) internal: registry file path for a session");
         define("kak-workspace-sessions", kak_workspace_sessions, 0, 0,
                "(kak-workspace-sessions) list of (session-name info-or-#f) for live sessions");
         s7_eval_c_string(g_scheme, bootstrap);
+
+        // stock extensions: scheme files shipped with the editor, loaded in
+        // sorted order from $KMACS_RUNTIME (dev/test) or <runtime>/scm
+        String scm_dir;
+        if (const char* env = getenv("KMACS_RUNTIME"))
+            scm_dir = env;
+        else
+            scm_dir = format("{}/scm", runtime_directory());
+        if (file_exists(scm_dir))
+        {
+            auto files = list_files(scm_dir);
+            std::sort(files.begin(), files.end());
+            for (auto& file : files)
+            {
+                if (StringView{file}.length() < 4 or
+                    StringView{file}.substr(file.length() - 4) != ".scm")
+                    continue;
+                String path = format("{}/{}", scm_dir, file);
+                if (not s7_load(g_scheme, path.c_str()))
+                    fprintf(stderr, "kmacs: failed to load %s\n", path.c_str());
+            }
+        }
     }
     return g_scheme;
 }

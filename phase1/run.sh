@@ -16,6 +16,9 @@ assert_eq() {
 
 [ -x "$kak" ] || { echo "build first: cd kakoune/src && make"; exit 1; }
 
+# stock scheme extensions load from here (shared-regs.scm etc.)
+export KMACS_RUNTIME="$here/../kakoune/scm"
+
 "$kak" -d -s "$S" & kakpid=$!
 sleep 0.7
 
@@ -138,7 +141,9 @@ sleep 0.4
 wire_check=$(python3 -c "
 import json
 tools = json.load(open('$tmp/tools2'))
-assert any(t['name'] == 'kak_exec' for t in tools)
+names = [t['name'] for t in tools]
+assert 'kak_exec' in names
+assert 'kak_shared_reg_set' in names  # extension-declared sig projects too
 print('valid')" 2>&1)
 assert_eq "kmacs-tools wire fetch" "valid" "$wire_check"
 

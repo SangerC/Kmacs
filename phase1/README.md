@@ -83,14 +83,21 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   begun). The interpreter is eagerly initialized at startup so
   scheme-defined commands exist before the first wire request.
 
-- **Registers in the FFI + the shared register bank**: `(kak-register
-  name)` / `(kak-set-register name strings)` expose kakoune's
-  multi-value registers to scheme, and the **shared bank**
-  (`kak-shared-reg-set/-get`, plus `kmacs-reg-push`/`kmacs-reg-pull`
-  bridge commands) gives sessions an explicit, named, multi-value
-  channel — files beside the session sockets, so it needs no clipboard
-  and works for headless agents. Per-session registers stay isolated by
-  default; the system clipboard remains the OS-interop boundary.
+- **Registers in the FFI**: `(kak-register name)` /
+  `(kak-set-register name strings)` expose kakoune's multi-value
+  registers to scheme, alongside general filesystem primitives
+  (`kak-session-dir`, `kak-mkdir`).
+- **Stock extensions** (`../kakoune/scm/*.scm`, loaded sorted at
+  startup; `$KMACS_RUNTIME` overrides the directory for dev/test). The
+  first one is `shared-regs.scm` — the cross-session **shared register
+  bank** (`kak-shared-reg-set/-get`, `kmacs-reg-push`/`-pull` bridge
+  commands): named multi-value channels as files beside the session
+  sockets, clipboard-free so headless agents can use them. It is pure
+  scheme over general primitives — per DESIGN §5, the feature lives in
+  an extension, not core — and it declares its own signatures, so its
+  functions get the same contracts, docs, and MCP tool projection as
+  core primitives. Per-session registers stay isolated by default; the
+  system clipboard remains the OS-interop boundary.
 
 ## Next
 
