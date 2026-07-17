@@ -1137,9 +1137,11 @@ The three watchpoints where cross-platform editors classically rot:
   cell-attribute overlay primitive?
 - The picker-provider interface: what the FFI exposes for external choosers
   (fzf, rofi, tmux menus) so list + select + act round-trips cleanly.
-- The typed-signature format for FFI primitives: one schema source
-  generating MCP tool schemas, docs, and runtime contracts — what does the
-  signature language look like? (Now also carries position types, §7.2.)
+- ~~The typed-signature format for FFI primitives~~ — **v1 decided and
+  implemented** (`kak-defsig` in the phase-1 bootstrap: one declaration
+  per primitive → runtime contracts, `kak-doc`, and the MCP tool-schema
+  projection). Still open: position types (§7.2) and richer schema
+  vocabulary as the FFI grows.
 - Session-service lifecycle shared by LSP/tree-sitter/DAP (§7.1): one
   supervisor design or per-service?
 - Transport framing for remote sessions (§7.3): what does the client

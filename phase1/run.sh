@@ -89,6 +89,23 @@ echo 'echo -to-file '"$tmp"'/final %opt{stream}' | "$kak" -p "$S"
 sleep 0.4
 assert_eq "stream complete in order" "tok-1 tok-2 tok-3" "$(cat "$tmp/final" 2>/dev/null)"
 
+# 9. typed signatures: contract errors, docs, and the MCP tool projection
+echo 's7 %{(catch #t (lambda () (kak-exec 42)) (lambda (t i) (call-with-output-file "'"$tmp"'/viol" (lambda (p) (display (apply format #f i) p)))))}' | "$kak" -p "$S"
+sleep 0.4
+assert_eq "contract violation is structured" "kak-exec: expected string for parameter cmds, got 42" "$(cat "$tmp/viol" 2>/dev/null)"
+echo 's7 %{(call-with-output-file "'"$tmp"'/tools" (lambda (p) (display (kak-tool-schemas) p)))}' | "$kak" -p "$S"
+sleep 0.4
+schema_check=$(python3 -c "
+import json
+tools = json.load(open('$tmp/tools'))
+names = [t['name'] for t in tools]
+assert 'kak_exec' in names and 'kak_show_location' in names
+assert 'kak_define_command' not in names  # tier-a-only excluded
+ke = next(t for t in tools if t['name']=='kak_exec')
+assert ke['inputSchema']['properties']['cmds']['type'] == 'string'
+print('valid')" 2>&1)
+assert_eq "MCP tool schemas project from signatures" "valid" "$schema_check"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

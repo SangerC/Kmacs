@@ -62,10 +62,19 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   eval answered mid-stream. Stream callbacks run in an empty context;
   errors are logged to `*debug*`, never thrown into the event loop.
 
+- **Typed signatures — one source, three projections** (DESIGN §3 hedge,
+  §4.2 promise): `(kak-defsig ...)` declares each primitive's signature
+  once; from it come **runtime contracts** (structured errors:
+  `kak-exec: expected string for parameter cmds, got 42`), **in-editor
+  docs** (`(kak-doc name)`, `(kak-signatures)` — the §7.6 runtime
+  self-description story), and the **MCP tool-schema projection**
+  (`(kak-tool-schemas)` emits JSON tool definitions; closure-taking /
+  task-semantics primitives are marked tier-a-only and excluded). The
+  editor's agent tool surface is now generated, not hand-written.
+
 ## Next
 
-In rough order: the typed-signature FFI layer from DESIGN §3 (one schema
-source generating docs, runtime contracts, and MCP tool schemas); the
-session registry (§9.6); workspace model primitives (§9.5); then the
-first stock scheme in the box (`git.scm`, pickers) toward the Magit
-test.
+In rough order: the session registry (§9.6); workspace model primitives
+(§9.5); an `kmacs-tools` wire command so external harnesses can fetch
+the schema projection; then the first stock scheme in the box
+(`git.scm`, pickers) toward the Magit test.

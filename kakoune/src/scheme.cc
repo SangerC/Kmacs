@@ -389,6 +389,168 @@ constexpr const char* bootstrap = R"scm(
            (loop (kak-await-line sid))))))
     sid))
 
+;; ---- typed signatures: one source -> contracts, docs, tool schemas ------
+;; DESIGN §3 (type the boundary) and §4.2 (one API, two consumers): each
+;; FFI primitive declares a signature once; from it come runtime contract
+;; checks with structured errors, in-editor docs, and the MCP tool-schema
+;; projection for agents. Signatures marked tier-a-only (closure params,
+;; task semantics) are excluded from the tool projection.
+
+(define kmacs--signatures (make-hash-table))
+(define kmacs--signature-names ())
+
+(define (kak-defsig name doc return-type tier-a-only . params)
+  "(kak-defsig name doc return-type tier-a-only params...) declare an FFI signature; each param is (name type doc)"
+  (hash-table-set! kmacs--signatures name (list doc return-type tier-a-only params))
+  (set! kmacs--signature-names (append kmacs--signature-names (list name))))
+
+(define (kmacs--all-strings? lst)
+  (or (null? lst)
+      (and (pair? lst) (string? (car lst)) (kmacs--all-strings? (cdr lst)))))
+
+(define (kmacs--type-ok? type val)
+  (case type
+    ((string) (string? val))
+    ((integer) (integer? val))
+    ((boolean) (boolean? val))
+    ((list-of-string) (and (list? val) (kmacs--all-strings? val)))
+    ((procedure) (procedure? val))
+    (else #t)))
+
+(define (kmacs--check-args! name params args)
+  (unless (= (length args) (length params))
+    (error 'contract-violation
+           (format #f "~A: expected ~D argument(s), got ~D"
+                   name (length params) (length args))))
+  (for-each
+   (lambda (param arg)
+     (unless (kmacs--type-ok? (cadr param) arg)
+       (error 'contract-violation
+              (format #f "~A: expected ~A for parameter ~A, got ~A"
+                      name (cadr param) (car param) (object->string arg)))))
+   params args))
+
+(define (kmacs--wrap-contract! name)
+  (let* ((sym (string->symbol name))
+         (sig (hash-table-ref kmacs--signatures name))
+         (params (cadddr sig))
+         (orig (symbol->value sym)))
+    (unless (null? params)
+      (eval (list 'set! sym
+                  (lambda args
+                    (kmacs--check-args! name params args)
+                    (apply orig args)))
+            (rootlet)))))
+
+(define (kak-doc name)
+  "(kak-doc name) documentation for an FFI primitive, from its signature"
+  (let ((sig (hash-table-ref kmacs--signatures name)))
+    (if (not sig)
+        (string-append name ": no signature recorded")
+        (let ((doc (car sig)) (ret (cadr sig)) (params (cadddr sig)))
+          (string-append
+           "(" name
+           (apply string-append (map (lambda (p) (string-append " " (car p))) params))
+           ") -> " (object->string ret) "\n  " doc
+           (apply string-append
+                  (map (lambda (p)
+                         (string-append "\n  " (car p) ": " (object->string (cadr p))
+                                        " -- " (caddr p)))
+                       params)))))))
+
+(define (kak-signatures)
+  "(kak-signatures) names of all signed FFI primitives"
+  kmacs--signature-names)
+
+(define (kmacs--json-escape s)
+  (apply string-append
+         (map (lambda (c)
+                (cond ((char=? c #\") "\\\"")
+                      ((char=? c #\\) "\\\\")
+                      ((char=? c #\newline) "\\n")
+                      ((char=? c #\tab) "\\t")
+                      (else (string c))))
+              (string->list s))))
+
+(define (kmacs--json-param-type type)
+  (case type
+    ((string) "\"type\":\"string\"")
+    ((integer) "\"type\":\"integer\"")
+    ((boolean) "\"type\":\"boolean\"")
+    ((list-of-string) "\"type\":\"array\",\"items\":{\"type\":\"string\"}")
+    (else "\"type\":\"string\"")))
+
+(define (kmacs--join strs sep)
+  (if (null? strs) ""
+      (let loop ((acc (car strs)) (rest (cdr strs)))
+        (if (null? rest) acc
+            (loop (string-append acc sep (car rest)) (cdr rest))))))
+
+(define (kmacs--tool-json name)
+  (let* ((sig (hash-table-ref kmacs--signatures name))
+         (doc (car sig))
+         (params (cadddr sig)))
+    (string-append
+     "{\"name\":\"" (kmacs--json-escape (kmacs--join (map (lambda (c) (if (char=? c #\-) "_" (string c))) (string->list name)) ""))
+     "\",\"description\":\"" (kmacs--json-escape doc)
+     "\",\"inputSchema\":{\"type\":\"object\",\"properties\":{"
+     (kmacs--join
+      (map (lambda (p)
+             (string-append "\"" (car p) "\":{" (kmacs--json-param-type (cadr p))
+                            ",\"description\":\"" (kmacs--json-escape (caddr p)) "\"}"))
+           params)
+      ",")
+     "},\"required\":[" (kmacs--join (map (lambda (p) (string-append "\"" (car p) "\"")) params) ",")
+     "]}}")))
+
+(define (kak-tool-schemas)
+  "(kak-tool-schemas) MCP tool schemas (JSON) projected from the FFI signatures"
+  (string-append
+   "["
+   (kmacs--join
+    (map kmacs--tool-json
+         (let loop ((names kmacs--signature-names) (acc ()))
+           (if (null? names) (reverse acc)
+               (loop (cdr names)
+                     (if (caddr (hash-table-ref kmacs--signatures (car names)))
+                         acc
+                         (cons (car names) acc))))))
+    ",")
+   "]"))
+
+;; ---- the signatures themselves ------------------------------------------
+
+(kak-defsig "kak-exec" "execute kakoune commands in the current context" 'boolean #f
+  '("cmds" string "command string to execute"))
+(kak-defsig "kak-buffer-name" "current buffer name" 'string #f)
+(kak-defsig "kak-buffer-text" "current buffer content" 'string #f)
+(kak-defsig "kak-selections" "list of selection contents" 'list-of-string #f)
+(kak-defsig "kak-selection-ranges" "0-based (anchor-line anchor-col cursor-line cursor-col) per selection" 'list #f)
+(kak-defsig "kak-replace-selections" "replace each selection with the matching string, as one undoable edition" 'boolean #f
+  '("strings" list-of-string "one replacement per selection"))
+(kak-defsig "kak-option" "option value as string" 'string #f
+  '("name" string "option name"))
+(kak-defsig "kak-show-location" "make a client display a file at a line, centered" 'boolean #f
+  '("client" string "target client name")
+  '("file" string "file path to display")
+  '("line" integer "1-based line number"))
+(kak-defsig "kak-spawn-stream" "run a shell command on the editor event loop; returns stream id" 'integer #f
+  '("cmd" string "shell command"))
+(kak-defsig "kak-define-command" "define a kak command running a scheme closure" 'boolean #t
+  '("name" string "command name")
+  '("func" procedure "handler closure"))
+(kak-defsig "kak-on-hook" "run a scheme closure on a kak hook" 'integer #t
+  '("hook" string "hook name")
+  '("filter" string "hook filter regex")
+  '("func" procedure "handler closure, receives the hook param"))
+(kak-defsig "kak-stream-lines" "run shell cmd, calling func per output line as it arrives" 'integer #t
+  '("cmd" string "shell command")
+  '("func" procedure "per-line closure"))
+
+(for-each kmacs--wrap-contract!
+          '("kak-exec" "kak-replace-selections" "kak-option" "kak-show-location"
+            "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"))
+
 )
 )scm";
 
