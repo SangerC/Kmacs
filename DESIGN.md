@@ -420,6 +420,19 @@ multicursor-as-primitive, the agent's activity is representable as *its own
 selection set*, visible like a pair programmer's cursor. This falls out nearly
 free from Kakoune's design and is something Emacs and VS Code have to fake.
 
+**Clients are addressable within a session.** Kakoune's
+`evaluate-commands -client <name>` runs commands in another client's
+context, and its jumpclient/toolsclient/docsclient conventions already
+build on this. Consequence for agents: "show me the validation logic" →
+the agent steers the *human's* viewport to the buffer and line
+(`kak-show-location` in the phase-1 FFI). Isolation is the session
+boundary (§9.6), not the client boundary; whether a given agent may drive
+a given client's view is a capability grant (§4.6) — low-stakes display
+state, instantly reversible. Two modes fall out: **jump** (agent drives
+your client directly) and **follow** (agent moves its own visible
+selections; an extension mirrors its location into your client on
+demand).
+
 ### 4.2 One API surface, two consumers
 
 The FFI designed for the extension language **is** the tool schema for models.

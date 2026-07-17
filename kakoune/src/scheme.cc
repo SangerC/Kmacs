@@ -370,6 +370,14 @@ constexpr const char* bootstrap = R"scm(
       "")
     (lambda (type info) (kmacs--error->string type info))))
 
+;; cross-client steering: clients are addressable within the session, so
+;; an agent client can drive what a human client displays ("show me this"
+;; -> the buffer appears in your window). Gated by capabilities later.
+(define (kak-show-location client file line)
+  "(kak-show-location client file line) make client display file at line, centered"
+  (kak-exec (format #f "evaluate-commands -client ~A %{ edit ~A ; execute-keys ~Dgvv }"
+                    client file line)))
+
 (define (kak-stream-lines cmd func)
   "(kak-stream-lines cmd func) run shell cmd, calling (func line) per output line as it arrives"
   (let ((sid (kak-spawn-stream cmd)))

@@ -62,7 +62,19 @@ assert_eq "kak-replace-selections over multicursor" "<alpha,><beta,><gamma,>" "$
 
 kill "$cpid" 2>/dev/null
 
-# 7. async streaming on the editor loop: editor stays responsive mid-stream
+# 7. cross-client steering: a second connection (the "agent") makes
+# client0 (the "human") display a specific file and line
+seq 1 50 | sed 's/^/line-/' > "$tmp/big.txt"
+"$kak" -c "$S" -ui dummy -e "rename-client human; edit! $tmp/scratch.txt" >/dev/null 2>&1 & cpid2=$!
+sleep 0.7
+echo 's7 %{(kak-show-location "human" "'"$tmp"'/big.txt" 42)}' | "$kak" -p "$S"
+sleep 0.7
+echo 'evaluate-commands -client human %{ echo -to-file '"$tmp"'/steer -- %val{bufname} %val{cursor_line} }' | "$kak" -p "$S"
+sleep 0.4
+assert_eq "agent steers human client to file:line" "$tmp/big.txt 42" "$(cat "$tmp/steer" 2>/dev/null)"
+kill "$cpid2" 2>/dev/null
+
+# 8. async streaming on the editor loop: editor stays responsive mid-stream
 echo 's7 %{(begin (kak-exec "declare-option str-list stream") (kak-stream-lines "for i in 1 2 3; do echo tok-$i; sleep 0.6; done" (lambda (l) (kak-exec (string-append "set-option -add global stream " l)))))}' | "$kak" -p "$S"
 sleep 0.3
 echo 's7 %{(kak-exec (string-append "echo -to-file '"$tmp"'/mid -- " (object->string (* 6 7))))}' | "$kak" -p "$S"

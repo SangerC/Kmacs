@@ -48,6 +48,11 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
 ../../phase1/run.sh             # embedding e2e: eval, persistence, kak-exec, errors
 ```
 
+- **Cross-client steering**: `(kak-show-location client file line)` —
+  clients are addressable within the session
+  (`evaluate-commands -client`), so an agent client can drive what a
+  human client displays: "show me this" → the buffer appears at the
+  right line in your window. DESIGN §4.1.
 - **Async on the editor's own loop** (DESIGN §8.3 made real): kakoune's
   EventManager is the only scheduler. `(kak-spawn-stream cmd)` runs a
   subprocess as an FDWatcher source; the phase-0 continuation task
