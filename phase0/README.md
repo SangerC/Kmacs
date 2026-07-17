@@ -120,3 +120,39 @@ suite asserts an eval is answered *mid-stream*):
   bake-off question sharpens to: fibers-but-two-schedulers vs
   callbacks-but-one. Continuation-based coroutines over host callbacks could
   still buy s7 fiber-like ergonomics — a good round 3.
+
+Third round — can s7 buy back fiber ergonomics on the single scheduler?
+**Yes, decisively.** A ~60-line task library over `call/cc` (`spawn-task`,
+`await-line`, a trampoline that always exits tasks by jumping to the live
+scheduler continuation, never by returning into a dead host-callback frame)
+makes the s7 stream handler read sequentially, nearly line-for-line like the
+Janet fiber version:
+
+```scheme
+(spawn-task
+ (lambda ()
+   (let loop ((line (await-line sid)))
+     (when line
+       (handle-stream-line line)
+       (loop (await-line sid))))
+   ...))
+```
+
+- The load-bearing worry — continuations captured during one `s7_call` from
+  C and resumed from a different one — **just works**, provided tasks never
+  fall off their base frame (the `spawn-task` wrapper guarantees exit via
+  the live scheduler jump).
+- Stress test: two simultaneous streams interleave perfectly
+  (`A-1 B-1 A-2 B-2 A-3 B-3`, both `<done>`s) with an eval answered while
+  both were in flight — multiple suspended continuations on different
+  sources coexist without drama.
+- The full suite passes unchanged for both daemons; zero new host C.
+
+Round-3 verdict on the sharpened question: **fiber ergonomics are not a
+Janet differentiator — they are ~60 lines of library in s7, running on the
+one scheduler the phase-1 core wants to own anyway.** What remains genuinely
+Janet's: batteries (no hand-rolled string library) and one fewer abstraction
+built by us. What remains genuinely s7's: single-scheduler embedding, the
+liveness/introspection depth, and the macro tradition. With async
+neutralized as a discriminator, the bake-off leans s7 — the working default
+survives its own stress test.
