@@ -321,6 +321,41 @@ documented pragmatic fallback if both lisps disappoint; QuickJS-ng behind it.
 
 Working default until the bake-off: **s7 Scheme**.
 
+### Verdict: s7 (bake-off complete)
+
+The bake-off ran as specified — both daemons built, identical behavior,
+e2e-tested against headless Kakoune; running notes in `phase0/README.md`.
+Three rounds:
+
+1. **Basics** (attach, live eval, hooks): parity. Janet ahead on batteries
+   (s7 needed ~35 lines of hand-rolled string library); the round's only
+   semantic bug was s7's (`eval-string` scope, fixed with `(rootlet)`),
+   caught at runtime by the suite.
+2. **Concurrent streaming**: Janet passed with ~30 lines of fiber code and
+   no host changes; s7's blocking loop failed by construction and forced
+   the host to grow a poll() event loop with scheme as callback target —
+   which is exactly the phase-1 architecture (§4.5, core owns the loop).
+3. **The decider**: a ~60-line `call/cc` task library gave s7 sequential
+   fiber ergonomics on that single scheduler — continuations captured in
+   one host callback and resumed from later ones work, multiple suspended
+   tasks interleave cleanly, suite unchanged.
+
+Round 3 neutralized async as a discriminator: fiber ergonomics are a small
+library in s7 on the one scheduler the core wants to own, whereas Janet's
+come bundled with a second scheduler that in-process embedding would have
+to reconcile. With async off the table, s7's remaining advantages (deepest
+liveness and introspection, macro tradition, single-file 0BSD embed, no
+scheduler marriage) beat Janet's (batteries, a maintained rather than
+homegrown task abstraction). Agent-written-code feedback, for what the
+small sample is worth: one semantic error in s7, zero in Janet, all caught
+by the e2e suite — not decisive either way.
+
+**Decision: the Kmacs extension language is s7 Scheme.** Janet exits as a
+respected runner-up; the phase-0 Janet daemon stays in-tree as the
+comparison artifact. The standing costs accepted with s7 — thin batteries
+(Kmacs ships its own standard library) and runtime-only correctness
+feedback (hedged by the typed FFI boundary) — are recorded above.
+
 ---
 
 ## 4. AI editing as an architecture input
@@ -578,8 +613,8 @@ architecture deletes that failure mode:
 
 ## 7. Open questions
 
-- Final extension language call: decided by the phase-0 bake-off, s7 vs
-  Janet (working default: s7; fallback: LuaJIT+Fennel).
+- ~~Final extension language call~~ — **decided: s7 Scheme**, via the
+  phase-0 bake-off (§3 verdict; notes in `phase0/README.md`).
 - Persistent-rope buffer storage: adopt in the phase-1 fork, or defer to
   phase 2 and approximate proposal states another way?
 - Capability model granularity (per-command? per-buffer? per-project?).

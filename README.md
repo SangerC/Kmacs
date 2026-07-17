@@ -11,10 +11,12 @@ A fantasy editor project combining:
 - **AI as a peer** — agents attach as ordinary clients; the extension API
   doubles as the model tool schema; edits are transactional with authorship
 
-Status: phase 0 in progress. Read [DESIGN.md](DESIGN.md) — it covers the
-base decision (fork Kakoune, not Emacs, not from scratch yet), the extension
-language evaluation (working default: s7 Scheme), the three-phase roadmap,
-and the six architectural commitments for AI-native editing.
+Status: phase 0 in progress; the extension language is decided — **s7
+Scheme**, chosen over Janet by a working-code bake-off. Read
+[DESIGN.md](DESIGN.md) — it covers the base decision (fork Kakoune, not
+Emacs, not from scratch yet), the language evaluation and verdict, the
+three-phase roadmap, and the six architectural commitments for AI-native
+editing.
 
 [phase0/](phase0/) is the first working code: the external interpreter
 daemon from the roadmap, built twice (s7 Scheme and Janet) as the language
