@@ -611,7 +611,111 @@ architecture deletes that failure mode:
 
 ---
 
-## 7. Open questions
+## 7. Retrofit radar
+
+AI and LSP are the two domains this design already treats as day-1 concerns
+that legacy editors had to bolt on post-design. This section is the
+systematic sweep for the *rest* of that category: everything major editors
+retrofitted painfully, checked against this design, so nothing lands here by
+accident. Items already covered elsewhere (async → §4.5, plugin security →
+§4.6, package UIs → §5 pickers) are omitted.
+
+### 7.1 Structural syntax — the biggest catch
+
+Regex highlighting was every editor's original sin; tree-sitter retrofits
+(Neovim core, Emacs 29) took years and still sit awkwardly beside the old
+engines. Kmacs treats **incremental parsing as a session-level service**,
+exactly parallel to §6: tree-sitter is viewer-not-host-compatible (a library
+with no loop of its own), its incremental reparse consumes the same
+structured deltas that transactions (§4.3) already produce for `didChange`,
+and its trees land in queryable session state — so structural queries become
+agent tools for free, like LSP results do. The special prize is
+Kakoune-native: **selections × syntax trees = structural multi-selection**
+("select all arguments of this call", "every function body in the buffer")
+— the editing-model payoff that regex-based object selection only
+approximates. The §6 pattern (server/library owns the engine, session owns
+shared state, extension language owns policy) generalizes verbatim to DAP
+and any future `*-server` protocol; that pattern is now load-bearing enough
+to name: **session services**.
+
+### 7.2 Unicode discipline — the silent killer
+
+Grapheme clusters, CJK width, bidi, emoji: terminal editors suffer
+retrofitted half-fixes forever (Kakoune has open bidi issues; the UTF-16
+madness already surfaced in §6). The cheap day-1 decision: **positions are
+typed, never bare integers** — byte offset, codepoint, grapheme, and
+UTF-16-code-unit (LSP's poison) are distinct types in the FFI with explicit
+conversions in core. Buffers store bytes with an explicit encoding layer;
+display measures graphemes. Retrofitting position types into a shipped API
+is close to impossible; declaring them in the typed signatures (§3) is a
+day-1 line item.
+
+### 7.3 Remote sessions — client-server's unfinished promise
+
+VS Code Remote is arguably *the* feature that won it the decade, and it was
+a retrofit; TRAMP is Emacs's heroic hack. Kakoune's client-server stops at
+the local unix socket. Kmacs commits only to this: **the client↔session
+protocol is transport-agnostic** (works over an SSH-tunneled stream, no
+shared-filesystem assumptions like phase 0's fifo, latency-conscious
+framing). Then "the session runs on the server, clients attach from
+anywhere" — including headless agents attaching from other machines — is
+deployment, not architecture.
+
+### 7.4 Collaboration is the same problem as agents
+
+Real-time collab was bolted onto every editor (LiveShare) except the ones
+built around it (Zed). Kmacs is already structurally multi-author: several
+clients, human and agent, concurrently editing one session with
+authorship-tagged transactions (§4.3). The day-1 commitment is modest:
+**keep the transaction log ordered, replayable, and author-attributed** —
+an op-based history. Cross-machine sync (CRDTs or otherwise) stays out of
+scope until someone wants it, but it becomes an engineering problem on top
+of the log, not a rearchitecture. Agent coexistence already paid for the
+hard part.
+
+### 7.5 Crash recovery is a free consequence — take it
+
+Swap files and undo-persistence were retrofits everywhere. A transaction
+log (§4.3) *is* a write-ahead log: journal it, and crash recovery,
+persistent undo across sessions, and "replay what agent X did yesterday"
+are one feature. Day-1 cost: journaling designed into the transaction
+format rather than around it.
+
+### 7.6 API stability, and the new twist: agents have knowledge cutoffs
+
+Emacs never breaks and is immortal; Neovim breaks often and churns. Kmacs
+must pick a contract early because plugins are cheap to generate now — and
+here is the genuinely new consideration: **the most prolific plugin authors
+will be LLMs whose training data lags the API by months or years.** The
+mitigation is already in the architecture, stated here as policy: the API
+is **self-describing at runtime** — typed signatures (§3), docstrings, and
+introspection queryable from inside the session — so an agent that writes
+against a stale memory of the API can discover, diff, and correct itself
+live instead of failing against a moved target. Versioned schemas for the
+tool projection; conservative deprecation for the core FFI.
+
+### 7.7 Accessibility falls out of the architecture — if declared now
+
+Screen-reader support is the industry's most shameful retrofit (emacspeak
+exists because Emacs is introspectable; most editors never recover). Kmacs
+gets it nearly free from commitments already made: the UI protocol carries
+**semantic content** (text, roles, structure — not painted cells), so a
+speech or braille renderer is just another client, and the headless test
+(§5) already guarantees nothing requires a visual terminal. Declared now so
+no future decision quietly assumes pixels.
+
+### 7.8 Big buffers set the data-structure bar
+
+Editors die in 2 GB logs and minified single-line JS — unfixable later
+because naive buffer/highlight assumptions metastasize. The §4.4 persistent
+rope already implies the fix; stated as a bar: **core operations are
+O(log n) in buffer size, display cost is O(viewport), and nothing walks the
+whole buffer on the hot path** — enforced from the first phase-1 benchmark,
+with long-line pathology in the test suite from the start.
+
+---
+
+## 8. Open questions
 
 - ~~Final extension language call~~ — **decided: s7 Scheme**, via the
   phase-0 bake-off (§3 verdict; notes in `phase0/README.md`).
@@ -632,7 +736,14 @@ architecture deletes that failure mode:
   (fzf, rofi, tmux menus) so list + select + act round-trips cleanly.
 - The typed-signature format for FFI primitives: one schema source
   generating MCP tool schemas, docs, and runtime contracts — what does the
-  signature language look like?
+  signature language look like? (Now also carries position types, §7.2.)
+- Session-service lifecycle shared by LSP/tree-sitter/DAP (§7.1): one
+  supervisor design or per-service?
+- Transport framing for remote sessions (§7.3): what does the client
+  protocol need beyond the local socket case (auth, reconnection, latency
+  hiding)?
+- Transaction journal format (§7.5): granularity, compaction, and what
+  replay guarantees agents can rely on.
 - Async scheduler priority lanes: how interactive vs batch/agent request
   classes are expressed and enforced (per-client priority? per-request
   tags?).
