@@ -879,6 +879,38 @@ scheme hook on the render path carries a time budget with demotion to
 async on overrun. Side benefit: per-plugin/per-agent latency blame, which
 the capability model can act on.
 
+### 8.5 The wire's answer to chattiness: ship code, push deltas
+
+Kakoune's external-interface pain has four escalating fixes, all
+available here:
+
+1. **Persistent coprocesses, not spawn-per-call.** The original sin was
+   fork+exec per interaction; a connection amortizes to microseconds.
+2. **Push deltas, never poll.** High-input tools subscribe to the
+   transaction log (§4.3/§7.5) and hook events, maintaining a mirror the
+   way LSP's `didChange` does — state sync by log-shipping.
+3. **Batch the mechanical cases** (pipelining, atomic multi-call à la
+   `nvim_call_atomic`) — weakest fix; only helps independent calls.
+4. **Ship code, not calls.** When a tool needs a *conversation* with
+   editor state — read, decide, read again, edit conditionally — no
+   batching helps, because each call depends on the last. The fix is the
+   Redis-Lua / stored-procedure insight: the tool sends one scheme
+   expression, it runs in-process at Tier-A grain, one result returns.
+   This is what `emacsclient --eval` has always gotten right (Emacs's
+   external interface *is* remote eval, not a command protocol) and what
+   `kak -p` could never do (the command language cannot compute). Wire
+   callers get capability-scoped environments — world-injection applies
+   to remote eval exactly as to plugins. The missing piece is only the
+   reply channel for `kak -p`-style sends, which lands with the §7.3
+   session-protocol work.
+
+(Fifth, for payload *size* rather than count: fd/shm passing over the
+unix socket for bulk handoffs — the Wayland trick; mechanism, not
+architecture.)
+
+Summary: **the embedded interpreter is the wire's compression layer.**
+The two tiers compose — the coarse grain carries fine-grained programs.
+
 Deferred, honestly: remote sessions (§7.3) are latency-bound at the
 keystroke level by physics; the transport commitment stands and mosh-style
 local prediction is a future problem, not a design input today.
