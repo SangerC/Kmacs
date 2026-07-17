@@ -1,12 +1,15 @@
 #include "scheme.hh"
 
+#include "buffer.hh"
 #include "buffer_utils.hh"
 #include "command_manager.hh"
 #include "context.hh"
 #include "display_buffer.hh"
 #include "exception.hh"
 #include "face_registry.hh"
+#include "option_manager.hh"
 #include "parameters_parser.hh"
+#include "selection.hh"
 #include "string_utils.hh"
 #include "utils.hh"
 
@@ -21,38 +24,188 @@ namespace
 s7_scheme* g_scheme = nullptr;
 Context* g_context = nullptr; // context of the eval in flight
 
-// C++ exceptions must not unwind through s7's C frames; convert to s7 errors.
+s7_pointer make_str(s7_scheme* sc, StringView sv)
+{
+    return s7_make_string_with_length(sc, sv.data(), (s7_int)(int)sv.length());
+}
+
+s7_pointer kak_error(s7_scheme* sc, StringView what)
+{
+    return s7_error(sc, s7_make_symbol(sc, "kak-error"),
+                    s7_list(sc, 1, make_str(sc, what)));
+}
+
+Context& current_context(s7_scheme* sc)
+{
+    if (not g_context)
+        throw runtime_error{"no active context"};
+    return *g_context;
+}
+
+// C++ exceptions must not unwind through s7's C frames; every primitive
+// converts them to s7 errors at the boundary.
+#define KAK_PRIMITIVE_BEGIN try {
+#define KAK_PRIMITIVE_END } catch (Kakoune::runtime_error& err) { return kak_error(sc, err.what()); }
+
 s7_pointer kak_exec(s7_scheme* sc, s7_pointer args)
 {
     if (not s7_is_string(s7_car(args)))
         return s7_wrong_type_arg_error(sc, "kak-exec", 1, s7_car(args), "a string");
-    if (not g_context)
-        return s7_error(sc, s7_make_symbol(sc, "kak-error"),
-                        s7_list(sc, 1, s7_make_string(sc, "kak-exec: no active context")));
-    try
-    {
-        CommandManager::instance().execute(s7_string(s7_car(args)), *g_context);
-    }
-    catch (Kakoune::runtime_error& err)
-    {
-        StringView what = err.what();
-        return s7_error(sc, s7_make_symbol(sc, "kak-error"),
-                        s7_list(sc, 1, s7_make_string_with_length(sc, what.data(), (s7_int)(int)what.length())));
-    }
-    return s7_t(sc);
+    KAK_PRIMITIVE_BEGIN
+        CommandManager::instance().execute(s7_string(s7_car(args)), current_context(sc));
+        return s7_t(sc);
+    KAK_PRIMITIVE_END
 }
 
-// eval in (rootlet) so definitions persist across invocations; errors come
-// back as strings so the caller never sees an interpreter abort
-constexpr const char* eval_helper = R"scm(
+s7_pointer kak_buffer_name(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        return make_str(sc, current_context(sc).buffer().name());
+    KAK_PRIMITIVE_END
+}
+
+s7_pointer kak_buffer_text(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        Buffer& buffer = current_context(sc).buffer();
+        String text;
+        for (LineCount line = 0; line < buffer.line_count(); ++line)
+            text += buffer[line];
+        return make_str(sc, text);
+    KAK_PRIMITIVE_END
+}
+
+s7_pointer kak_selections(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        s7_pointer res = s7_nil(sc);
+        auto contents = current_context(sc).selections_content();
+        for (int i = (int)contents.size() - 1; i >= 0; --i)
+            res = s7_cons(sc, make_str(sc, contents[i]), res);
+        return res;
+    KAK_PRIMITIVE_END
+}
+
+// 0-based (anchor-line anchor-col cursor-line cursor-col) per selection
+s7_pointer kak_selection_ranges(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        auto& sels = current_context(sc).selections();
+        s7_pointer res = s7_nil(sc);
+        for (int i = (int)sels.size() - 1; i >= 0; --i)
+        {
+            auto& sel = sels[i];
+            s7_pointer range = s7_list(sc, 4,
+                s7_make_integer(sc, (int)sel.anchor().line),
+                s7_make_integer(sc, (int)sel.anchor().column),
+                s7_make_integer(sc, (int)sel.cursor().line),
+                s7_make_integer(sc, (int)sel.cursor().column));
+            res = s7_cons(sc, range, res);
+        }
+        return res;
+    KAK_PRIMITIVE_END
+}
+
+s7_pointer kak_replace_selections(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        Vector<String> strings;
+        for (s7_pointer p = s7_car(args); s7_is_pair(p); p = s7_cdr(p))
+        {
+            if (not s7_is_string(s7_car(p)))
+                return s7_wrong_type_arg_error(sc, "kak-replace-selections", 1, s7_car(p), "a list of strings");
+            strings.push_back(String{s7_string(s7_car(p))});
+        }
+        Context& context = current_context(sc);
+        ScopedEdition edition{context};
+        context.selections().replace(strings);
+        return s7_t(sc);
+    KAK_PRIMITIVE_END
+}
+
+s7_pointer kak_option(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-option", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        return make_str(sc, current_context(sc).options()[s7_string(s7_car(args))]
+                                .get_as_string(Quoting::Raw));
+    KAK_PRIMITIVE_END
+}
+
+String call_scheme_str(s7_scheme* sc, const char* fn, s7_pointer arglist, Context& context);
+
+// (kmacs--register-command name): C-side half of kak-define-command; the
+// scheme half stores the closure in kmacs--commands
+s7_pointer kmacs_register_command(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kmacs--register-command", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        String name{s7_string(s7_car(args))};
+        CommandManager::instance().register_command(
+            name,
+            [name](const ParametersParser& parser, Context& context, const ShellContext&)
+            {
+                s7_pointer arglist = s7_nil(g_scheme);
+                for (int i = (int)parser.positional_count() - 1; i >= 0; --i)
+                    arglist = s7_cons(g_scheme, make_str(g_scheme, parser[i]), arglist);
+                call_scheme_str(g_scheme, "kmacs--run-command",
+                                s7_list(g_scheme, 2, make_str(g_scheme, name), arglist),
+                                context);
+            },
+            format("{} (scheme-defined command)", name),
+            ParameterDesc{ {}, ParameterDesc::Flags::None, 0, (size_t)-1 });
+        return s7_t(sc);
+    KAK_PRIMITIVE_END
+}
+
+// bootstrap: eval in (rootlet) so definitions persist; error strings instead
+// of interpreter aborts; scheme-side registries for commands and hooks
+constexpr const char* bootstrap = R"scm(
+(begin ; s7_eval_c_string evaluates a single form; begin makes it all of them
+
+(define (kmacs--error->string type info)
+  (string-append "error " (object->string type) ": "
+    (catch #t
+      (lambda () (apply format #f info))
+      (lambda ignored (object->string info)))))
+
 (define (kmacs--eval-str s)
   (catch #t
     (lambda () (object->string (eval-string s (rootlet))))
-    (lambda (type info)
-      (string-append "error " (object->string type) ": "
-        (catch #t
-          (lambda () (apply format #f info))
-          (lambda ignored (object->string info)))))))
+    (lambda (type info) (kmacs--error->string type info))))
+
+(define kmacs--commands (make-hash-table))
+
+(define (kak-define-command name func)
+  "(kak-define-command name func) define kak command name running scheme func with its args"
+  (hash-table-set! kmacs--commands name func)
+  (kmacs--register-command name))
+
+(define (kmacs--run-command name args)
+  (catch #t
+    (lambda () (apply (hash-table-ref kmacs--commands name) args) "")
+    (lambda (type info) (kmacs--error->string type info))))
+
+(define kmacs--hooks (make-hash-table))
+(define kmacs--hook-counter 0)
+
+(define (kak-on-hook hook filter func)
+  "(kak-on-hook hook filter func) run scheme func on kak hook, passing the hook param"
+  (set! kmacs--hook-counter (+ kmacs--hook-counter 1))
+  (let ((id kmacs--hook-counter))
+    (hash-table-set! kmacs--hooks id func)
+    (kak-exec (format #f "hook -group kmacs-scheme global ~A ~A %{ kmacs-hook-run ~D %val{hook_param} }"
+                      hook filter id))
+    id))
+
+(define (kmacs--run-hook id param)
+  (catch #t
+    (lambda () ((hash-table-ref kmacs--hooks id) param) "")
+    (lambda (type info) (kmacs--error->string type info))))
+
+)
 )scm";
 
 s7_scheme* scheme_instance()
@@ -60,11 +213,41 @@ s7_scheme* scheme_instance()
     if (not g_scheme)
     {
         g_scheme = s7_init();
-        s7_define_function(g_scheme, "kak-exec", kak_exec, 1, 0, false,
-                           "(kak-exec cmds) execute kakoune commands in the current context");
-        s7_eval_c_string(g_scheme, eval_helper);
+        auto define = [](const char* name, s7_function fn, s7_int req, s7_int opt, const char* doc) {
+            s7_define_function(g_scheme, name, fn, req, opt, false, doc);
+        };
+        define("kak-exec", kak_exec, 1, 0, "(kak-exec cmds) execute kakoune commands in the current context");
+        define("kak-buffer-name", kak_buffer_name, 0, 0, "(kak-buffer-name) current buffer name");
+        define("kak-buffer-text", kak_buffer_text, 0, 0, "(kak-buffer-text) current buffer content");
+        define("kak-selections", kak_selections, 0, 0, "(kak-selections) list of selection contents");
+        define("kak-selection-ranges", kak_selection_ranges, 0, 0,
+               "(kak-selection-ranges) list of 0-based (anchor-line anchor-col cursor-line cursor-col)");
+        define("kak-replace-selections", kak_replace_selections, 1, 0,
+               "(kak-replace-selections strings) replace each selection with the matching string");
+        define("kak-option", kak_option, 1, 0, "(kak-option name) option value as string");
+        define("kmacs--register-command", kmacs_register_command, 1, 0,
+               "(kmacs--register-command name) internal: C half of kak-define-command");
+        s7_eval_c_string(g_scheme, bootstrap);
     }
     return g_scheme;
+}
+
+// call a scheme function that returns "" on success or an error string;
+// non-empty results surface as kak errors
+String call_scheme_str(s7_scheme* sc, const char* fn, s7_pointer arglist, Context& context)
+{
+    s7_int gc_loc = s7_gc_protect(sc, arglist);
+    Context* prev = g_context;
+    g_context = &context;
+    auto restore = on_scope_end([&] { g_context = prev; s7_gc_unprotect_at(sc, gc_loc); });
+    s7_pointer res = s7_call(sc, s7_name_to_value(sc, fn), arglist);
+    String result{s7_is_string(res) ? s7_string(res) : ""};
+    if (not result.empty())
+    {
+        write_to_debug_buffer(format("s7: {}", result));
+        throw runtime_error{result};
+    }
+    return result;
 }
 
 }
@@ -76,7 +259,7 @@ String scheme_eval(StringView expr, Context& context)
     g_context = &context;
     auto restore = on_scope_end([prev] { g_context = prev; });
     s7_pointer res = s7_call(sc, s7_name_to_value(sc, "kmacs--eval-str"),
-                             s7_list(sc, 1, s7_make_string_with_length(sc, expr.data(), (s7_int)(int)expr.length())));
+                             s7_list(sc, 1, make_str(sc, expr)));
     return String{s7_string(res)};
 }
 
@@ -93,6 +276,25 @@ void register_scheme_commands()
         },
         "s7 <expr>: evaluate a scheme expression in the embedded interpreter",
         ParameterDesc{ {}, ParameterDesc::Flags::None, 1, 1 });
+
+    CommandManager::instance().register_command(
+        "kmacs-hook-run",
+        [](const ParametersParser& parser, Context& context, const ShellContext&)
+        {
+            s7_scheme* sc = scheme_instance();
+            String param;
+            for (size_t i = 1; i < parser.positional_count(); ++i)
+            {
+                if (i > 1) param += " ";
+                param += parser[i];
+            }
+            call_scheme_str(sc, "kmacs--run-hook",
+                            s7_list(sc, 2, s7_make_integer(sc, str_to_int(parser[0])),
+                                    make_str(sc, param)),
+                            context);
+        },
+        "kmacs-hook-run <id> <param>...: internal, dispatch a hook to scheme",
+        ParameterDesc{ {}, ParameterDesc::Flags::None, 1, (size_t)-1 });
 }
 
 }

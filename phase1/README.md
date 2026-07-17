@@ -21,6 +21,24 @@ interpreter inside it.
 - **Error containment both ways**: scheme errors return as strings (never
   aborting the server); kak command errors convert to catchable scheme
   errors at the C boundary (C++ exceptions never unwind through s7).
+- **The first real FFI surface** (DESIGN §1's four-point checklist, first
+  form):
+  1. *Synchronous reads*: `(kak-buffer-name)`, `(kak-buffer-text)`,
+     `(kak-selections)`, `(kak-selection-ranges)`, `(kak-option name)`.
+  2. *Commands from scheme*: `(kak-define-command name func)` — a kak
+     command whose handler is a live scheme closure; errors surface as
+     ordinary kak command errors.
+  3. *Buffer manipulation*: `(kak-replace-selections strings)` — the
+     multicursor primitive exposed: scheme computes one replacement per
+     selection, applied as a single undoable edition. Plus everything
+     reachable through `(kak-exec ...)`.
+  4. *Hooks*: `(kak-on-hook hook filter func)` — editor events dispatch
+     into scheme closures with the hook param.
+
+  Checklist status: all four items now exist in first form, in-process
+  and synchronous — the gap that defined the project (§1) is closed at
+  prototype depth. Note: line-wise selections include their trailing
+  newline, matching kakoune semantics.
 
 ## Verify
 
