@@ -1045,7 +1045,35 @@ workspace form.
 
 ---
 
-## 10. Open questions
+## 10. Platforms
+
+**Tier 1: Linux and macOS.** This is inheritance, not aspiration — Kakoune
+has always been macOS-native (poll-family event loop, no epoll in core),
+s7 is portable C, and every Kmacs addition targets that same portable
+layer. BSDs likely work for free via the same lineage. **Windows is WSL,
+explicitly**: Kakoune never supported native Windows and Kmacs inherits
+the stance. CI builds and tests both tier-1 platforms on every push —
+the macOS claim is continuously verified, not asserted.
+
+The three watchpoints where cross-platform editors classically rot:
+
+1. **File watching is the one real platform fork** (inotify vs
+   FSEvents/kqueue). It sits in the per-edit latency band, so it goes
+   behind an interface from the first line — either a platform-abstracted
+   core module or, on-philosophy, a small per-platform watcher *provider*
+   speaking the wire. Never inline inotify calls.
+2. **Case-insensitive filesystems vs buffer identity.** APFS defaults
+   case-insensitive; the §9.1 (root, relative-path) identity spec must
+   include an explicit path-normalization policy so the same logical file
+   cannot double on one platform and collide on the other.
+3. **Capabilities stay portable by construction.** Enforcement is
+   in-interpreter world-injection (§4.6), identical everywhere; OS-level
+   hardening (Landlock/seccomp vs Seatbelt) is an optional per-platform
+   extra, never the primary mechanism.
+
+---
+
+## 11. Open questions
 
 - ~~Final extension language call~~ — **decided: s7 Scheme**, via the
   phase-0 bake-off (§3 verdict; notes in `phase0/README.md`).

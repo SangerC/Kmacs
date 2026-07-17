@@ -1,0 +1,36 @@
+name: kmacs-ci
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install deps (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libncursesw5-dev
+
+      - name: Build kmacs
+        run: make -C kakoune/src -j4
+
+      - name: Upstream kakoune test suite
+        run: cd kakoune/test && LC_ALL=C.UTF-8 ./run
+
+      - name: Phase 1 embedding tests
+        run: phase1/run.sh
+
+      - name: Phase 0 daemons (Linux only, needs stock kak semantics)
+        if: runner.os == 'Linux'
+        run: |
+          make -C phase0 -j4
+          # phase0 daemons attach to the kmacs binary's server; reuse it as stock kak
+          PATH="$PWD/kakoune/src:$PATH" phase0/test/run.sh
