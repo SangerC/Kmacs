@@ -140,7 +140,26 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   `system`-touch a file through `s7`, while a trusted connection still
   drives the editor.
 
+- **Menu pickers** (`scm/pickers.scm`): `(kak-picker client items)` maps
+  labels to scheme thunks and presents them via kakoune's `menu`; the
+  label→action binding lives in scheme, kak reports the chosen index
+  back through a dispatcher command. The in-editor half of the §5 picker
+  story.
+- **The workspace switcher** (`scm/workspace-switcher.scm`, DESIGN §9.6
+  reference extension — the Magit test in workspace form):
+  `:kmacs-workspaces` enumerates workspace servers from the session
+  registry, shows each with its announced metadata in a picker, and on
+  select asks the **window provider** (default tmux, pluggable via
+  `kak-set-window-provider`) to focus the pane holding that server's
+  client. The editor never moves the view itself — it asks tmux.
+  Verified headlessly: the switcher lists two live registry workspaces
+  and selecting one drives the (test-overridden) provider with the
+  right session. One extension, entirely in the extension language,
+  exercising the registry + picker + window provider together.
+
 ## Next
 
-The stock scheme toward the Magit test: the workspace switcher (§9.6),
-`git.scm`, and picker/menu helpers.
+Toward the Magit test proper: `git.scm` (status/diff/blame over the
+FFI), then structural syntax (tree-sitter as an in-process session
+service, §7.1/§8.2), and the agent tool bridge (MCP server exposing
+`kak-tool-schemas` over a connection).

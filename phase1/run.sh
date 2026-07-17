@@ -215,7 +215,41 @@ else
 fi
 rm -f /tmp/kmpwnA /tmp/kmpwnB /tmp/kmpwnC
 
-# 16. capability bound to client identity: a confined client's s7 evals are
+# 16. workspace switcher (§9.6 reference extension): enumerate sessions from
+# the registry, build picker items, and confirm selecting one drives the
+# (pluggable) window provider with the right session
+echo 's7 %{(kak-workspace-announce "ws-alpha")}' | "$kak" -p "$S"
+S6="kmacs-p1f-$$"
+"$kak" -d -s "$S6" & kakpid6=$!
+sleep 0.7
+echo 's7 %{(kak-workspace-announce "ws-beta")}' | "$kak" -p "$S6"
+sleep 0.3
+# override the window provider to record the switch target, then pick the
+# item whose label mentions the second session
+cat > "$tmp/switch.scm" <<SCM
+(kak-set-window-provider
+ (lambda (session)
+   (call-with-output-file "$tmp/switched" (lambda (p) (display session p)))))
+(let* ((items (kmacs--switcher-items))
+       (target (let find ((its items))
+                 (cond ((null? its) #f)
+                       ((string-position "$S6" (car (car its))) (car its))
+                       (else (find (cdr its)))))))
+  (call-with-output-file "$tmp/switch-labels"
+    (lambda (p) (write (map car items) p)))
+  (when target ((cadr target))))
+SCM
+echo 's7 %{(load "'"$tmp"'/switch.scm")}' | "$kak" -p "$S"
+sleep 0.4
+labels=$(cat "$tmp/switch-labels" 2>/dev/null)
+switched=$(cat "$tmp/switched" 2>/dev/null)
+case "$labels$switched" in
+    *ws-alpha*ws-beta*"$S6") echo "  ok: switcher lists registry workspaces and drives provider -> $switched" ;;
+    *) echo "  FAIL: switcher: labels=[$labels] switched=[$switched]"; fails=$((fails + 1)) ;;
+esac
+echo "kill!" | "$kak" -p "$S6"; sleep 0.3; kill "$kakpid6" 2>/dev/null
+
+# 17. capability bound to client identity: a confined client's s7 evals are
 # scoped automatically; a trusted (unassigned) client keeps full power
 "$kak" -c "$S" -ui dummy -e "rename-client agent" >/dev/null 2>&1 & cpid6=$!
 sleep 0.7
