@@ -107,9 +107,20 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   roots win; `/w/frontends` does not match root `/w/frontend`). Git,
   worktrees, and layout meaning stay in providers, per the design.
 
+- **Workspace resolution provider chain** (`scm/workspace-resolve.scm`,
+  DESIGN §9.5): providers register with a priority
+  (`kak-workspace-register-provider`); resolution asks them in order
+  and the first claimant configures the workspace. Stock chain:
+  *explicit* (an already-configured workspace is never re-resolved
+  over) → [workspace managers plug in here] → *git* (walk up to
+  `.git`, dir or worktree-file) → *bare directory*. A `KakBegin` hook
+  auto-resolves the server's working directory at startup — start the
+  editor anywhere in a repo and the workspace is the repo. A dedicated
+  workspace manager's provider is a few lines: recognize your layout,
+  return `(id roots meta)`, register between explicit and git.
+
 ## Next
 
-In rough order: per-connection capability scoping; the workspace
-resolution provider chain (§9.5) as a stock extension (git fallback
-first); then the stock scheme toward the Magit test (`git.scm`,
-pickers, the workspace switcher §9.6).
+In rough order: per-connection capability scoping; then the stock
+scheme toward the Magit test (`git.scm`, pickers, the workspace
+switcher §9.6).

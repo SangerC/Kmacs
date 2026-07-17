@@ -147,7 +147,29 @@ assert 'kak_shared_reg_set' in names  # extension-declared sig projects too
 print('valid')" 2>&1)
 assert_eq "kmacs-tools wire fetch" "valid" "$wire_check"
 
-# 13. workspace model: roots, metadata, longest-prefix resolution
+# 13. workspace resolution chain: auto git resolve at startup, explicit
+# provider blocking re-resolution, bare fallback for non-repo dirs
+mkdir -p "$tmp/repo/.git" "$tmp/repo/sub" "$tmp/plain"
+S4="kmacs-p1d-$$"
+(cd "$tmp/repo/sub" && "$kak" -d -s "$S4") & kakpid4=$!
+sleep 0.9
+echo 's7 %{(call-with-output-file "'"$tmp"'/ws-git" (lambda (p) (write (list (kak-workspace-roots) (kak-workspace-meta-get "provider") (kak-workspace-resolve "'"$tmp"'/plain") (kak-workspace-roots)) p)))}' | "$kak" -p "$S4"
+sleep 0.4
+assert_eq "git auto-resolve + explicit blocks re-resolve" \
+    '(("'"$tmp"'/repo") "git" "explicit" ("'"$tmp"'/repo"))' \
+    "$(cat "$tmp/ws-git" 2>/dev/null)"
+echo "kill!" | "$kak" -p "$S4"; sleep 0.3; kill "$kakpid4" 2>/dev/null
+S5="kmacs-p1e-$$"
+(cd "$tmp/plain" && "$kak" -d -s "$S5") & kakpid5=$!
+sleep 0.9
+echo 's7 %{(call-with-output-file "'"$tmp"'/ws-bare" (lambda (p) (write (list (kak-workspace-roots) (kak-workspace-meta-get "provider")) p)))}' | "$kak" -p "$S5"
+sleep 0.4
+assert_eq "bare fallback for non-repo dir" \
+    '(("'"$tmp"'/plain") "bare")' \
+    "$(cat "$tmp/ws-bare" 2>/dev/null)"
+echo "kill!" | "$kak" -p "$S5"; sleep 0.3; kill "$kakpid5" 2>/dev/null
+
+# 14. workspace model: roots, metadata, longest-prefix resolution
 echo 's7 %{(begin
   (kak-workspace-set-id "task-1234")
   (kak-workspace-add-root "/w/frontend")

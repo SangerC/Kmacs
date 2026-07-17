@@ -238,6 +238,15 @@ s7_pointer kak_mkdir(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+s7_pointer kak_file_exists(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-file-exists", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        return s7_make_boolean(sc, file_exists(s7_string(s7_car(args))));
+    KAK_PRIMITIVE_END
+}
+
 // ---- async streams on the editor's event loop ----------------------------
 // The §8 laws made real: kakoune's EventManager is the only scheduler;
 // scheme sees chunks via callbacks and rebuilds fiber ergonomics with
@@ -723,6 +732,8 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-session-dir" "per-user directory holding session sockets and registry files" 'string #f)
 (kak-defsig "kak-mkdir" "create a directory (and parents); idempotent" 'boolean #f
   '("path" string "directory path"))
+(kak-defsig "kak-file-exists" "whether a file or directory exists at path" 'boolean #f
+  '("path" string "path to test"))
 (kak-defsig "kak-workspace-id" "workspace identity; defaults to the session name" 'string #f)
 (kak-defsig "kak-workspace-set-id" "set the workspace identity" 'boolean #f
   '("id" string "workspace identity"))
@@ -743,7 +754,7 @@ constexpr const char* bootstrap = R"scm(
             "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"
             "kak-workspace-announce" "kak-register" "kak-set-register" "kak-mkdir"
             "kak-workspace-set-id" "kak-workspace-add-root" "kak-workspace-meta-set"
-            "kak-workspace-meta-get" "kak-root-of"))
+            "kak-workspace-meta-get" "kak-root-of" "kak-file-exists"))
 
 ;; the schema fetch channel for external harnesses, itself a scheme-defined
 ;; command: `echo "kmacs-tools <file>" | kak -p <session>` then read the file
@@ -784,6 +795,8 @@ s7_scheme* scheme_instance()
                "(kak-session-dir) per-user directory holding session sockets and registry files");
         define("kak-mkdir", kak_mkdir, 1, 0,
                "(kak-mkdir path) create a directory (and parents); idempotent");
+        define("kak-file-exists", kak_file_exists, 1, 0,
+               "(kak-file-exists path) whether a file or directory exists at path");
         define("kak-session", kak_session_name, 0, 0, "(kak-session) this session's name");
         define("kmacs--session-file", kmacs_session_file, 1, 0,
                "(kmacs--session-file name) internal: registry file path for a session");
@@ -800,6 +813,12 @@ s7_scheme* scheme_instance()
             scm_dir = format("{}/scm", runtime_directory());
         if (file_exists(scm_dir))
         {
+            // extensions may call kak-exec at load time (hook registration,
+            // option declaration); give them an empty context like kak -p
+            Context empty_context{Context::EmptyContextFlag{}};
+            Context* prev = g_context;
+            g_context = &empty_context;
+            auto restore = on_scope_end([prev] { g_context = prev; });
             auto files = list_files(scm_dir);
             std::sort(files.begin(), files.end());
             for (auto& file : files)
