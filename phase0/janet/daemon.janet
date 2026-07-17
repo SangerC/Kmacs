@@ -49,6 +49,37 @@
 
 (var running true)
 
+(defn stream-command
+  "Run a shell command on the event loop, streaming each stdout line into
+  the kmacs_stream option as it arrives. Runs as its own fiber; the main
+  fifo loop keeps handling events concurrently."
+  [cmd]
+  (kak-send "set-option global kmacs_stream\n")
+  (def p (os/spawn ["sh" "-c" cmd] :p {:out :pipe}))
+  (def out (p :out))
+  (def sbuf @"")
+  (var open true)
+  (while open
+    (def chunk (ev/read out 1024))
+    (if (nil? chunk)
+      (set open false)
+      (do
+        (buffer/push sbuf chunk)
+        (var idx (string/find "\n" sbuf))
+        (while (not (nil? idx))
+          (def line (string/slice sbuf 0 idx))
+          (def remainder (string/slice sbuf (inc idx)))
+          (buffer/clear sbuf)
+          (buffer/push sbuf remainder)
+          (unless (empty? line)
+            (log-line "stream: " line)
+            (kak-send (string "set-option -add global kmacs_stream "
+                              (kak-quote line) "\n")))
+          (set idx (string/find "\n" sbuf))))))
+  (os/proc-wait p)
+  (kak-send "set-option -add global kmacs_stream '<done>'\n")
+  (log-line "stream: <done>"))
+
 (defn handle-event [type field rest]
   (case type
     "eval"                                # field=client, rest=expr
@@ -69,6 +100,8 @@
       (def n (word-count (slurp field)))
       (log-line "write: " field " wc=" n)
       (kak-send (string "set-option global kmacs_last_wc " n "\n")))
+    "run"                                 # rest=shell command
+    (ev/call stream-command rest)
     "quit"
     (set running false)
     (log-line "unknown event: " type)))

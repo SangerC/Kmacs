@@ -1,9 +1,11 @@
 ;; kmacs phase-0 daemon, s7 edition.
 ;;
-;; Host provides: (kak-send cmds) (log-line s) *session* *fifo-path* *template-path*
-;; Blocking loop: open the fifo, read events line by line, dispatch, reopen on
-;; EOF. No event loop -- deliberately, so the bake-off records what async-free
-;; s7 feels like against Janet's fibers.
+;; Round 2: the host owns a poll() event loop and scheme is a callback
+;; target -- (dispatch-chunk id str) and (dispatch-closed id) are called by C.
+;; This mirrors the phase-1 shape, where the editor core owns the loop.
+;;
+;; Host provides: (kak-send cmds) (log-line s) (spawn-stream cmd) (host-stop)
+;;                *session* *fifo-path* *template-path* *fifo-id*
 
 ;; ---- small string library (s7 ships few batteries) ----------------------
 
@@ -59,8 +61,6 @@
                        (lambda () (apply format #f info))
                        (lambda a (object->string info)))))))
 
-(define *running* #t)
-
 (define (handle-event type field rest)
   (case (string->symbol (if (equal? type "") "empty" type))
     ((eval)                                 ; field=client, rest=expr
@@ -79,25 +79,43 @@
        (log-line (string-append "write: " field " wc=" (object->string n)))
        (kak-send (string-append "set-option global kmacs_last_wc "
                                 (object->string n) "\n"))))
+    ((run)                                  ; rest=shell command
+     (kak-send "set-option global kmacs_stream\n")
+     (spawn-stream rest))
     ((quit)
-     (set! *running* #f))
+     (log-line "detaching")
+     (host-stop))
     (else
      (log-line (string-append "unknown event: " type)))))
 
-;; ---- main ----------------------------------------------------------------
+(define (handle-stream-line line)
+  (log-line (string-append "stream: " line))
+  (kak-send (string-append "set-option -add global kmacs_stream "
+                           (kak-quote line) "\n")))
+
+;; ---- host callbacks: line-buffer each source, dispatch ------------------
+
+(define *line-buffers* (make-hash-table))
+
+(define (dispatch-chunk id chunk)
+  (let loop ((data (string-append (or (hash-table-ref *line-buffers* id) "") chunk)))
+    (let ((i (char-position #\newline data)))
+      (if i
+          (begin
+            (let ((line (substring data 0 i)))
+              (unless (equal? line "")
+                (if (equal? id *fifo-id*)
+                    (apply handle-event (split-event line))
+                    (handle-stream-line line))))
+            (loop (substring data (+ i 1))))
+          (hash-table-set! *line-buffers* id data)))))
+
+(define (dispatch-closed id)
+  (hash-table-set! *line-buffers* id #f)
+  (log-line "stream: <done>")
+  (kak-send "set-option -add global kmacs_stream '<done>'\n"))
+
+;; ---- attach --------------------------------------------------------------
 
 (kak-send (string-replace-all (file->string *template-path*) "@FIFO@" *fifo-path*))
 (log-line (string-append "attached to session " *session* ", fifo " *fifo-path*))
-
-(let outer ()
-  (when *running*
-    (let ((port (open-input-file *fifo-path*)))
-      (let inner ((line (read-line port)))
-        (unless (eof-object? line)
-          (apply handle-event (split-event line))
-          (when *running*
-            (inner (read-line port)))))
-      (close-input-port port))
-    (outer)))
-
-(log-line "detached, exiting")

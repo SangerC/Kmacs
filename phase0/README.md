@@ -55,6 +55,7 @@ Events flow kak → daemon as single lines into a fifo
 | `eval` | client | expr | eval; `info` box back to that client |
 | `evalf` | outfile | expr | eval; `echo -to-file` the result (testing) |
 | `write` | path | — | word-count the file; set `kmacs_last_wc` |
+| `run` | — | shell cmd | stream output lines into `kmacs_stream`, then `<done>` |
 | `quit` | — | — | detach and exit |
 
 Replies flow daemon → kak by piping commands into `kak -p <session>`.
@@ -95,3 +96,27 @@ Score so far: Janet ahead on batteries and async ergonomics, as predicted;
 s7's blocking model was not painful *yet* because this daemon is
 single-tasked — the gap should widen when concurrent handlers (LSP-ish
 queries, streaming) enter. Liveness is equivalent. Too early to call.
+
+Second round — `kmacs-run` streaming (the token-streaming stand-in; the
+suite asserts an eval is answered *mid-stream*):
+
+- **Janet**: +~30 lines of pure Janet — `ev/call` a fiber that
+  `ev/read`s the subprocess while the fifo loop keeps running. No host
+  changes. Worked first try. This is the fiber story doing exactly what the
+  DESIGN table promised.
+- **s7**: the blocking loop fails this round *by construction*, so the host
+  grew a poll() event loop (~70 → ~190 lines of C) with scheme demoted to a
+  pure callback target (`dispatch-chunk`/`dispatch-closed`), plus a
+  restructuring of the daemon from loop-shaped to callback-shaped. Also
+  worked first try — zero language-level bugs this round for either.
+- **The interesting reversal**: the s7 cost paid here is *exactly the
+  phase-1 architecture* — DESIGN §4.5 says the editor core owns the loop and
+  the interpreter must never block it. s7-as-callback-target drops into that
+  shape with no loop of its own to reconcile. Janet's beautiful standalone
+  ergonomics come from *its* event loop owning the process; embedding Janet
+  under a C++-owned core loop means marrying two schedulers (janet_loop1()
+  exists for stepping, but Janet's ev polls its own epoll set). So: **Janet
+  wins phase 0 standalone; s7 may win phase-1 embedding simplicity.** The
+  bake-off question sharpens to: fibers-but-two-schedulers vs
+  callbacks-but-one. Continuation-based coroutines over host callbacks could
+  still buy s7 fiber-like ergonomics — a good round 3.

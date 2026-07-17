@@ -61,7 +61,32 @@ run_suite() { # name daemon_bin daemon_script eval_expr expected
     got=$(poll_file "$tmp/wc" 5) || got="<timeout>"
     assert_eq "BufWritePost word count" "4" "$got"
 
-    # 4. detach cleanly
+    # 4. concurrency: eval must be answered while a stream is in flight
+    echo 'kmacs-run %{for i in 1 2 3; do echo tok-$i; sleep 0.9; done}' | kak -p "$S" 2>/dev/null
+    sleep 0.4
+    echo "kmacs-eval-to-file '$tmp/eval2' %{$expr}" | kak -p "$S" 2>/dev/null
+    got=$(poll_file "$tmp/eval2" 1) || got="<timeout>"
+    assert_eq "eval answered mid-stream" "$expected" "$got"
+    echo "echo -to-file '$tmp/snap' %opt{kmacs_stream}" | kak -p "$S" 2>/dev/null
+    sleep 0.3
+    case "$(cat "$tmp/snap" 2>/dev/null)" in
+        *tok-3*) echo "  FAIL: stream already complete at eval time (not concurrent)"; fails=$((fails + 1)) ;;
+        *)       echo "  ok: stream still in flight at eval time" ;;
+    esac
+    got=""
+    for _ in $(seq 1 40); do
+        rm -f "$tmp/stream"
+        echo "echo -to-file '$tmp/stream' %opt{kmacs_stream}" | kak -p "$S" 2>/dev/null
+        got=$(poll_file "$tmp/stream" 1) || got=""
+        case "$got" in *"<done>"*) break ;; esac
+        sleep 0.2
+    done
+    case "$got" in
+        *"tok-1"*"tok-2"*"tok-3"*"<done>"*) echo "  ok: stream complete in order -> $got" ;;
+        *) echo "  FAIL: bad final stream state: [$got]"; fails=$((fails + 1)) ;;
+    esac
+
+    # 5. detach cleanly
     echo "kmacs-detach" | kak -p "$S" 2>/dev/null
     sleep 0.5
     if kill -0 "$dpid" 2>/dev/null; then

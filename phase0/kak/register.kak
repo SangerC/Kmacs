@@ -9,6 +9,7 @@
 
 declare-option -hidden str kmacs_fifo @FIFO@
 declare-option -hidden int kmacs_last_wc 0
+declare-option -hidden str-list kmacs_stream
 
 define-command -override kmacs-eval -params 1 -docstring %{
     kmacs-eval <expr>: evaluate <expr> in the kmacs daemon, show the result in an info box
@@ -20,6 +21,14 @@ define-command -override kmacs-eval-to-file -params 2 -docstring %{
     kmacs-eval-to-file <file> <expr>: evaluate <expr> in the daemon, write the result to <file>
 } %{
     nop %sh{ printf 'evalf|%s|%s\n' "$1" "$2" > "$kak_opt_kmacs_fifo" }
+}
+
+define-command -override kmacs-run -params 1 -docstring %{
+    kmacs-run <shell-cmd>: run a command in the daemon, streaming output lines
+    into %opt{kmacs_stream} as they arrive ('<done>' appended at exit).
+    Stand-in for token streaming: the daemon stays responsive throughout.
+} %{
+    nop %sh{ printf 'run||%s\n' "$1" > "$kak_opt_kmacs_fifo" }
 }
 
 define-command -override kmacs-detach -docstring "stop the kmacs daemon" %{
