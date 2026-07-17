@@ -233,6 +233,70 @@ If one API serves both plugins and agents, one permission model covers both:
 "this agent may edit buffers in this project but not run shell commands."
 Cheap to design in now, near-impossible to retrofit honestly.
 
+### 4.7 Harness integration: the TUI question
+
+Most agent harnesses today are TUIs (Claude Code and friends). The agent
+itself attaches to Kmacs as a client through the tool surface (§4.1–4.2), but
+the human still needs the harness's conversation UI somewhere. The plan is
+tiered, and it surfaces a principle worth naming:
+
+> **Viewer, not host: Kmacs never embeds engines; it views them over a
+> protocol.** Window management → tmux/kitty/WM. Agent loop → ACP. Terminal
+> emulation → an external emulator. The core owns semantic editing state and
+> renders other systems' state; it does not absorb their state machines.
+
+**Tier 1 (day 1): delegate the TUI, exactly like windowing.** The harness runs
+in a sibling pane via the window provider. Kmacs ships the glue: an
+`:agent-attach` command that spawns the harness with the session socket
+exported into its environment, and a bridge binary (`kmacs-mcp`) that speaks
+MCP on one side and the session protocol on the other — §4.2 made concrete.
+Any MCP-speaking harness works; its edits appear live with authorship and its
+own visible selection set. Cost: loose coupling (focus management,
+file-reference jumping need per-terminal glue; OSC hyperlinks get partway).
+
+**Tier 2 (destination): stop viewing the TUI — replace it.** A harness TUI is
+itself just a client of an agent loop, and that loop is separately
+addressable: headless modes, agent SDKs, and increasingly **ACP (Agent Client
+Protocol)** — the Zed-initiated protocol for "editor is the UI, agent is a
+server" (Claude Code has an ACP adapter; Gemini CLI speaks it natively).
+Tier 2 is an ACP client written in the extension language: conversation
+renders in a buffer, streaming arrives through the async core (§4.5),
+permission requests surface through the capability model (§4.6), proposed
+edits land as buffer forks with diff preview (§4.4). The chat is then just a
+buffer — every editing primitive works on it, because it is text. This is the
+Magit test applied to AI: an interpreter layer good enough to build Magit is
+good enough to build the harness UI itself.
+
+The two tiers are symmetric and compose: the MCP server is *the agent calling
+into the editor*; the ACP client is *the editor calling into the agent*. Same
+session, both directions.
+
+**Tier 3: terminal viewing — viewer, not host.** For arbitrary TUIs (and
+harnesses that never grow a protocol), Kmacs does not embed a terminal
+emulator; a plugin *views* one. The emulation state lives in an external
+process that owns the PTY: **tmux control mode** (`tmux -CC`) is literally a
+protocol for being a tmux viewer — it is how iTerm2 does native tmux
+integration — and for users outside tmux, the plugin spawns a small headless
+mux daemon wrapping libvterm. Kmacs likely never writes an emulator at all.
+
+Two sub-cases with different fits:
+
+- **Scrollback-as-text** (builds, logs, agent transcripts): append-only text
+  in a buffer — the comint model, not the vterm model. Fits perfectly; nearly
+  free once async streaming (§4.5) exists, and all editing primitives apply.
+- **Live full-screen TUIs**: a cell grid that redraws constantly. The buffer
+  is a read-only mirror plus a key-forwarding mode when focused. Still pays
+  rent (selecting and yanking out of a running TUI with structural selections
+  is genuinely useful), but it is a viewer, not a home — fine at TUI refresh
+  rates, not a place to live inside vim all day.
+
+The terminal viewer is thereby not a feature but a **test of the primitive
+set**: it needs only overlay/virtual text with display attributes (§4.4),
+async streaming (§4.5), a "grab keys and route to a plugin" primitive (needed
+anyway for transient menus), and capabilities gating that key-grab (§4.6). If
+those four cannot support a terminal viewer as a plain plugin, they are not
+rich enough for Magit-class extensions either.
+
 ---
 
 ## 5. Open questions
@@ -245,3 +309,11 @@ Cheap to design in now, near-impossible to retrofit honestly.
 - Capability model granularity (per-command? per-buffer? per-project?).
 - What the tool-schema projection of the FFI looks like concretely
   (MCP-shaped? bespoke?).
+- ACP client scope: which protocol surface to implement first (sessions,
+  streaming, permission requests, edit proposals), and how ACP permission
+  requests map onto the native capability model.
+- The key-grab primitive: exact shape (per-client input routing to a plugin?)
+  and how capabilities gate it.
+- Grid rendering for the terminal viewer: are batched damage updates
+  rewriting a buffer region sufficient, or does the display pipeline need a
+  cell-attribute overlay primitive?
