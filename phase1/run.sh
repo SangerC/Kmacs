@@ -220,6 +220,21 @@ else
 fi
 rm -f /tmp/kmpwnA /tmp/kmpwnB /tmp/kmpwnC
 
+# 15b. confused-deputy regression: a rootlet extension helper (git-run) runs
+# in its definition env where the real primitives live, so confined code that
+# can merely NAME it would escalate. The allowlist sweep shadows every
+# non-granted rootlet procedure; assert git-run is denied and cannot shell out,
+# while syntax, safe-base, and granted primitives still work under readonly.
+echo 's7 %{(kak-eval-capability "readonly" "(git-run \"status; touch /tmp/km-deputy-pwn\")")}' | "$kak" -p "$S"
+sleep 0.4
+deputy=$(echo 's7 %{(call-with-output-file "'"$tmp"'/deputy" (lambda (p) (display (list (kak-eval-capability "readonly" "(git-run \"status\")") (kak-eval-capability "readonly" "(if (> 3 2) (map (lambda (x) (* x x)) (list 1 2 3)) (quote no))")) p)))}' | "$kak" -p "$S"; sleep 0.4; cat "$tmp/deputy" 2>/dev/null)
+if [ ! -e /tmp/km-deputy-pwn ] && [ "$deputy" = '("error capability-denied: git-run is not granted to this capability profile" "(1 4 9)")' ]; then
+    echo "  ok: confused-deputy closed — rootlet helper denied, syntax+safe-base intact"
+else
+    echo "  FAIL: confused deputy: pwn=$([ -e /tmp/km-deputy-pwn ] && echo yes) out=[$deputy]"; fails=$((fails + 1))
+fi
+rm -f /tmp/km-deputy-pwn
+
 # 16. workspace switcher (§9.6 reference extension): enumerate sessions from
 # the registry, build picker items, and confirm selecting one drives the
 # (pluggable) window provider with the right session

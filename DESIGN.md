@@ -486,6 +486,27 @@ profile and confirming all are blocked with no side effects. This is the
 concrete cash value of choosing an embeddable lisp over Python for §3
 criterion 4.
 
+*Correction — the denylist had the wrong polarity (found and fixed in phase
+1).* Denying "known dangerous names" is airtight for s7's own built-ins,
+but the surface is not only built-ins: every **extension** defines rootlet
+procedures (`git-run`, `git-status-entries`, the `kmacs--*` internals),
+and s7 runs a closure in its *definition* environment. So confined code
+that merely names such a helper is a **confused deputy** — `(git-run
+"status; rm -rf ~")` reaches the real `kak-capture` through `git-run`'s
+rootlet closure, fully escaping a `readonly` profile. A denylist can never
+keep up, because the dangerous set grows with every extension loaded. The
+fix inverts the polarity to match the model's actual promise ("the world is
+only what you inject"): the capability environment shadows the **complement
+of the allowlist** — every rootlet *procedure* (and macro) not in the safe
+base and not granted gets a denial stub. Syntactic keywords are not
+procedures, so control flow is untouched; safe-base and granted names are
+bound explicitly and skipped. The airtight built-in denials remain as
+defense in depth and to cover the few dangerous *non*-procedures (e.g.
+`*load-path*`). Regression-tested: `git-run` under `readonly` is denied and
+cannot shell out, while `if`/`map`/arithmetic and granted primitives still
+work. The lesson generalizes: with ambient-by-default globals, isolation
+must enumerate what is *allowed*, never what is *forbidden*.
+
 ### 4.6 Capabilities, because plugins and agents share the API
 
 If one API serves both plugins and agents, one permission model covers both:

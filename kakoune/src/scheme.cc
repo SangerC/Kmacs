@@ -1326,6 +1326,29 @@ constexpr const char* bootstrap = R"scm(
                                   (error 'capability-denied
                                          (format #f "~A is not granted to this capability profile" denied))))))
                     (lambda ignored #f)))))
+      ;; allowlist polarity (the load-bearing sweep). s7 makes every rootlet
+      ;; binding globally visible unless shadowed, and a closure runs in its
+      ;; DEFINITION environment — so any rootlet procedure the confined code
+      ;; can name is a confused deputy: (git-run "...; rm -rf") reaches the
+      ;; real kak-capture through git-run's rootlet closure. A denylist can
+      ;; never keep up (every extension adds new rootlet procedures), so we
+      ;; shadow the COMPLEMENT: every rootlet procedure not in the safe base
+      ;; and not granted. Syntactic keywords are not procedures, so control
+      ;; flow (if/cond/lambda/let ...) is untouched; safe-base and granted
+      ;; names were already bound above and are skipped here.
+      (let ((allowed (make-hash-table)))
+        (for-each (lambda (s) (hash-table-set! allowed s #t)) kmacs--safe-base)
+        (for-each (lambda (n) (hash-table-set! allowed (string->symbol n) #t)) grants)
+        (for-each
+         (lambda (binding)
+           (let ((sym (car binding)))
+             (when (and (not (hash-table-ref allowed sym))
+                        (or (procedure? (cdr binding)) (macro? (cdr binding))))
+               (deny sym))))
+         (rootlet)))
+      ;; explicit denials remain as defense in depth: they cover the few
+      ;; dangerous names that are not procedures (e.g. *load-path*) and
+      ;; document intent regardless of what the sweep above catches
       (for-each (lambda (name)
                   (unless (member name grants)
                     (deny (string->symbol name))))
