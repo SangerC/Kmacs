@@ -445,11 +445,24 @@ announced location (the human jumping *to* an agent, inverse of
 `kak-show-location`), and `:kmacs-agents` is the roster picker. The bridge
 announces itself on `initialize`, flips `working`/`idle` around each tool
 call, and leaves on exit — so a confined agent is also visible and
-steerable. What remains for full citizenship is a genuine kakoune *client*
-connection for the headless agent (so it appears in native client lists and
-takes `evaluate-commands -client` directly) and live cursor/selection
-publishing for the "follow" mode; the roster is the presence layer beneath
-both.
+steerable.
+
+*Full citizenship (phase 1): the headless agent is a genuine client.* With
+`KMACS_CLIENT=1` the bridge attaches a real kakoune client (dummy UI) named
+for the agent, so it appears in the **native** client list, takes
+`evaluate-commands -client` directly, and its tool calls run in its own
+client context — buffer/selection tools operate on the agent's real
+viewport (verified: `kak-current-client` returns the agent's name from an
+attached tool call, `""` in `-p` mode). The agent client carries no bound
+profile, so the trusted reply-writing still works while confinement stays
+with the `kak-eval-capability` wrapper: a genuine, addressable client that
+is *also* confined — the two properties compose. Both §4.1 modes now exist:
+**jump** (`kak-show-location`, an agent driving a human) and **follow**
+(`kak-agent-sync` publishes the agent's live buffer:cursor from its own
+context into the roster; `kak-agent-goto` mirrors it into a human's client).
+Continuous follow (a `NormalIdle` hook auto-syncing) is a small increment on
+top; the primitive is proven. The last remaining piece is transport, not
+model: a real reply channel (§7.3) to replace the temp-file round-trip.
 
 ### 4.2 One API surface, two consumers
 

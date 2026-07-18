@@ -499,6 +499,36 @@ sleep 0.3
 assert_eq "agent-forget drops it from the roster" '("claude-a")' "$(cat "$tmp/roster2" 2>/dev/null)"
 kill "$cpidA" 2>/dev/null
 
+# 26. genuine client + follow mode (§4.1 full citizenship): a headless agent
+# attaches as a real named client (dummy UI), appears in the NATIVE client
+# list, and publishes its own live cursor via kak-agent-sync run in its own
+# context; a human then follows to the agent's real viewport.
+seq 1 30 | sed 's/^/line-/' > "$tmp/code.txt"
+"$kak" -c "$S" -ui dummy -e "rename-client claude-x; edit $tmp/code.txt; execute-keys 15gx" >/dev/null 2>&1 & agpid=$!
+sleep 0.8
+echo 'echo -to-file '"$tmp"'/nclients %val{client_list}' | "$kak" -p "$S"
+sleep 0.2
+case "$(cat "$tmp/nclients" 2>/dev/null)" in
+    *claude-x*) echo "  ok: headless agent appears in the native client list" ;;
+    *) echo "  FAIL: native client list: [$(cat "$tmp/nclients" 2>/dev/null)]"; fails=$((fails + 1)) ;;
+esac
+# agent self-syncs its live location from its own client context
+echo 'evaluate-commands -client claude-x %{ s7 %{(kak-agent-sync "claude-x")} }' | "$kak" -p "$S"
+sleep 0.3
+echo 's7 %{(call-with-output-file "'"$tmp"'/synced" (lambda (p) (write (list (kak-agent-field "claude-x" "buffer") (kak-agent-field "claude-x" "line")) p)))}' | "$kak" -p "$S"
+sleep 0.3
+assert_eq "agent self-syncs its live cursor to the roster" \
+    '("'"$tmp"'/code.txt" "15")' "$(cat "$tmp/synced" 2>/dev/null)"
+# a human follows to the agent's live viewport
+"$kak" -c "$S" -ui dummy -e "rename-client watcher; edit! $tmp/nothing" >/dev/null 2>&1 & wpid=$!
+sleep 0.7
+echo 's7 %{(kak-agent-goto "claude-x" "watcher")}' | "$kak" -p "$S"
+sleep 0.4
+echo 'evaluate-commands -client watcher %{ echo -to-file '"$tmp"'/followed -- %val{bufname} %val{cursor_line} }' | "$kak" -p "$S"
+sleep 0.3
+assert_eq "human follows to the agent's live location" "$tmp/code.txt 15" "$(cat "$tmp/followed" 2>/dev/null)"
+kill "$agpid" "$wpid" 2>/dev/null
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

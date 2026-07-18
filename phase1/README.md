@@ -277,9 +277,22 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   an agent's location, forget removes it (phase1 test 25), and the bridge
   appearing in its own `kak_agents` result (bridge test).
 
+- **The agent as a genuine client + follow mode** (`bridge/`, `agents.scm`,
+  DESIGN §4.1 full citizenship): with `KMACS_CLIENT=1` the bridge attaches a
+  real named kakoune client (dummy UI), so the headless agent appears in the
+  **native** client list, takes `evaluate-commands -client` directly, and its
+  tool calls run **in its own client context** (verified: `kak_current_client`
+  returns the agent name when attached, `""` in `-p` mode). The client carries
+  no bound profile, so trusted reply-writing still works while confinement
+  stays with the `kak-eval-capability` wrapper — a genuine client that is also
+  confined. `kak-agent-sync` (run in the agent's context) publishes its live
+  buffer:cursor into the roster, so a human `kak-agent-goto` **follows** the
+  agent's real viewport — verified end to end (native client-list membership,
+  self-sync to line 15, human following there).
+
 ## Next
 
 Incremental reparse once the §4.3 transaction/delta layer exists; a real
-session reply channel (§7.3) to replace the temp-file round-trip; and richer
-roster presence (live cursor/selection publishing, per-agent latency from the
-§8.4 blame hook).
+session reply channel (§7.3) to replace the temp-file round-trip; continuous
+follow (a NormalIdle hook auto-syncing the agent's cursor); and per-agent
+latency in the roster from the §8.4 blame hook.

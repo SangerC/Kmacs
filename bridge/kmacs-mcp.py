@@ -33,13 +33,63 @@ SESSION = os.environ.get("KMACS_SESSION") or (sys.argv[1] if len(sys.argv) > 1 e
 KAK = os.environ.get("KAK", "kak")
 PROFILE = os.environ.get("KMACS_PROFILE")  # None = trusted; else confine tool calls
 AGENT = os.environ.get("KMACS_AGENT") or ("mcp-" + (SESSION or "agent"))
+# KMACS_CLIENT truthy => attach as a genuine kakoune client (dummy UI) named
+# AGENT, so the agent shows in native client lists, takes evaluate-commands
+# -client directly, and has a real viewport tool calls operate in. Unset =>
+# stateless -p mode (fine for context-free tools), the v1 default.
+ATTACH = (os.environ.get("KMACS_CLIENT", "").lower() in ("1", "true", "yes"))
 REPLYDIR = tempfile.mkdtemp(prefix="kmacs-mcp-")
 
 _schemas_by_name = {}  # mcp tool name -> schema dict
+_client_proc = None    # the attached kakoune client process, if any
 
 
 def kak_send(cmds: str) -> None:
     subprocess.run([KAK, "-p", SESSION], input=cmds.encode(), check=False)
+
+
+def in_client(cmd: str) -> str:
+    """Wrap a command to run in the agent's client context when attached.
+
+    Running tool evals via `evaluate-commands -client AGENT` gives them the
+    agent's real buffer/selection/viewport (and makes the agent a first-class
+    client). The agent client carries no bound capability profile, so the
+    trusted reply-writing part of the program still works; confinement stays
+    with the (kak-eval-capability ...) wrapper inside `cmd`.
+    """
+    if not ATTACH:
+        return cmd
+    return "evaluate-commands -client %s %%{ %s }" % (AGENT, cmd)
+
+
+def attach_client(timeout: float = 4.0) -> None:
+    """Attach a headless (dummy-UI) kakoune client named AGENT and wait for it."""
+    global _client_proc
+    _client_proc = subprocess.Popen(
+        [KAK, "-c", SESSION, "-ui", "dummy", "-e", "rename-client %s" % AGENT],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "TERM": "dumb"})
+    marker = os.path.join(REPLYDIR, "clients")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        kak_send("echo -to-file %s %%val{client_list}" % marker)
+        try:
+            if AGENT in open(marker).read():
+                return
+        except OSError:
+            pass
+        time.sleep(0.1)
+
+
+def detach_client() -> None:
+    """Quit the agent client cleanly, then reap the process."""
+    if _client_proc is None:
+        return
+    kak_send("evaluate-commands -client %s quit!" % AGENT)
+    try:
+        _client_proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        _client_proc.terminate()
 
 
 def scheme_str(s: str) -> str:
@@ -92,7 +142,7 @@ def eval_capture(expr: str, timeout: float = 5.0, profile: str = None) -> str:
     ) % (inner, reply, done)
     with open(exprf, "w") as f:
         f.write(program)
-    kak_send('s7 %%{(load "%s")}' % exprf)
+    kak_send(in_client('s7 %%{(load "%s")}' % exprf))
     deadline = time.time() + timeout
     while time.time() < deadline:
         if os.path.exists(done):
@@ -147,12 +197,15 @@ def handle(msg):
     method = msg.get("method")
     rid = msg.get("id")
     if method == "initialize":
-        announce("idle")  # become a visible citizen of the session roster
+        if ATTACH:
+            attach_client()      # become a genuine kakoune client
+        announce("idle")         # become a visible citizen of the session roster
         respond(rid, {
             "protocolVersion": "2024-11-05",
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "kmacs-mcp", "version": "0.1",
-                           "profile": PROFILE or "trusted", "agent": AGENT},
+                           "profile": PROFILE or "trusted", "agent": AGENT,
+                           "client": ATTACH},
         })
     elif method == "notifications/initialized":
         pass  # notification, no reply
@@ -192,6 +245,7 @@ def main():
                 continue
     finally:
         kak_send("s7 %%{(kak-agent-forget %s)}" % scheme_str(AGENT))  # leave the roster
+        detach_client()
     return 0
 
 

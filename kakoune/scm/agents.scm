@@ -74,6 +74,20 @@
         (begin (kak-show-location client buffer (string->number line)) #t)
         #f)))
 
+;; follow mode: when the agent is a genuine client, its location is not
+;; announced by hand — it IS the client's live state. Called in the agent
+;; client's own context, this publishes its current buffer and cursor line
+;; into the roster (1-based), so kak-agent-goto mirrors the agent's real
+;; viewport. A NormalIdle hook in the agent client can call this to make the
+;; follow continuous; on demand is enough to drive it.
+(define (kak-agent-sync name)
+  "(kak-agent-sync name) publish the current context's buffer:cursor as the agent's roster location"
+  (kak-agent-set name "buffer" (kak-buffer-name))
+  (let ((ranges (kak-selection-ranges)))
+    (when (pair? ranges)
+      (kak-agent-set name "line" (number->string (+ 1 (caddr (car ranges)))))))
+  #t)
+
 (kak-defsig "kak-agent-announce" "register or replace an agent's presence in the session roster" 'boolean #f
   '("name" string "agent identity")
   '("info" list "presence alist of (key . value) string pairs"))
@@ -92,9 +106,11 @@
 (kak-defsig "kak-agent-goto" "make a client display the agent's announced location" 'boolean #f
   '("name" string "agent identity")
   '("client" string "client to steer"))
+(kak-defsig "kak-agent-sync" "publish the current context's buffer:cursor as the agent's roster location" 'boolean #f
+  '("name" string "agent identity"))
 (for-each kmacs--wrap-contract!
           '("kak-agent-announce" "kak-agent-set" "kak-agent-field"
-            "kak-agent-forget" "kak-agent-goto"))
+            "kak-agent-forget" "kak-agent-goto" "kak-agent-sync"))
 
 ;; the roster picker: view agents with status, jump to the selected one.
 (define (kmacs--agent-items client)

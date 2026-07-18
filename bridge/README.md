@@ -56,11 +56,31 @@ readable (quoted) form. `initialize` advertises the bound profile in
 `serverInfo.profile` (`"trusted"` when unset). Unset `KMACS_PROFILE` keeps the
 trusted-connection behavior.
 
-Note this confines *authority* (what the agent may do), which is the security
-half of §4.1's agent-as-client. Full *citizenship* — the agent attaching as a
-named, addressable client other clients can steer and see — is a further step,
-as is a real reply channel (vs the temp-file round-trip) with the §7.3
-session-protocol work.
+## Genuine client (§4.1)
+
+Set `KMACS_CLIENT=1` and the bridge attaches as a real kakoune client (dummy
+UI) named `$KMACS_AGENT`:
+
+```sh
+KMACS_CLIENT=1 KMACS_AGENT=claude-1 KMACS_SESSION=mysession python3 bridge/kmacs-mcp.py
+```
+
+The agent then appears in the **native** client list, takes
+`evaluate-commands -client` directly, and tool calls run **in its own client
+context** — so buffer/selection tools operate on the agent's real viewport
+(verified in `test.sh`: `kak_current_client` returns the agent name when
+attached, `""` in `-p` mode). The agent client carries no bound capability
+profile, so the trusted reply-writing still works; confinement stays with the
+`kak-eval-capability` wrapper — you get a genuine, addressable client that is
+*also* confined. `serverInfo.client` reports whether the bridge attached.
+Unset `KMACS_CLIENT` keeps stateless `-p` mode (fine for context-free tools),
+the v1 default.
+
+Combined with the roster (`agents.scm`), this delivers both halves of
+agent-as-client: **authority** (capability confinement) and **presence** (a
+visible, steerable, native client, with `kak-agent-sync` publishing its live
+cursor for follow mode). What remains is a real reply channel (vs the
+temp-file round-trip) with the §7.3 session-protocol work.
 
 ## Test
 

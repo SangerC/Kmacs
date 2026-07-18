@@ -120,6 +120,32 @@ for l in open('$tmp/ro.jsonl'):
 assert "readonly bridge: ungranted tool denied" "denied" "$rodeny"
 assert "readonly bridge: denied tool had no side effect" "" "$(cat "$tmp/pwnfx" 2>/dev/null)"
 
+# ---- genuine client: the bridge attaches as a real kakoune client ----------
+# with KMACS_CLIENT=1 the agent is a first-class client, so a tool call runs in
+# its context: kak_current_client returns the agent name (it is "" in -p mode).
+KMACS_CLIENT=1 python3 "$here/kmacs-mcp.py" "$S" > "$tmp/cl.jsonl" 2>>"$tmp/err.log" <<EOF
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kak_current_client","arguments":{}}}
+EOF
+sleep 0.5
+
+clflag=$(py "
+import json
+for l in open('$tmp/cl.jsonl'):
+    m=json.loads(l)
+    if m.get('id')==1: print(m['result']['serverInfo'].get('client'))
+")
+assert "bridge advertises genuine-client mode" "True" "$clflag"
+
+curclient=$(py "
+import json
+for l in open('$tmp/cl.jsonl'):
+    m=json.loads(l)
+    if m.get('id')==2: print(m['result']['content'][0]['text'])
+")
+assert "attached bridge: tool runs in the agent's client context" "mcp-$S" "$curclient"
+
 echo "kill!" | "$kak" -p "$S"; sleep 0.3; kill "$kakpid" 2>/dev/null; wait "$kakpid" 2>/dev/null
 rm -rf "$tmp"
 echo
