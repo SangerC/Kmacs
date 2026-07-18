@@ -642,6 +642,39 @@ assert_eq "stale-base edit rejected (agent staleness race)" "REJECTED" "$(cat "$
 # agentA's edit landed; agentB's rejected edit left no trace
 assert_eq "rejected edit had no effect" "$(printf 'AAA\nBBB\nGGG\n')" "$(cat "$tmp/tx-final" 2>/dev/null)"
 
+# 28b. rebase (§8.1): where apply REJECTS a stale edit, rebase REPLAYS it —
+# forward-mapping the edit's coordinates through the intervening changes so it
+# lands correctly. A truly overlapping edit is still rejected as a conflict.
+printf 'L0\nL1\nTARGET\n' > "$tmp/rb.txt"
+printf '%s\n' "edit $tmp/rb.txt
+s7 %{(begin
+  (define V (kak-buffer-version))
+  (kak-apply-transaction \"other\" V (list (list 0 0 0 0 \"NEW\n\")))
+  (call-with-output-file \"$tmp/rb-reject\" (lambda (p)
+    (display (catch #t (lambda () (kak-apply-transaction \"agent\" V (list (list 2 0 2 6 \"DONE\"))) \"APPLIED\")
+                      (lambda (t i) \"REJECTED\")) p)))
+  (kak-rebase-transaction \"agent\" V (list (list 2 0 2 6 \"DONE\")))
+  (call-with-output-file \"$tmp/rb-text\" (lambda (p) (display (kak-buffer-text) p))))}
+" | "$kak" -p "$S"
+sleep 0.5
+assert_eq "stale edit rejected by apply" "REJECTED" "$(cat "$tmp/rb-reject" 2>/dev/null)"
+# rebase forward-mapped the line-2 edit to line 3 (a line was inserted at top)
+assert_eq "rebase replays a stale edit onto the shifted buffer" \
+    "$(printf 'NEW\nL0\nL1\nDONE\n')" "$(cat "$tmp/rb-text" 2>/dev/null)"
+printf 'ONLY\n' > "$tmp/rc.txt"
+printf '%s\n' "edit $tmp/rc.txt
+s7 %{(begin
+  (define V (kak-buffer-version))
+  (kak-apply-transaction \"other\" V (list (list 0 0 0 4 \"CHANGED\")))
+  (call-with-output-file \"$tmp/rb-conflict\" (lambda (p)
+    (display (catch #t (lambda () (kak-rebase-transaction \"agent\" V (list (list 0 0 0 4 \"MINE\"))) \"APPLIED\")
+                      (lambda (t i) \"CONFLICT\")) p)))
+  (call-with-output-file \"$tmp/rb-ctext\" (lambda (p) (display (kak-buffer-text) p))))}
+" | "$kak" -p "$S"
+sleep 0.5
+assert_eq "rebase rejects a genuine conflict" "CONFLICT" "$(cat "$tmp/rb-conflict" 2>/dev/null)"
+assert_eq "conflicting rebase left no trace" "CHANGED" "$(cat "$tmp/rb-ctext" 2>/dev/null | tr -d '\n')"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

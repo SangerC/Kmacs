@@ -186,6 +186,77 @@ s7_pointer kak_buffer_version(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+struct TxEdit { BufferCoord begin; BufferCoord end; String text; };
+
+// parse ((sl sc el ec text)...) into edits (unclamped, caller-space); throws
+// runtime_error on malformed input (converted to an s7 error at the boundary)
+Vector<TxEdit> parse_tx_edits(s7_scheme* sc, s7_pointer list)
+{
+    Vector<TxEdit> edits;
+    for (s7_pointer p = list; s7_is_pair(p); p = s7_cdr(p))
+    {
+        s7_pointer e = s7_car(p);
+        if (not (s7_is_pair(e) and s7_list_length(sc, e) == 5))
+            throw runtime_error{"each edit is (start-line start-col end-line end-col text)"};
+        s7_pointer t = s7_list_ref(sc, e, 4);
+        if (not s7_is_string(t))
+            throw runtime_error{"edit text must be a string"};
+        edits.push_back({
+            BufferCoord{(int)s7_integer(s7_list_ref(sc, e, 0)), (int)s7_integer(s7_list_ref(sc, e, 1))},
+            BufferCoord{(int)s7_integer(s7_list_ref(sc, e, 2)), (int)s7_integer(s7_list_ref(sc, e, 3))},
+            String{s7_string(t)}});
+    }
+    return edits;
+}
+
+// apply edits (already in the buffer's current coordinate space) bottom-up as
+// one undoable group, log with author, return the new version
+s7_int commit_tx_edits(Context& context, Vector<TxEdit>& edits, StringView author)
+{
+    Buffer& buffer = context.buffer();
+    for (auto& e : edits) { e.begin = buffer.clamp(e.begin); e.end = buffer.clamp(e.end); }
+    std::sort(edits.begin(), edits.end(),
+              [](const TxEdit& a, const TxEdit& b) { return b.begin < a.begin; });
+    size_t before = buffer.timestamp();
+    {
+        ScopedEdition edition{context};
+        for (auto& e : edits)
+            buffer.replace(e.begin, e.end, e.text);
+    }
+    Vector<TxDelta> deltas;
+    for (auto& c : buffer.changes_since(before))
+        deltas.push_back({c.type == Buffer::Change::Insert, c.begin, c.end});
+    tx_log().push_back({buffer.name(), String{author}, before, buffer.timestamp(),
+                        std::move(deltas)});
+    return (s7_int)buffer.timestamp();
+}
+
+// forward-map a coordinate through one recorded change — kakoune's own
+// selection-update logic (update_insert / the reference update_erase in
+// selection.cc), replicated here since those live in an anonymous namespace
+BufferCoord tx_forward_insert(BufferCoord c, BufferCoord begin, BufferCoord end)
+{
+    if (c < begin) return c;
+    if (begin.line == c.line) c.column += end.column - begin.column;
+    c.line += end.line - begin.line;
+    return c;
+}
+BufferCoord tx_forward_erase(BufferCoord c, BufferCoord begin, BufferCoord end)
+{
+    if (c < begin) return c;
+    if (c <= end) return begin;
+    if (end.line == c.line) c.column -= end.column - begin.column;
+    c.line -= end.line - begin.line;
+    return c;
+}
+BufferCoord tx_forward(BufferCoord c, ConstArrayView<Buffer::Change> changes)
+{
+    for (auto& ch : changes)
+        c = ch.type == Buffer::Change::Insert ? tx_forward_insert(c, ch.begin, ch.end)
+                                              : tx_forward_erase(c, ch.begin, ch.end);
+    return c;
+}
+
 // (kak-apply-transaction author base-version edits) -> new version, or a
 // structured 'stale error if base-version is an integer and no longer matches
 // the buffer (optimistic concurrency; #f base skips the check). edits is a
@@ -197,44 +268,57 @@ s7_pointer kak_apply_transaction(s7_scheme* sc, s7_pointer args)
         return s7_wrong_type_arg_error(sc, "kak-apply-transaction", 1, s7_car(args), "a string");
     KAK_PRIMITIVE_BEGIN
         Context& context = current_context(sc);
-        Buffer& buffer = context.buffer();
         s7_pointer base = s7_cadr(args);
-        if (s7_is_integer(base) and (size_t)s7_integer(base) != buffer.timestamp())
+        if (s7_is_integer(base) and (size_t)s7_integer(base) != context.buffer().timestamp())
             return kak_error(sc, format("stale: base version {} != current {}",
-                                        s7_integer(base), buffer.timestamp()));
+                                        s7_integer(base), context.buffer().timestamp()));
+        Vector<TxEdit> edits = parse_tx_edits(sc, s7_caddr(args));
+        return s7_make_integer(sc, commit_tx_edits(context, edits, s7_string(s7_car(args))));
+    KAK_PRIMITIVE_END
+}
 
-        struct Edit { BufferCoord begin; BufferCoord end; String text; };
-        Vector<Edit> edits;
-        for (s7_pointer p = s7_caddr(args); s7_is_pair(p); p = s7_cdr(p))
+// (kak-rebase-transaction author base-version edits) -> new version, or a
+// structured 'conflict error. Where apply rejects a stale edit, rebase
+// REPLAYS it: the edit coordinates (computed against base-version) are
+// forward-mapped through every intervening change to the current version,
+// then applied — automatic recovery from the §8.1 staleness race. If an
+// intervening change overlapped an edit's own region (the agent edited text
+// that concurrently changed), that edit truly conflicts and the whole
+// transaction is rejected rather than silently mis-applied.
+s7_pointer kak_rebase_transaction(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-rebase-transaction", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        Context& context = current_context(sc);
+        Buffer& buffer = context.buffer();
+        Vector<TxEdit> edits = parse_tx_edits(sc, s7_caddr(args));
+        s7_pointer base = s7_cadr(args);
+        if (s7_is_integer(base) and (size_t)s7_integer(base) < buffer.timestamp())
         {
-            s7_pointer e = s7_car(p);
-            if (not (s7_is_pair(e) and s7_list_length(sc, e) == 5))
-                return kak_error(sc, "kak-apply-transaction: each edit is (sl sc el ec text)");
-            BufferCoord begin{(int)s7_integer(s7_list_ref(sc, e, 0)),
-                              (int)s7_integer(s7_list_ref(sc, e, 1))};
-            BufferCoord end{(int)s7_integer(s7_list_ref(sc, e, 2)),
-                            (int)s7_integer(s7_list_ref(sc, e, 3))};
-            s7_pointer t = s7_list_ref(sc, e, 4);
-            if (not s7_is_string(t))
-                return s7_wrong_type_arg_error(sc, "kak-apply-transaction", 3, t, "text string in edit");
-            edits.push_back({buffer.clamp(begin), buffer.clamp(end), String{s7_string(t)}});
-        }
-        // apply bottom-up so an earlier edit never shifts a later one's coords
-        std::sort(edits.begin(), edits.end(),
-                  [](const Edit& a, const Edit& b) { return b.begin < a.begin; });
-
-        size_t before = buffer.timestamp();
-        {
-            ScopedEdition edition{context};
+            auto changes = buffer.changes_since((size_t)s7_integer(base));
+            auto modified = compute_modified_ranges(buffer, (size_t)s7_integer(base));
             for (auto& e : edits)
-                buffer.replace(e.begin, e.end, e.text);
+            {
+                BufferCoord fb = tx_forward(e.begin, changes);
+                BufferCoord fe = tx_forward(e.end, changes);
+                // conflict signal 1: a non-empty target that forward-maps to a
+                // point had its text erased out from under the agent
+                bool collapsed = e.begin < e.end and not (fb < fe);
+                // conflict signal 2: the (mapped) target overlaps a region that
+                // was concurrently changed (e.g. an insert split into it)
+                bool overlaps = false;
+                for (auto& m : modified)
+                    if (fb <= m.max() and m.min() <= fe) { overlaps = true; break; }
+                if (collapsed or overlaps)
+                    return kak_error(sc, format(
+                        "conflict: edit at {}.{} overlaps a concurrent change",
+                        (int)e.begin.line, (int)e.begin.column));
+                e.begin = fb;
+                e.end = fe;
+            }
         }
-        Vector<TxDelta> deltas;
-        for (auto& c : buffer.changes_since(before))
-            deltas.push_back({c.type == Buffer::Change::Insert, c.begin, c.end});
-        tx_log().push_back({buffer.name(), String{s7_string(s7_car(args))},
-                            before, buffer.timestamp(), std::move(deltas)});
-        return s7_make_integer(sc, (s7_int)buffer.timestamp());
+        return s7_make_integer(sc, commit_tx_edits(context, edits, s7_string(s7_car(args))));
     KAK_PRIMITIVE_END
 }
 
@@ -1655,6 +1739,10 @@ constexpr const char* bootstrap = R"scm(
   '("author" string "who is making the edit (this agent, that plugin)")
   '("base-version" integer "the buffer version the edit was computed against")
   '("edits" list "list of (start-line start-col end-line end-col text)"))
+(kak-defsig "kak-rebase-transaction" "apply an authored edit computed against an older base version by forward-mapping its coordinates through every intervening change (automatic recovery from the staleness race); returns the new version, or a conflict error if an edit's target region was concurrently changed" 'integer #f
+  '("author" string "who is making the edit")
+  '("base-version" integer "the buffer version the edit was computed against")
+  '("edits" list "list of (start-line start-col end-line end-col text)"))
 (kak-defsig "kak-transactions" "authored change log for the current buffer since a version: (author base result deltas); the didChange stream and the authorship trail" 'list #f
   '("since-version" integer "return transactions whose result version exceeds this"))
 (kak-defsig "kak-show-location" "make a client display a file at a line, centered" 'boolean #f
@@ -1776,7 +1864,8 @@ constexpr const char* bootstrap = R"scm(
     "kak-root-of"
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
     "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
-    "kak-buffer-version" "kak-transactions" "kak-apply-transaction"))
+    "kak-buffer-version" "kak-transactions" "kak-apply-transaction"
+    "kak-rebase-transaction"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)
@@ -1824,6 +1913,8 @@ s7_scheme* scheme_instance()
                "(kak-buffer-version) current buffer version stamp (for optimistic concurrency)");
         define("kak-apply-transaction", kak_apply_transaction, 3, 0,
                "(kak-apply-transaction author base-version edits) authored atomic edit; rejects if stale");
+        define("kak-rebase-transaction", kak_rebase_transaction, 3, 0,
+               "(kak-rebase-transaction author base-version edits) authored edit rebased onto intervening changes; conflicts rejected");
         define("kak-transactions", kak_transactions, 1, 0,
                "(kak-transactions since-version) authored change log for the current buffer since a version");
         define("kmacs--register-command", kmacs_register_command, 1, 0,

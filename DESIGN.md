@@ -1029,10 +1029,26 @@ reads alongside content and passes back as an edit's `base-version`;
 `(kak-apply-transaction …)` rejects with a structured `stale` error when the
 buffer has moved on. Verified: agent A and agent B read the same version;
 A's edit lands and bumps the version; B's edit against the now-stale base is
-rejected, leaving no trace, and only A's transaction is logged. **Rebase**
-(replaying B's edit onto the new version instead of rejecting) is the natural
-next increment on top of the delta log; reject is the safe default and the
-property that actually protects agents today.
+rejected, leaving no trace, and only A's transaction is logged.
+
+*Also delivered: rebase — reject becomes recovery.* `(kak-rebase-transaction
+author base-version edits)` replays a stale edit instead of rejecting it: the
+edit coordinates, computed against `base-version`, are forward-mapped through
+every intervening change to the current version (reusing kakoune's own
+selection-update transform — `update_insert`/`update_erase`), then applied.
+The staleness *race* becomes automatic *recovery* for the common case where
+the concurrent change was elsewhere in the buffer. It is not blindly
+optimistic: an edit conflicts — and the whole transaction is rejected rather
+than mis-applied — when its target region was itself concurrently changed,
+detected by two signals: a non-empty target that forward-maps to a point (its
+text was erased under the agent) or a mapped target that overlaps a
+concurrently-modified range (e.g. an insert split into it). Verified: an edit
+computed against line 2 is rebased onto line 3 after a line is inserted at the
+top (where plain apply is rejected), and an edit onto text another author
+replaced is rejected as a conflict, leaving no trace. This is operational
+transformation in first form, built on the delta log; full CRDT-style merge
+stays out of scope (§7.4), but the log now supports transform, not just
+reject.
 
 ### 8.2 Session services come in two flavors (footgun)
 

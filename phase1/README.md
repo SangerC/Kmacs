@@ -334,10 +334,22 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   object primitives still full-reparse per call — they are one-shot user
   actions, not the render path.)
 
+- **Rebase — the staleness race becomes recovery** (§8.1): where
+  `kak-apply-transaction` *rejects* a stale edit, `(kak-rebase-transaction
+  author base-version edits)` *replays* it — forward-mapping the edit's
+  coordinates through every intervening change (via kakoune's own
+  `update_insert`/`update_erase` transform) to the current version, then
+  applying. A genuinely overlapping edit — its target text erased or split by
+  a concurrent change — is still rejected as a conflict rather than
+  mis-applied. Verified (phase1 test 28b): an edit computed against line 2 is
+  rebased onto line 3 after a line is inserted at the top (plain apply is
+  rejected there), and an edit onto concurrently-replaced text is rejected as
+  a conflict, leaving no trace. Operational transformation in first form, on
+  the transaction delta log.
+
 ## Next
 
-Rebase (replay a stale edit onto the new version instead of rejecting, §8.1);
-an O(edit-size) incremental refinement that consumes the transaction deltas
-directly (skipping the prefix/suffix scan); cross-file transaction atomicity;
-continuous follow (a NormalIdle hook auto-syncing the agent's cursor); and
-per-agent latency in the roster from the §8.4 blame hook.
+An O(edit-size) incremental reparse refinement that consumes the transaction
+deltas directly (skipping the prefix/suffix scan); cross-file transaction
+atomicity; continuous follow (a NormalIdle hook auto-syncing the agent's
+cursor); and per-agent latency in the roster from the §8.4 blame hook.
