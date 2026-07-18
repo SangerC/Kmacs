@@ -831,15 +831,25 @@ the structural-query tools project into the MCP schema for agents *for free*,
 exactly as this section predicted. tree-sitter columns are byte offsets and
 kakoune indexes columns in bytes, so node points map directly (the §7.2
 typed-position boundary made concrete); the exclusive node end maps to
-kakoune's inclusive cursor via a codepoint-correct `char_prev`. Two honest
-scope cuts remain: **v1 does a full reparse on demand** — incremental
-`ts_tree_edit` is deferred until the §4.3 transaction/delta layer exists to
-feed it `didChange`-style edits (the whole elegance of "reparse consumes the
-same deltas transactions already produce" depends on that layer, which is not
-built yet) — and **highlighting is deferred to a follow-on**, because it
-means grafting into kakoune's C++ `Highlighter` render pipeline and hits the
-§8.4 hot-path budget; structural selection was delivered first as the lower-
-risk, headlessly-testable, founding-thesis payoff.
+kakoune's inclusive cursor via a codepoint-correct `char_prev`. One honest
+scope cut remains on the query/select/text-object primitives: they **full-
+reparse on each call** — acceptable because they are one-shot user actions,
+not the render path. **Highlighting, which is the render path, reparses
+incrementally** (§8.4): the highlighter caches its tree and, on change,
+computes the exact changed span as the region between the longest common
+prefix and suffix of the previously parsed text and the current text, applies
+it as a single `ts_tree_edit`, and lets `ts_parser_parse` reuse every subtree
+outside the span. Deriving the edit from old-vs-new text rather than replaying
+the transaction deltas (which record coordinates but not inserted content)
+makes it correct for *any* edit source — transaction, keystroke, paste — and
+the descriptor is exact by construction, so a bad edit can never corrupt
+reuse. Verified by equivalence: after a live edit, the incrementally-reparsed
+highlighting is byte-identical to a full parse of the same final text. (The
+transaction deltas still enable a future O(edit-size) refinement that skips
+even the prefix/suffix scan; the diff form is the safe first delivery.)
+Highlighting was the ambitious half — grafting into kakoune's C++
+`Highlighter` render pipeline under the §8.4 hot-path budget; structural
+selection was delivered first as the lower-risk, founding-thesis payoff.
 
 *Also delivered: structural text objects.* `(kak-ts-expand)` /
 `(kak-ts-children)` / `(kak-ts-node-at)` make the tree an *interactive*

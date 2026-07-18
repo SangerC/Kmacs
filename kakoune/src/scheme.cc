@@ -749,6 +749,52 @@ std::map<String, TSHighlightConfig>& ts_highlight_configs()
     return *m;
 }
 
+// byte offset -> tree-sitter point (row, byte-column) within `text`
+TSPoint ts_point_at(StringView text, uint32_t byte)
+{
+    uint32_t row = 0, col = 0;
+    for (uint32_t i = 0; i < byte and i < (uint32_t)(int)text.length(); ++i)
+    {
+        if (text[(ByteCount)(int)i] == '\n') { ++row; col = 0; }
+        else ++col;
+    }
+    return TSPoint{row, col};
+}
+
+// Incremental reparse (DESIGN §7.1, unblocked by the §4.3 delta layer): the
+// exact changed span is the region between the longest common prefix and
+// suffix of the previously parsed text and the current text — a single,
+// provably-correct TSInputEdit. ts_tree_edit records it on the old tree and
+// ts_parser_parse reuses every subtree outside the span. Deriving the edit
+// from old-vs-new text (rather than replaying per-change deltas, which do not
+// carry inserted content) makes it correct for any edit source — transaction,
+// keystroke, or paste — with no chance of a bad descriptor corrupting reuse.
+TSTree* ts_incremental_reparse(TSParser* parser, TSTree* old_tree,
+                               StringView old_text, StringView new_text)
+{
+    uint32_t alen = (uint32_t)(int)old_text.length();
+    uint32_t blen = (uint32_t)(int)new_text.length();
+    uint32_t pre = 0;
+    while (pre < alen and pre < blen and
+           old_text[(ByteCount)(int)pre] == new_text[(ByteCount)(int)pre])
+        ++pre;
+    uint32_t suf = 0;
+    while (suf < alen - pre and suf < blen - pre and
+           old_text[(ByteCount)(int)(alen - 1 - suf)] == new_text[(ByteCount)(int)(blen - 1 - suf)])
+        ++suf;
+    TSInputEdit edit{};
+    edit.start_byte = pre;
+    edit.old_end_byte = alen - suf;
+    edit.new_end_byte = blen - suf;
+    edit.start_point = ts_point_at(old_text, edit.start_byte);
+    edit.old_end_point = ts_point_at(old_text, edit.old_end_byte);
+    edit.new_end_point = ts_point_at(new_text, edit.new_end_byte);
+    ts_tree_edit(old_tree, &edit);
+    TSTree* new_tree = ts_parser_parse_string(parser, old_tree, new_text.data(), blen);
+    ts_tree_delete(old_tree); // parse returns a fresh tree; the edited old one is ours to free
+    return new_tree;
+}
+
 // the split-and-merge idiom of highlighters.cc's file-local highlight_range,
 // specialized to face application (skip_replaced = false)
 void ts_hl_range(DisplayBuffer& display_buffer, BufferCoord begin,
@@ -806,21 +852,25 @@ private:
 
         // tree cache: reparse only when the buffer or its content changed
         // (keyed by name, not pointer, so a recycled address can't alias).
-        // v1 full reparse; incremental lands with the §4.3 delta layer.
+        // Incremental when we still hold the previously parsed tree+text for
+        // this buffer; full parse on first sight or a buffer switch.
         Buffer& buffer = context.context.buffer();
         if (buffer.name() != m_buffer_name or buffer.timestamp() != m_timestamp)
         {
             TSParser* parser = ts_parser_for(m_lang);
             if (not parser)
                 return;
-            if (m_tree)
-            {
-                ts_tree_delete(m_tree);
-                m_tree = nullptr;
-            }
             String text = buffer_full_text(buffer);
-            m_tree = ts_parser_parse_string(parser, nullptr, text.data(),
-                                            (uint32_t)(int)text.length());
+            if (m_tree and buffer.name() == m_buffer_name)
+                m_tree = ts_incremental_reparse(parser, m_tree, m_text, text);
+            else
+            {
+                if (m_tree)
+                    ts_tree_delete(m_tree);
+                m_tree = ts_parser_parse_string(parser, nullptr, text.data(),
+                                                (uint32_t)(int)text.length());
+            }
+            m_text = std::move(text);
             m_buffer_name = buffer.name();
             m_timestamp = buffer.timestamp();
         }
@@ -866,6 +916,7 @@ private:
 
     String m_lang;
     String m_buffer_name;
+    String m_text;             // text the cached tree was parsed from (for the incremental diff)
     size_t m_timestamp = (size_t)-1;
     TSTree* m_tree = nullptr;
     TSQueryCursor* m_cursor;

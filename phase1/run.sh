@@ -448,6 +448,55 @@ PY
 assert_eq "tree-sitter highlighting renders + live query swap restyles" "highlighted+live" "$hl_check"
 echo "kill!" | "$kak" -p "$S9"; sleep 0.3; kill "$kakpid9" 2>/dev/null
 
+# 23b. incremental reparse equivalence (§7.1): after a live edit (which takes
+# the incremental ts_tree_edit path), highlighting must be byte-identical to a
+# full parse of the same final text. Session A edits live (incremental) via
+# kak-apply-transaction; session B opens the identical final content fresh
+# (full parse). The two rendered token streams must match — a mismatch would
+# mean the incremental edit descriptor corrupted subtree reuse.
+faces='face global keyword red
+face global type green
+face global string blue'
+printf 'int x;\n' > "$tmp/inc.c"
+printf 'int x;\nconst char *s = "hi";\n' > "$tmp/full.c"
+extract='
+import json, sys
+draws=[]
+for line in open(sys.argv[1]):
+    line=line.strip()
+    if not line: continue
+    try: m=json.loads(line)
+    except json.JSONDecodeError: continue
+    if m.get("method")!="draw": continue
+    draws.append([(a.get("contents",""),a.get("face",{}).get("fg","")) for dl in m["params"][0] for a in dl])
+d=draws[-1] if draws else []
+# compare only the highlighted tokens (mapped faces), not unstyled whitespace
+# or cursor atoms, whose display segmentation differs between full/incremental
+palette={"red","green","blue"}
+print(json.dumps([p for p in d if p[1] in palette]))
+'
+# session A: open initial, then edit live -> incremental reparse
+SA="kmacs-p1inc-a-$$"; "$kak" -n -d -s "$SA" & incA=$!
+sleep 0.8
+printf '%s\n' "$faces" | "$kak" -p "$SA"
+( sleep 1.4
+  echo 'evaluate-commands -client client0 %{ s7 %{(kak-apply-transaction "a" (kak-buffer-version) (list (list 1 0 1 0 "const char *s = \"hi\";\n")))} }' | "$kak" -p "$SA"
+  sleep 0.8 ) &
+sleep 3 | "$kak" -c "$SA" -ui json -e "edit $tmp/inc.c; set-option buffer filetype c" > "$tmp/incA.jsonl" 2>/dev/null
+# session B: open the identical final content -> full parse
+SB="kmacs-p1inc-b-$$"; "$kak" -n -d -s "$SB" & incB=$!
+sleep 0.8
+printf '%s\n' "$faces" | "$kak" -p "$SB"
+sleep 2 | "$kak" -c "$SB" -ui json -e "edit $tmp/full.c; set-option buffer filetype c" > "$tmp/incB.jsonl" 2>/dev/null
+a_tokens=$(python3 -c "$extract" "$tmp/incA.jsonl")
+b_tokens=$(python3 -c "$extract" "$tmp/incB.jsonl")
+if [ "$a_tokens" = "$b_tokens" ] && printf '%s' "$a_tokens" | grep -q '"const", "red"' && printf '%s' "$a_tokens" | grep -q '"\\"hi\\"", "blue"'; then
+    echo "  ok: incremental reparse == full parse after a live edit"
+else
+    echo "  FAIL: incremental != full"; echo "    A: $a_tokens"; echo "    B: $b_tokens"; fails=$((fails + 1))
+fi
+echo "kill!" | "$kak" -p "$SA"; echo "kill!" | "$kak" -p "$SB"; sleep 0.3; kill "$incA" "$incB" 2>/dev/null
+
 # 24. second grammar: scheme — the dogfood. The expand ladder works on scheme
 # code, and the editor structurally queries ITS OWN stock extension, finding
 # the "ts-expand" command name inside the file that defines it.

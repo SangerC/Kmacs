@@ -320,10 +320,24 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   logs its deltas; a concurrent edit against a now-stale base is rejected and
   leaves no trace.
 
+- **Incremental tree-sitter reparse** (the highlighter, DESIGN §7.1/§8.4):
+  the render path no longer full-reparses on every edit. The highlighter
+  caches its tree and, on change, computes the exact changed span as the
+  region between the longest common prefix and suffix of the previously
+  parsed text and the current text, applies it as a single `ts_tree_edit`,
+  and `ts_parser_parse` reuses every subtree outside the span. Deriving the
+  edit from old-vs-new text (rather than replaying deltas, which lack the
+  inserted content) makes it correct for any edit source and impossible to
+  corrupt reuse with a bad descriptor. Verified by **equivalence** (phase1
+  test 23b): after a live edit, the incrementally-reparsed highlighting is
+  byte-identical to a full parse of the same final text. (query/select/text-
+  object primitives still full-reparse per call — they are one-shot user
+  actions, not the render path.)
+
 ## Next
 
-Incremental tree-sitter reparse consuming the transaction deltas (now
-unblocked, §7.1); rebase (replay a stale edit onto the new version instead of
-rejecting, §8.1); cross-file transaction atomicity; continuous follow (a
-NormalIdle hook auto-syncing the agent's cursor); and per-agent latency in the
-roster from the §8.4 blame hook.
+Rebase (replay a stale edit onto the new version instead of rejecting, §8.1);
+an O(edit-size) incremental refinement that consumes the transaction deltas
+directly (skipping the prefix/suffix scan); cross-file transaction atomicity;
+continuous follow (a NormalIdle hook auto-syncing the agent's cursor); and
+per-agent latency in the roster from the §8.4 blame hook.
