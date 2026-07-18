@@ -11,18 +11,105 @@ A fantasy editor project combining:
 - **AI as a peer** — agents attach as ordinary clients; the extension API
   doubles as the model tool schema; edits are transactional with authorship
 
-Status: **phase 1 underway** — [kakoune/](kakoune/) is the fork tree with
-s7 embedded in-process: the `s7` command evaluates live scheme inside the
-server and `(kak-exec ...)` calls back into the command engine
-([phase1/](phase1/) has the e2e tests; upstream's 533-test suite still
-passes). The extension language is decided — **s7 Scheme**, chosen over
-Janet by a working-code bake-off. Read
-[DESIGN.md](DESIGN.md) — it covers the base decision (fork Kakoune, not
-Emacs, not from scratch yet), the language evaluation and verdict, the
-three-phase roadmap, and the six architectural commitments for AI-native
-editing.
+The base decision, language evaluation, three-phase roadmap, and the
+architectural commitments behind all of this are in **[DESIGN.md](DESIGN.md)**
+— the constitution. It forks Kakoune (not Emacs, not from-scratch yet); the
+extension language is **s7 Scheme**, chosen over Janet by a working-code
+bake-off ([phase0/](phase0/)).
 
-[phase0/](phase0/) is the first working code: the external interpreter
-daemon from the roadmap, built twice (s7 Scheme and Janet) as the language
-bake-off, attaching a live interpreter to stock Kakoune with end-to-end
-tests. `cd phase0 && make test`.
+## Status: phase 1 (the in-process embedding) is substantially built
+
+[kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
+and a broad FFI on top. Everything below runs in-process and is covered by
+end-to-end tests: **upstream's 533-test suite still passes with zero
+regressions**, the phase-1 suite asserts ~60 behaviors, and the MCP bridge
+suite drives the real agent protocol. Build and test with `make` / `make test`.
+
+### The extension substrate
+
+- **Live in-process Scheme.** `s7 %{ … }` evaluates in the running server;
+  definitions persist; `(kak-exec …)` calls back into the command engine.
+  Errors are contained both ways (scheme errors never abort the server; kak
+  errors become catchable scheme errors).
+- **A real FFI** — buffer/selection reads, the multicursor
+  `kak-replace-selections`, scheme-defined commands and hooks, registers,
+  options, filesystem, synchronous shell capture.
+- **Typed signatures, one source → three projections** (`kak-defsig`):
+  runtime contract checks, in-editor docs, and the **MCP tool schema** are all
+  generated from one signature per primitive — the agent tool surface can't
+  drift from what the primitives accept.
+- **Async on the editor's own event loop** — `kak-spawn-stream` /
+  `kak-stream-lines` with a call/cc task library, so streaming code reads
+  sequentially while the editor stays responsive.
+- **Capability sandboxing** — `kak-defcap` profiles evaluate code in an
+  injected world (safe base + granted primitives; everything else denied by an
+  allowlist sweep that closes the confused-deputy escape). Profiles bind to
+  client identity, so an agent connection is confined without its cooperation.
+- **Eight stock extensions**, autoloaded from [kakoune/scm/](kakoune/scm/) and
+  written entirely in the extension language: interactive Magit-class
+  `git-status`, menu pickers, cross-session shared registers, workspace
+  resolution + switcher, the agent roster, and tree-sitter objects +
+  highlighting.
+
+### AI as a first-class client (DESIGN §4)
+
+- **One API, two consumers.** The same signed primitives that give the
+  extension language its contracts are projected as MCP tools; the
+  [bridge/](bridge/) is an out-of-process MCP server (~150 lines) that serves
+  them to a model. No hand-written tool glue.
+- **Agent-as-client, both halves.** *Authority*: the bridge runs bounded by a
+  capability profile (`KMACS_PROFILE`), an ungranted call denied, not
+  executed. *Presence*: agents announce into a session roster and attach as a
+  genuine kakoune client (`KMACS_CLIENT`) — visible in the native client list,
+  addressable via `evaluate-commands -client`, with **jump** (an agent drives a
+  human's view) and continuous **follow** (a human tracks the agent's live
+  cursor).
+- **Transactional edits with authorship + optimistic concurrency** (§4.3/§8.1).
+  Edits are authored, atomic, and carry the buffer version they were computed
+  against: the core **rejects** a stale edit — the read-reason-edit race that
+  hits agents worst — or **rebases** it, forward-mapping its coordinates
+  through the intervening changes (true conflicts still rejected). The authored
+  change log doubles as the `didChange` stream and a journal substrate.
+- **Transport-agnostic reply channel** (§7.3) — the session replies to a
+  client over a real socket stream (unix path or `host:port`), no polling, no
+  temp-file race; the same primitive serves a remote / SSH-tunneled session.
+
+### Structural syntax (DESIGN §7.1/§8.2)
+
+- **tree-sitter as an in-process library service** — vendored runtime + C and
+  Scheme grammars, built on the s7 pattern.
+- **selections × syntax trees** — `kak-ts-select` sets the selection list from
+  a query ("select every function body", "all parameters"); structural text
+  objects (`kak-ts-expand` walks expression → statement → block → function,
+  `kak-ts-children`, `kak-ts-node-at`).
+- **Incremental highlighting on the render path** — a `tree-sitter` highlighter
+  in kakoune's registry, configured from scheme, reparsing incrementally
+  (prefix/suffix diff → one `ts_tree_edit`) with the query compiled ahead of
+  time. Verified byte-identical to a full parse after live edits.
+
+### Workspaces (DESIGN §9)
+
+Core knows the shape — ordered roots, opaque metadata, identity, longest-prefix
+resolution — while git/worktrees/layout live in a provider chain. A session
+registry makes workspaces discoverable; the switcher asks a window provider
+(default tmux) to focus panes, never moving the view itself.
+
+## Layout
+
+| path | what |
+|------|------|
+| [DESIGN.md](DESIGN.md) | the design constitution — decisions, roadmap, retrofit radar, the §-numbers referenced throughout |
+| [kakoune/](kakoune/) | the fork tree (Kakoune 2022.10.31 base); `src/scheme.cc` is the embedding + FFI, `scm/` the stock extensions, `src/tree-sitter/` the vendored grammars |
+| [phase1/](phase1/) | the in-process phase: progress log ([README](phase1/README.md)) and the e2e suite (`run.sh`) |
+| [bridge/](bridge/) | the MCP bridge and its client-driven test |
+| [phase0/](phase0/) | the original external-daemon bake-off (s7 vs Janet), kept as a comparison artifact |
+
+## Build & test
+
+```sh
+make            # builds kak with s7 + tree-sitter embedded
+make test       # upstream suite (533) + phase1 e2e + bridge e2e
+```
+
+Requires a C++20 compiler; tree-sitter and s7 are vendored (no external
+dependencies). Linux and macOS are supported and both build in CI; no Windows.
