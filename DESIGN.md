@@ -753,6 +753,28 @@ shared state, extension language owns policy) generalizes verbatim to DAP
 and any future `*-server` protocol; that pattern is now load-bearing enough
 to name: **session services**.
 
+*Delivered, first form (phase 1):* tree-sitter v0.25.9 is vendored and
+compiled into the binary as an in-process library service (per §8.2), the
+runtime amalgamation and the C grammar built as C objects on the s7 pattern.
+The FFI exposes `(kak-ts-languages)`, `(kak-ts-parse lang)`,
+`(kak-ts-query lang query)` — the queryable syntax tree as a structural
+search surface — and the special prize, `(kak-ts-select lang query)`:
+**selections × syntax trees**, verified end to end ("select every function
+body", "select all parameters"). Each carries a `kak-defsig` signature, so
+the structural-query tools project into the MCP schema for agents *for free*,
+exactly as this section predicted. tree-sitter columns are byte offsets and
+kakoune indexes columns in bytes, so node points map directly (the §7.2
+typed-position boundary made concrete); the exclusive node end maps to
+kakoune's inclusive cursor via a codepoint-correct `char_prev`. Two honest
+scope cuts remain: **v1 does a full reparse on demand** — incremental
+`ts_tree_edit` is deferred until the §4.3 transaction/delta layer exists to
+feed it `didChange`-style edits (the whole elegance of "reparse consumes the
+same deltas transactions already produce" depends on that layer, which is not
+built yet) — and **highlighting is deferred to a follow-on**, because it
+means grafting into kakoune's C++ `Highlighter` render pipeline and hits the
+§8.4 hot-path budget; structural selection was delivered first as the lower-
+risk, headlessly-testable, founding-thesis payoff.
+
 ### 7.2 Unicode discipline — the silent killer
 
 Grapheme clusters, CJK width, bidi, emoji: terminal editors suffer

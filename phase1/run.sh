@@ -316,6 +316,37 @@ case "$stageout" in
 esac
 echo "kill!" | "$kak" -p "$S8name"; sleep 0.3; kill "$cpid8" "$kakpid8" 2>/dev/null
 
+# 20. tree-sitter structural syntax (DESIGN §7.1/§8.2): parse a C buffer, query
+# it, and — the payoff — set selections from the syntax tree. Everything runs
+# in one connection so the edited buffer is the context's current buffer.
+cat > "$tmp/sample.c" <<'CSRC'
+int add(int a, int b) { return a + b; }
+
+void greet(void) {
+    puts("hi");
+}
+CSRC
+printf '%s\n' "edit $tmp/sample.c
+s7 %{(call-with-output-file \"$tmp/ts-langs\" (lambda (p) (write (kak-ts-languages) p)))}
+s7 %{(call-with-output-file \"$tmp/ts-parse\" (lambda (p) (display (kak-ts-parse \"c\") p)))}
+s7 %{(call-with-output-file \"$tmp/ts-query\" (lambda (p) (write (kak-ts-query \"c\" \"(function_definition) @f\") p)))}
+s7 %{(kak-ts-select \"c\" \"(function_definition) @f\")}
+s7 %{(call-with-output-file \"$tmp/ts-fns\" (lambda (p) (write (length (kak-selections)) p)))}
+s7 %{(kak-ts-select \"c\" \"(parameter_declaration) @p\")}
+s7 %{(call-with-output-file \"$tmp/ts-params\" (lambda (p) (write (kak-selections) p)))}
+" | "$kak" -p "$S"
+sleep 0.6
+case "$(cat "$tmp/ts-langs" 2>/dev/null)" in *'"c"'*) echo "  ok: kak-ts-languages lists c" ;;
+    *) echo "  FAIL: ts-languages: [$(cat "$tmp/ts-langs" 2>/dev/null)]"; fails=$((fails + 1)) ;; esac
+assert_eq "kak-ts-parse root node" "translation_unit" "$(cat "$tmp/ts-parse" 2>/dev/null)"
+assert_eq "kak-ts-query captures function_definitions" \
+    '(("function_definition" 0 0 0 39) ("function_definition" 2 0 4 1))' \
+    "$(cat "$tmp/ts-query" 2>/dev/null)"
+assert_eq "kak-ts-select selects all function bodies" "2" "$(cat "$tmp/ts-fns" 2>/dev/null)"
+# selections x syntax trees: "select all parameters" — the Kakoune-native prize
+assert_eq "kak-ts-select selects call parameters" \
+    '("int a" "int b" "void")' "$(cat "$tmp/ts-params" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

@@ -186,9 +186,28 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   generated schema surface with no hand-written glue. Details and v1
   scope in `../bridge/README.md`.
 
+- **Tree-sitter structural syntax** (`../kakoune/src/tree-sitter/`, the FFI
+  in `scheme.cc`, DESIGN §7.1/§8.2): tree-sitter v0.25.9 + the C grammar are
+  vendored and compiled into the binary as an **in-process library service**
+  (a pure-C library with no loop, built on the s7 pattern). `(kak-ts-parse
+  lang)` parses the current buffer; `(kak-ts-query lang query)` returns
+  `(type start-line start-col end-line end-col)` per captured node — the
+  queryable syntax tree as a structural search surface; and the payoff,
+  `(kak-ts-select lang query)`, sets the selection list from the tree —
+  **selections × syntax trees = structural multi-selection**. Verified
+  headlessly: "select every function definition" and "select all parameters"
+  in a real C buffer. Node byte-columns map directly to kakoune's byte
+  columns (§7.2); the exclusive node end becomes kakoune's inclusive cursor
+  via a codepoint-correct `char_prev`. Each primitive has a `kak-defsig`, so
+  the structural tools project into the MCP schema for agents automatically.
+  Scope cuts: v1 is full reparse on demand (incremental waits for the §4.3
+  delta layer); highlighting is a follow-on (it means the C++ render-pipeline
+  graft, §8.4). See `../kakoune/src/tree-sitter/VENDOR.md` for provenance.
+
 ## Next
 
-Structural syntax (tree-sitter as an in-process session service,
-§7.1/§8.2); binding the bridge to a capability-scoped named client;
-and a real session reply channel (§7.3) to replace the temp-file
-round-trip.
+Highlighting (grafting tree-sitter into kakoune's render pipeline, §8.4) and
+more grammars; incremental reparse once the §4.3 transaction/delta layer
+exists; structural text objects (`kak-ts-node-at` + parent/child navigation);
+binding the bridge to a capability-scoped named client; and a real session
+reply channel (§7.3) to replace the temp-file round-trip.

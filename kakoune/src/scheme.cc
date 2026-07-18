@@ -18,6 +18,7 @@
 #include "utils.hh"
 
 #include "s7.h"
+#include "tree_sitter/api.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -275,6 +276,198 @@ s7_pointer kak_capture(s7_scheme* sc, s7_pointer args)
             out += StringView{buf, (ByteCount)(int)n};
         pclose(p);
         return make_str(sc, out);
+    KAK_PRIMITIVE_END
+}
+
+// ---- tree-sitter: structural syntax as an in-process library service -----
+// DESIGN §7.1/§8.2: tree-sitter is a pure-C library with no loop of its own,
+// so it lives in-process and is called synchronously (unlike LSP/DAP, which
+// are out-of-process protocol services). v1 does a full reparse on demand;
+// incremental ts_tree_edit arrives with the §4.3 transaction/delta layer,
+// which will feed didChange-style edits here. The payoff is Kakoune-native:
+// selections × syntax trees = structural multi-selection.
+
+extern "C" const TSLanguage* tree_sitter_c(void);
+
+// registered grammars: name -> language. Parsers are cached per language
+// (reuse avoids per-call setup). Both maps are heap-allocated and never
+// destroyed, like streams(): TSParser teardown at process exit would race
+// static destruction order for no benefit.
+const std::map<String, const TSLanguage*>& ts_languages()
+{
+    static auto* m = new std::map<String, const TSLanguage*>{
+        {"c", tree_sitter_c()},
+    };
+    return *m;
+}
+
+std::map<String, TSParser*>& ts_parsers()
+{
+    static auto* m = new std::map<String, TSParser*>;
+    return *m;
+}
+
+const TSLanguage* ts_language_for(StringView name)
+{
+    auto it = ts_languages().find(String{name});
+    return it == ts_languages().end() ? nullptr : it->second;
+}
+
+TSParser* ts_parser_for(StringView name)
+{
+    const TSLanguage* lang = ts_language_for(name);
+    if (not lang)
+        return nullptr;
+    auto& p = ts_parsers()[String{name}];
+    if (not p)
+    {
+        p = ts_parser_new();
+        ts_parser_set_language(p, lang);
+    }
+    return p;
+}
+
+String buffer_full_text(Buffer& buffer)
+{
+    String text;
+    for (LineCount line = 0; line < buffer.line_count(); ++line)
+        text += buffer[line];
+    return text;
+}
+
+// A captured node reduced to plain data — collected before touching s7, so no
+// GC can run while intermediate results live only in a C++ container. Points
+// are (row, byte-column): tree-sitter and kakoune both index columns in bytes,
+// so they map directly (the §7.2 typed-position boundary made concrete).
+struct TSMatchRange { String type; TSPoint start; TSPoint end; };
+
+// parse the current buffer with grammar `lang`, run `query_src`, collect one
+// entry per captured node. Full reparse (see section note); the tree is freed
+// before returning. Throws on unknown grammar / query compile error.
+void ts_collect_query(s7_scheme* sc, StringView lang, StringView query_src,
+                      Vector<TSMatchRange>& out)
+{
+    TSParser* parser = ts_parser_for(lang);
+    if (not parser)
+        throw runtime_error{format("tree-sitter: unknown grammar '{}'", lang)};
+    String text = buffer_full_text(current_context(sc).buffer());
+    TSTree* tree = ts_parser_parse_string(parser, nullptr, text.data(),
+                                          (uint32_t)(int)text.length());
+    if (not tree)
+        throw runtime_error{"tree-sitter: parse failed"};
+    auto tree_guard = on_scope_end([&] { ts_tree_delete(tree); });
+
+    uint32_t erroff = 0;
+    TSQueryError qerr = TSQueryErrorNone;
+    TSQuery* query = ts_query_new(ts_language_for(lang), query_src.data(),
+                                  (uint32_t)(int)query_src.length(), &erroff, &qerr);
+    if (not query)
+        throw runtime_error{format("tree-sitter: query error {} at offset {}",
+                                   (int)qerr, erroff)};
+    auto query_guard = on_scope_end([&] { ts_query_delete(query); });
+
+    TSQueryCursor* cursor = ts_query_cursor_new();
+    auto cursor_guard = on_scope_end([&] { ts_query_cursor_delete(cursor); });
+    ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
+    TSQueryMatch match;
+    while (ts_query_cursor_next_match(cursor, &match))
+        for (uint16_t i = 0; i < match.capture_count; ++i)
+        {
+            TSNode node = match.captures[i].node;
+            out.push_back({String{ts_node_type(node)},
+                           ts_node_start_point(node), ts_node_end_point(node)});
+        }
+}
+
+s7_pointer kak_ts_languages(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        s7_pointer res = s7_nil(sc);
+        auto& langs = ts_languages();
+        for (auto it = langs.rbegin(); it != langs.rend(); ++it)
+            res = s7_cons(sc, make_str(sc, it->first), res);
+        return res;
+    KAK_PRIMITIVE_END
+}
+
+// probe: parse the current buffer, return the root node type. Proves a grammar
+// works against a buffer; handy at the REPL and in tests.
+s7_pointer kak_ts_parse(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-parse", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        StringView lang = s7_string(s7_car(args));
+        TSParser* parser = ts_parser_for(lang);
+        if (not parser)
+            return kak_error(sc, format("kak-ts-parse: unknown grammar '{}'", lang));
+        String text = buffer_full_text(current_context(sc).buffer());
+        TSTree* tree = ts_parser_parse_string(parser, nullptr, text.data(),
+                                              (uint32_t)(int)text.length());
+        if (not tree)
+            return kak_error(sc, "kak-ts-parse: parse failed");
+        s7_pointer res = make_str(sc, ts_node_type(ts_tree_root_node(tree)));
+        ts_tree_delete(tree);
+        return res;
+    KAK_PRIMITIVE_END
+}
+
+// (kak-ts-query lang query) -> list of (node-type start-line start-col
+// end-line end-col), 0-based, per captured node. The queryable syntax tree as
+// session state — a structural search surface for scheme and, via the schema
+// projection, for agents.
+s7_pointer kak_ts_query(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-query", 1, s7_car(args), "a string");
+    if (not s7_is_string(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-query", 2, s7_cadr(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        Vector<TSMatchRange> matches;
+        ts_collect_query(sc, s7_string(s7_car(args)), s7_string(s7_cadr(args)), matches);
+        s7_pointer res = s7_nil(sc);
+        for (int i = (int)matches.size() - 1; i >= 0; --i)
+        {
+            auto& m = matches[i];
+            res = s7_cons(sc, s7_list(sc, 5,
+                make_str(sc, m.type),
+                s7_make_integer(sc, m.start.row),
+                s7_make_integer(sc, m.start.column),
+                s7_make_integer(sc, m.end.row),
+                s7_make_integer(sc, m.end.column)), res);
+        }
+        return res;
+    KAK_PRIMITIVE_END
+}
+
+// (kak-ts-select lang query) -> number of selections. THE payoff: set the
+// selection list to every node captured by the query. selections × syntax
+// trees. tree-sitter node ranges are [start, end) exclusive; kakoune cursors
+// are inclusive, so the cursor is char_prev(end) (codepoint-correct), clamped
+// into the buffer.
+s7_pointer kak_ts_select(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-select", 1, s7_car(args), "a string");
+    if (not s7_is_string(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-select", 2, s7_cadr(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        Vector<TSMatchRange> matches;
+        ts_collect_query(sc, s7_string(s7_car(args)), s7_string(s7_cadr(args)), matches);
+        if (matches.empty())
+            return s7_make_integer(sc, 0); // leave selections untouched
+        Context& context = current_context(sc);
+        Buffer& buffer = context.buffer();
+        Vector<Selection> sels;
+        for (auto& m : matches)
+        {
+            BufferCoord anchor = buffer.clamp({(int)m.start.row, (int)m.start.column});
+            BufferCoord end = buffer.clamp({(int)m.end.row, (int)m.end.column});
+            BufferCoord cursor = end > anchor ? buffer.char_prev(end) : anchor;
+            sels.push_back(Selection{anchor, cursor});
+        }
+        context.selections_write_only() = std::move(sels);
+        return s7_make_integer(sc, (int)matches.size());
     KAK_PRIMITIVE_END
 }
 
@@ -887,6 +1080,17 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-root-of" "the workspace root containing path (longest prefix), or #f" 'string #f
   '("path" string "file path to resolve"))
 
+;; tree-sitter structural syntax (DESIGN §7.1/§8.2)
+(kak-defsig "kak-ts-languages" "registered tree-sitter grammar names" 'list-of-string #f)
+(kak-defsig "kak-ts-parse" "parse the current buffer with a grammar; returns the root node type" 'string #f
+  '("lang" string "grammar name (see kak-ts-languages)"))
+(kak-defsig "kak-ts-query" "run a tree-sitter query on the current buffer; list of (type start-line start-col end-line end-col) per captured node, 0-based" 'list #f
+  '("lang" string "grammar name")
+  '("query" string "tree-sitter S-expression query, e.g. (function_definition) @f"))
+(kak-defsig "kak-ts-select" "select every node captured by a tree-sitter query (selections x syntax trees); returns the selection count" 'integer #f
+  '("lang" string "grammar name")
+  '("query" string "tree-sitter S-expression query"))
+
 (kak-defsig "kak-defcap" "define a capability profile granting the named primitives" 'boolean #t
   '("profile" string "profile name")
   '("grants" list-of-string "granted primitive names"))
@@ -908,7 +1112,7 @@ constexpr const char* bootstrap = R"scm(
             "kak-workspace-set-id" "kak-workspace-add-root" "kak-workspace-meta-set"
             "kak-workspace-meta-get" "kak-root-of" "kak-file-exists" "kak-capture"
             "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
-            "kak-client-capability"))
+            "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -916,13 +1120,15 @@ constexpr const char* bootstrap = R"scm(
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-doc" "kak-signatures" "kak-session"
     "kak-workspace-id" "kak-workspace-roots" "kak-workspace-meta-get"
-    "kak-workspace-meta-keys" "kak-root-of"))
+    "kak-workspace-meta-keys" "kak-root-of"
+    "kak-ts-languages" "kak-ts-parse" "kak-ts-query"))
 (kak-defcap "editor"
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-set-register" "kak-replace-selections"
     "kak-doc" "kak-signatures" "kak-session" "kak-workspace-id"
     "kak-workspace-roots" "kak-workspace-meta-get" "kak-workspace-meta-keys"
-    "kak-root-of"))
+    "kak-root-of"
+    "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)
@@ -989,6 +1195,14 @@ s7_scheme* scheme_instance()
                "(kmacs--session-file name) internal: registry file path for a session");
         define("kak-workspace-sessions", kak_workspace_sessions, 0, 0,
                "(kak-workspace-sessions) list of (session-name info-or-#f) for live sessions");
+        define("kak-ts-languages", kak_ts_languages, 0, 0,
+               "(kak-ts-languages) list of registered tree-sitter grammar names");
+        define("kak-ts-parse", kak_ts_parse, 1, 0,
+               "(kak-ts-parse lang) parse the current buffer; return the root node type");
+        define("kak-ts-query", kak_ts_query, 2, 0,
+               "(kak-ts-query lang query) list of (type sl sc el ec) per captured node");
+        define("kak-ts-select", kak_ts_select, 2, 0,
+               "(kak-ts-select lang query) select every captured node; return the count");
         s7_eval_c_string(g_scheme, bootstrap);
 
         // stock extensions: scheme files shipped with the editor, loaded in
