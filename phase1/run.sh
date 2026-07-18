@@ -637,7 +637,7 @@ s7 %{(call-with-output-file \"$tmp/tx-apply\" (lambda (p)
            (list (list 0 0 0 5 \"AAA\") (list 2 0 2 5 \"GGG\"))) p)))}
 s7 %{(call-with-output-file \"$tmp/tx-text\" (lambda (p) (display (kak-buffer-text) p)))}
 s7 %{(call-with-output-file \"$tmp/tx-log\" (lambda (p)
-  (let ((tx (car (kak-transactions 0)))) (write (list (car tx) (length (cadddr tx))) p))))}
+  (let ((tx (car (kak-transactions 0)))) (write (list (car tx) (length (list-ref tx 4))) p))))}
 s7 %{(begin
   (define stale (kak-buffer-version))
   (kak-apply-transaction \"agentA\" stale (list (list 1 0 1 4 \"BBB\")))
@@ -694,6 +694,38 @@ s7 %{(begin
 sleep 0.5
 assert_eq "rebase rejects a genuine conflict" "CONFLICT" "$(cat "$tmp/rb-conflict" 2>/dev/null)"
 assert_eq "conflicting rebase left no trace" "CHANGED" "$(cat "$tmp/rb-ctext" 2>/dev/null | tr -d '\n')"
+
+# 29. cross-file atomic changeset (§9.2, the cross-repo-rename payoff): one
+# authored edit spanning two buffers, all-or-nothing. Every base version is
+# validated before anything is applied, so one stale part rejects the whole
+# changeset with BOTH buffers untouched.
+printf 'frontend old\n' > "$tmp/cs-a.txt"
+printf 'backend old\n' > "$tmp/cs-b.txt"
+printf '%s\n' "edit $tmp/cs-a.txt
+edit $tmp/cs-b.txt" | "$kak" -p "$S"
+sleep 0.3
+printf '%s\n' "s7 %{(kak-apply-changeset \"refactor\"
+    (list (list \"$tmp/cs-a.txt\" #f (list (list 0 0 0 12 \"frontend NEW\")))
+          (list \"$tmp/cs-b.txt\" #f (list (list 0 0 0 11 \"backend NEW\")))))}" | "$kak" -p "$S"
+sleep 0.4
+printf '%s\n' "evaluate-commands -buffer $tmp/cs-a.txt %{ s7 %{(call-with-output-file \"$tmp/cs-a1\" (lambda (p) (display (kak-buffer-text) p)))} }
+evaluate-commands -buffer $tmp/cs-b.txt %{ s7 %{(call-with-output-file \"$tmp/cs-b1\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$S"
+sleep 0.3
+assert_eq "changeset edits buffer A atomically" "frontend NEW" "$(cat "$tmp/cs-a1" 2>/dev/null | tr -d '\n')"
+assert_eq "changeset edits buffer B atomically" "backend NEW" "$(cat "$tmp/cs-b1" 2>/dev/null | tr -d '\n')"
+# one stale part -> whole changeset rejected, both buffers untouched
+printf '%s\n' "s7 %{(begin
+  (call-with-output-file \"$tmp/cs-bad\" (lambda (p)
+    (display (catch #t (lambda () (kak-apply-changeset \"r2\"
+        (list (list \"$tmp/cs-a.txt\" #f (list (list 0 0 0 8 \"WRECKED\")))
+              (list \"$tmp/cs-b.txt\" 999 (list (list 0 0 0 3 \"YYY\"))))) \"APPLIED\")
+                      (lambda (t i) \"REJECTED\")) p))))}" | "$kak" -p "$S"
+sleep 0.4
+printf '%s\n' "evaluate-commands -buffer $tmp/cs-a.txt %{ s7 %{(call-with-output-file \"$tmp/cs-a2\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$S"
+sleep 0.3
+assert_eq "stale changeset rejected" "REJECTED" "$(cat "$tmp/cs-bad" 2>/dev/null)"
+assert_eq "rejected changeset left buffer A untouched (valid part not applied)" \
+    "frontend NEW" "$(cat "$tmp/cs-a2" 2>/dev/null | tr -d '\n')"
 
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3

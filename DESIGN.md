@@ -494,9 +494,20 @@ the authored log for a buffer — `(author base result deltas)` — which is
 simultaneously the authorship/undo trail, the `didChange` stream for §7.1,
 and the write-ahead journal for §7.5. All three primitives project to MCP,
 so an agent edits through the same versioned, authored, atomic path a plugin
-does (§4.2). The remaining pieces are cross-*file* atomicity (the log is
-per-buffer today) and hooking kakoune's own interactive edits into the same
-log (edits made through this API are logged; raw keystrokes are not yet).
+does (§4.2).
+
+*Also delivered: cross-file atomicity.* `(kak-apply-changeset author entries)`
+composes per-buffer edits into an all-or-nothing changeset (§9.2, the cross-
+repo-rename payoff): every entry's base version is validated *before* any edit
+is applied, so a single stale part rejects the whole changeset with nothing
+changed, and an exception mid-apply rolls back the buffers already touched
+(`buffer.undo`). Kakoune's undo is per-buffer, so this composes buffer-level
+undo groups into a changeset rather than one cross-buffer undo unit — but the
+atomicity guarantee agents need for multi-file refactors holds, and every part
+is logged under one shared changeset id (the log tuple is now `(author base
+result changeset deltas)`). The one remaining piece is hooking kakoune's own
+interactive edits into the log (edits through this API are logged; raw
+keystrokes are not yet).
 
 ### 4.4 Proposal states, not just edits
 
@@ -790,7 +801,10 @@ The composite payoff: **cross-repo rename as one changeset.** LSP rename
 is per-server; the editor fans out to each instance and lands all edits
 as a single workspace-scoped transaction (§9.2) — atomic, reviewable,
 revertible cross-repo refactoring composed entirely from committed
-pieces.
+pieces. The atomic-changeset half of this is delivered:
+`(kak-apply-changeset …)` (§4.3) applies a multi-buffer edit all-or-nothing
+across buffers, so once the LSP fan-out produces the per-file edit lists,
+landing them as one changeset is a call, not a project.
 
 ---
 

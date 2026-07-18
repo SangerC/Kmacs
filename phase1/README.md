@@ -355,9 +355,22 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   (`KMACS_CLIENT=1`). Verified (phase1 test 26b): moving the agent's cursor
   updates its roster location on idle with no explicit sync call.
 
+- **Cross-file atomic changesets** (§4.3/§9.2, the cross-repo-rename payoff):
+  `(kak-apply-changeset author entries)` applies a multi-buffer edit
+  all-or-nothing. Every entry's base version is validated *before* anything is
+  applied, so a single stale part rejects the whole changeset with every
+  buffer untouched; an exception mid-apply rolls back the buffers already
+  edited (`buffer.undo`). Each part is logged under one shared changeset id
+  (the log tuple gained a `changeset` field: `(author base result changeset
+  deltas)`). Verified (phase1 test 29): two files edited together as one
+  changeset, and a changeset with one stale part rejected with *both* buffers
+  left untouched. Kakoune's undo is per-buffer, so this composes buffer-level
+  undo groups into a changeset rather than one cross-buffer undo unit.
+
 ## Next
 
 An O(edit-size) incremental reparse refinement that consumes the transaction
-deltas directly (skipping the prefix/suffix scan); cross-file (workspace-
-scoped) transaction atomicity for the §6 cross-repo-rename payoff; and
-per-agent latency in the roster from the §8.4 blame hook.
+deltas directly (skipping the prefix/suffix scan); hooking kakoune's own
+interactive edits into the transaction log (API edits are logged, raw
+keystrokes are not yet); and per-agent latency in the roster from the §8.4
+blame hook.

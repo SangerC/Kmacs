@@ -68,8 +68,10 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   Edits are authored, atomic, and carry the buffer version they were computed
   against: the core **rejects** a stale edit — the read-reason-edit race that
   hits agents worst — or **rebases** it, forward-mapping its coordinates
-  through the intervening changes (true conflicts still rejected). The authored
-  change log doubles as the `didChange` stream and a journal substrate.
+  through the intervening changes (true conflicts still rejected). Multi-buffer
+  edits land as an all-or-nothing **changeset** (`kak-apply-changeset`) — the
+  cross-repo-rename payoff. The authored change log doubles as the `didChange`
+  stream and a journal substrate.
 - **Transport-agnostic reply channel** (§7.3) — the session replies to a
   client over a real socket stream (unix path or `host:port`), no polling, no
   temp-file race; the same primitive serves a remote / SSH-tunneled session.

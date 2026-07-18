@@ -1,6 +1,7 @@
 #include "scheme.hh"
 
 #include "buffer.hh"
+#include "buffer_manager.hh"
 #include "buffer_utils.hh"
 #include "command_manager.hh"
 #include "context.hh"
@@ -166,8 +167,9 @@ struct Transaction
 {
     String buffer;
     String author;
-    size_t base;    // buffer version the edit was computed against
-    size_t result;  // buffer version after applying
+    size_t base;      // buffer version the edit was computed against
+    size_t result;    // buffer version after applying
+    String changeset; // groups the per-buffer parts of one atomic changeset; "" if standalone
     Vector<TxDelta> deltas;
 };
 
@@ -209,25 +211,39 @@ Vector<TxEdit> parse_tx_edits(s7_scheme* sc, s7_pointer list)
     return edits;
 }
 
-// apply edits (already in the buffer's current coordinate space) bottom-up as
-// one undoable group, log with author, return the new version
-s7_int commit_tx_edits(Context& context, Vector<TxEdit>& edits, StringView author)
+size_t& changeset_counter() { static size_t n = 0; return n; }
+
+// clamp + sort edits bottom-up so an earlier edit never shifts a later one
+void prepare_tx_edits(Buffer& buffer, Vector<TxEdit>& edits)
 {
-    Buffer& buffer = context.buffer();
     for (auto& e : edits) { e.begin = buffer.clamp(e.begin); e.end = buffer.clamp(e.end); }
     std::sort(edits.begin(), edits.end(),
               [](const TxEdit& a, const TxEdit& b) { return b.begin < a.begin; });
+}
+
+// record a transaction in the log (after its edits are applied); new version
+void log_tx(Buffer& buffer, size_t before, StringView author, StringView changeset)
+{
+    Vector<TxDelta> deltas;
+    for (auto& c : buffer.changes_since(before))
+        deltas.push_back({c.type == Buffer::Change::Insert, c.begin, c.end});
+    tx_log().push_back({buffer.name(), String{author}, before, buffer.timestamp(),
+                        String{changeset}, std::move(deltas)});
+}
+
+// apply edits to the context's buffer as one undoable group (through the
+// window's edition so the active view updates), log with author, new version
+s7_int commit_tx_edits(Context& context, Vector<TxEdit>& edits, StringView author)
+{
+    Buffer& buffer = context.buffer();
+    prepare_tx_edits(buffer, edits);
     size_t before = buffer.timestamp();
     {
         ScopedEdition edition{context};
         for (auto& e : edits)
             buffer.replace(e.begin, e.end, e.text);
     }
-    Vector<TxDelta> deltas;
-    for (auto& c : buffer.changes_since(before))
-        deltas.push_back({c.type == Buffer::Change::Insert, c.begin, c.end});
-    tx_log().push_back({buffer.name(), String{author}, before, buffer.timestamp(),
-                        std::move(deltas)});
+    log_tx(buffer, before, author, "");
     return (s7_int)buffer.timestamp();
 }
 
@@ -322,6 +338,78 @@ s7_pointer kak_rebase_transaction(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+// (kak-apply-changeset author entries) -> list of (buffer-name new-version).
+// A workspace-scoped atomic edit spanning multiple buffers (DESIGN §9.2, the
+// cross-repo-rename payoff): entries is a list of (buffer-name base-version
+// edits). ALL base versions are validated first; only if every one matches are
+// the edits applied — so a single stale part rejects the whole changeset with
+// nothing changed. If any application throws mid-way, the already-applied
+// buffers are rolled back (buffer.undo). All parts are logged under one shared
+// changeset id. Kakoune's undo is per-buffer, so this composes buffer-level
+// undo groups into an all-or-nothing changeset rather than one cross-buffer
+// undo unit — the atomicity guarantee agents need for multi-file refactors.
+s7_pointer kak_apply_changeset(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-apply-changeset", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        StringView author = s7_string(s7_car(args));
+        struct Entry { Buffer* buffer; Vector<TxEdit> edits; };
+        Vector<Entry> entries;
+        // phase 1: resolve buffers, parse edits, validate every base version
+        for (s7_pointer p = s7_cadr(args); s7_is_pair(p); p = s7_cdr(p))
+        {
+            s7_pointer e = s7_car(p);
+            if (not (s7_is_pair(e) and s7_list_length(sc, e) == 3))
+                return kak_error(sc, "kak-apply-changeset: each entry is (buffer-name base-version edits)");
+            s7_pointer nm = s7_list_ref(sc, e, 0);
+            if (not s7_is_string(nm))
+                return s7_wrong_type_arg_error(sc, "kak-apply-changeset", 2, nm, "a buffer name string");
+            Buffer* buffer = BufferManager::instance().get_buffer_ifp(s7_string(nm));
+            if (not buffer)
+                return kak_error(sc, format("kak-apply-changeset: buffer not open: {}", s7_string(nm)));
+            for (auto& en : entries)
+                if (en.buffer == buffer)
+                    return kak_error(sc, format("kak-apply-changeset: duplicate buffer: {}", s7_string(nm)));
+            s7_pointer base = s7_list_ref(sc, e, 1);
+            if (s7_is_integer(base) and (size_t)s7_integer(base) != buffer->timestamp())
+                return kak_error(sc, format("stale: {} base version {} != current {}",
+                                            s7_string(nm), s7_integer(base), buffer->timestamp()));
+            entries.push_back({buffer, parse_tx_edits(sc, s7_list_ref(sc, e, 2))});
+        }
+        // phase 2: apply all; roll back everything already applied on any throw
+        String changeset = format("cs-{}", ++changeset_counter());
+        Vector<std::pair<Buffer*, size_t>> applied; // buffer + its pre-edit version
+        try
+        {
+            for (auto& en : entries)
+            {
+                size_t before = en.buffer->timestamp();
+                prepare_tx_edits(*en.buffer, en.edits);
+                for (auto& ed : en.edits)
+                    en.buffer->replace(ed.begin, ed.end, ed.text);
+                en.buffer->commit_undo_group();
+                applied.push_back({en.buffer, before});
+            }
+        }
+        catch (...)
+        {
+            for (auto it = applied.rbegin(); it != applied.rend(); ++it)
+                it->first->undo();
+            throw; // KAK_PRIMITIVE_END converts to an s7 error; nothing persisted
+        }
+        // all applied atomically: log each part under the shared changeset id
+        s7_pointer res = s7_nil(sc);
+        for (int i = (int)entries.size() - 1; i >= 0; --i)
+        {
+            log_tx(*entries[i].buffer, applied[i].second, author, changeset);
+            res = s7_cons(sc, s7_list(sc, 2, make_str(sc, entries[i].buffer->name()),
+                                      s7_make_integer(sc, (s7_int)entries[i].buffer->timestamp())), res);
+        }
+        return res;
+    KAK_PRIMITIVE_END
+}
+
 // (kak-transactions since-version) -> the authored log for the current buffer
 // with result version > since: (author base result ((type sl sc el ec)...)).
 // The didChange stream and the authorship/undo trail, in one place.
@@ -346,10 +434,11 @@ s7_pointer kak_transactions(s7_scheme* sc, s7_pointer args)
                     s7_make_integer(sc, (int)d->begin.column),
                     s7_make_integer(sc, (int)d->end.line),
                     s7_make_integer(sc, (int)d->end.column)), dl);
-            res = s7_cons(sc, s7_list(sc, 4,
+            res = s7_cons(sc, s7_list(sc, 5,
                 make_str(sc, it->author),
                 s7_make_integer(sc, (s7_int)it->base),
                 s7_make_integer(sc, (s7_int)it->result),
+                make_str(sc, it->changeset),
                 dl), res);
         }
         return res;
@@ -1743,7 +1832,10 @@ constexpr const char* bootstrap = R"scm(
   '("author" string "who is making the edit")
   '("base-version" integer "the buffer version the edit was computed against")
   '("edits" list "list of (start-line start-col end-line end-col text)"))
-(kak-defsig "kak-transactions" "authored change log for the current buffer since a version: (author base result deltas); the didChange stream and the authorship trail" 'list #f
+(kak-defsig "kak-apply-changeset" "apply an atomic multi-buffer changeset (DESIGN §9.2, the cross-repo-rename payoff): entries is a list of (buffer-name base-version edits); every base version is validated before anything is applied, so one stale part rejects the whole changeset with nothing changed. Returns a list of (buffer-name new-version)" 'list #f
+  '("author" string "who is making the changeset")
+  '("entries" list "list of (buffer-name base-version edits); buffers must be open"))
+(kak-defsig "kak-transactions" "authored change log for the current buffer since a version: (author base result changeset deltas); the didChange stream and the authorship trail" 'list #f
   '("since-version" integer "return transactions whose result version exceeds this"))
 (kak-defsig "kak-show-location" "make a client display a file at a line, centered" 'boolean #f
   '("client" string "target client name")
@@ -1865,7 +1957,7 @@ constexpr const char* bootstrap = R"scm(
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
     "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
     "kak-buffer-version" "kak-transactions" "kak-apply-transaction"
-    "kak-rebase-transaction"))
+    "kak-rebase-transaction" "kak-apply-changeset"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)
@@ -1915,6 +2007,8 @@ s7_scheme* scheme_instance()
                "(kak-apply-transaction author base-version edits) authored atomic edit; rejects if stale");
         define("kak-rebase-transaction", kak_rebase_transaction, 3, 0,
                "(kak-rebase-transaction author base-version edits) authored edit rebased onto intervening changes; conflicts rejected");
+        define("kak-apply-changeset", kak_apply_changeset, 2, 0,
+               "(kak-apply-changeset author entries) atomic multi-buffer edit; all-or-nothing across buffers");
         define("kak-transactions", kak_transactions, 1, 0,
                "(kak-transactions since-version) authored change log for the current buffer since a version");
         define("kmacs--register-command", kmacs_register_command, 1, 0,
