@@ -341,11 +341,8 @@ String buffer_full_text(Buffer& buffer)
 // so they map directly (the §7.2 typed-position boundary made concrete).
 struct TSMatchRange { String type; TSPoint start; TSPoint end; };
 
-// parse the current buffer with grammar `lang`, run `query_src`, collect one
-// entry per captured node. Full reparse (see section note); the tree is freed
-// before returning. Throws on unknown grammar / query compile error.
-void ts_collect_query(s7_scheme* sc, StringView lang, StringView query_src,
-                      Vector<TSMatchRange>& out)
+// full reparse of the current buffer (see section note); caller owns the tree
+TSTree* ts_parse_current(s7_scheme* sc, StringView lang)
 {
     TSParser* parser = ts_parser_for(lang);
     if (not parser)
@@ -355,6 +352,34 @@ void ts_collect_query(s7_scheme* sc, StringView lang, StringView query_src,
                                           (uint32_t)(int)text.length());
     if (not tree)
         throw runtime_error{"tree-sitter: parse failed"};
+    return tree;
+}
+
+// node range -> selection: the exclusive node end becomes kakoune's inclusive
+// cursor via a codepoint-correct char_prev, clamped into the buffer
+Selection selection_for_node(Buffer& buffer, TSNode node)
+{
+    TSPoint s = ts_node_start_point(node), e = ts_node_end_point(node);
+    BufferCoord anchor = buffer.clamp({(int)s.row, (int)s.column});
+    BufferCoord end = buffer.clamp({(int)e.row, (int)e.column});
+    BufferCoord cursor = end > anchor ? buffer.char_prev(end) : anchor;
+    return Selection{anchor, cursor};
+}
+
+// smallest named node spanning a selection
+TSNode ts_node_for_selection(TSNode root, const Selection& sel)
+{
+    TSPoint pmin{(uint32_t)(int)sel.min().line, (uint32_t)(int)sel.min().column};
+    TSPoint pmax{(uint32_t)(int)sel.max().line, (uint32_t)(int)sel.max().column};
+    return ts_node_named_descendant_for_point_range(root, pmin, pmax);
+}
+
+// run `query_src` against the current buffer, collect one entry per captured
+// node. Throws on unknown grammar / query compile error.
+void ts_collect_query(s7_scheme* sc, StringView lang, StringView query_src,
+                      Vector<TSMatchRange>& out)
+{
+    TSTree* tree = ts_parse_current(sc, lang);
     auto tree_guard = on_scope_end([&] { ts_tree_delete(tree); });
 
     uint32_t erroff = 0;
@@ -468,6 +493,111 @@ s7_pointer kak_ts_select(s7_scheme* sc, s7_pointer args)
         }
         context.selections_write_only() = std::move(sels);
         return s7_make_integer(sc, (int)matches.size());
+    KAK_PRIMITIVE_END
+}
+
+// ---- structural text objects: the tree as an editing surface -------------
+// Per §8.4, scheme owns policy (which grammar for which filetype, command
+// names, keybindings) while the per-node work below runs in core. All three
+// share the v1 full-reparse (see section note).
+
+// (kak-ts-node-at lang line col) -> (type sl sc el ec) for the innermost
+// named node at a 0-based point, or #f outside the tree.
+s7_pointer kak_ts_node_at(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-node-at", 1, s7_car(args), "a string");
+    if (not s7_is_integer(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-node-at", 2, s7_cadr(args), "an integer");
+    if (not s7_is_integer(s7_caddr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-node-at", 3, s7_caddr(args), "an integer");
+    KAK_PRIMITIVE_BEGIN
+        TSTree* tree = ts_parse_current(sc, s7_string(s7_car(args)));
+        auto tree_guard = on_scope_end([&] { ts_tree_delete(tree); });
+        TSPoint p{(uint32_t)s7_integer(s7_cadr(args)), (uint32_t)s7_integer(s7_caddr(args))};
+        TSNode node = ts_node_named_descendant_for_point_range(ts_tree_root_node(tree), p, p);
+        if (ts_node_is_null(node))
+            return s7_f(sc);
+        String type{ts_node_type(node)};
+        TSPoint s = ts_node_start_point(node), e = ts_node_end_point(node);
+        return s7_list(sc, 5, make_str(sc, type),
+                       s7_make_integer(sc, s.row), s7_make_integer(sc, s.column),
+                       s7_make_integer(sc, e.row), s7_make_integer(sc, e.column));
+    KAK_PRIMITIVE_END
+}
+
+// (kak-ts-expand lang) -> selection count. Expand each selection to the
+// smallest named node containing it; a selection already exactly covering a
+// node climbs to the nearest named ancestor — so repeated calls walk up the
+// tree (identifier -> expression -> statement -> block -> function).
+s7_pointer kak_ts_expand(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-expand", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        TSTree* tree = ts_parse_current(sc, s7_string(s7_car(args)));
+        auto tree_guard = on_scope_end([&] { ts_tree_delete(tree); });
+        TSNode root = ts_tree_root_node(tree);
+        Context& context = current_context(sc);
+        Buffer& buffer = context.buffer();
+        Vector<Selection> out;
+        for (auto& sel : context.selections())
+        {
+            TSNode node = ts_node_for_selection(root, sel);
+            BufferCoord excl_end = buffer.char_next(sel.max());
+            while (not ts_node_is_null(node))
+            {
+                TSPoint ns = ts_node_start_point(node), ne = ts_node_end_point(node);
+                bool covers_exactly =
+                    (int)ns.row == (int)sel.min().line and
+                    (int)ns.column == (int)sel.min().column and
+                    (int)ne.row == (int)excl_end.line and
+                    (int)ne.column == (int)excl_end.column;
+                if (not covers_exactly)
+                    break;
+                TSNode parent = ts_node_parent(node);
+                while (not ts_node_is_null(parent) and not ts_node_is_named(parent))
+                    parent = ts_node_parent(parent);
+                node = parent;
+            }
+            out.push_back(ts_node_is_null(node) ? sel // at the root already
+                                                : selection_for_node(buffer, node));
+        }
+        auto& sels = context.selections_write_only();
+        sels = std::move(out);
+        sels.merge_overlapping(); // selections converging on one ancestor merge
+        return s7_make_integer(sc, (int)sels.size());
+    KAK_PRIMITIVE_END
+}
+
+// (kak-ts-children lang) -> selection count. Replace each selection with the
+// named children of the node spanning it (the inverse of expand); a leaf
+// selection stays as it is.
+s7_pointer kak_ts_children(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-children", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        TSTree* tree = ts_parse_current(sc, s7_string(s7_car(args)));
+        auto tree_guard = on_scope_end([&] { ts_tree_delete(tree); });
+        TSNode root = ts_tree_root_node(tree);
+        Context& context = current_context(sc);
+        Buffer& buffer = context.buffer();
+        Vector<Selection> out;
+        for (auto& sel : context.selections())
+        {
+            TSNode node = ts_node_for_selection(root, sel);
+            uint32_t count = ts_node_is_null(node) ? 0 : ts_node_named_child_count(node);
+            if (count == 0)
+                out.push_back(sel);
+            else
+                for (uint32_t i = 0; i < count; ++i)
+                    out.push_back(selection_for_node(buffer, ts_node_named_child(node, i)));
+        }
+        auto& sels = context.selections_write_only();
+        sels = std::move(out);
+        sels.merge_overlapping();
+        return s7_make_integer(sc, (int)sels.size());
     KAK_PRIMITIVE_END
 }
 
@@ -1090,6 +1220,14 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-ts-select" "select every node captured by a tree-sitter query (selections x syntax trees); returns the selection count" 'integer #f
   '("lang" string "grammar name")
   '("query" string "tree-sitter S-expression query"))
+(kak-defsig "kak-ts-node-at" "innermost named syntax node at a 0-based point; (type start-line start-col end-line end-col) or #f" 'list #f
+  '("lang" string "grammar name")
+  '("line" integer "0-based line")
+  '("col" integer "0-based byte column"))
+(kak-defsig "kak-ts-expand" "expand each selection to the smallest named node containing it; repeated calls climb the tree; returns the selection count" 'integer #f
+  '("lang" string "grammar name"))
+(kak-defsig "kak-ts-children" "replace each selection with the named children of the node spanning it; returns the selection count" 'integer #f
+  '("lang" string "grammar name"))
 
 (kak-defsig "kak-defcap" "define a capability profile granting the named primitives" 'boolean #t
   '("profile" string "profile name")
@@ -1112,7 +1250,8 @@ constexpr const char* bootstrap = R"scm(
             "kak-workspace-set-id" "kak-workspace-add-root" "kak-workspace-meta-set"
             "kak-workspace-meta-get" "kak-root-of" "kak-file-exists" "kak-capture"
             "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
-            "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"))
+            "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
+            "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -1121,14 +1260,15 @@ constexpr const char* bootstrap = R"scm(
     "kak-option" "kak-register" "kak-doc" "kak-signatures" "kak-session"
     "kak-workspace-id" "kak-workspace-roots" "kak-workspace-meta-get"
     "kak-workspace-meta-keys" "kak-root-of"
-    "kak-ts-languages" "kak-ts-parse" "kak-ts-query"))
+    "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-node-at"))
 (kak-defcap "editor"
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-set-register" "kak-replace-selections"
     "kak-doc" "kak-signatures" "kak-session" "kak-workspace-id"
     "kak-workspace-roots" "kak-workspace-meta-get" "kak-workspace-meta-keys"
     "kak-root-of"
-    "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"))
+    "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
+    "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)
@@ -1203,6 +1343,12 @@ s7_scheme* scheme_instance()
                "(kak-ts-query lang query) list of (type sl sc el ec) per captured node");
         define("kak-ts-select", kak_ts_select, 2, 0,
                "(kak-ts-select lang query) select every captured node; return the count");
+        define("kak-ts-node-at", kak_ts_node_at, 3, 0,
+               "(kak-ts-node-at lang line col) innermost named node at a 0-based point");
+        define("kak-ts-expand", kak_ts_expand, 1, 0,
+               "(kak-ts-expand lang) expand each selection to the containing named node");
+        define("kak-ts-children", kak_ts_children, 1, 0,
+               "(kak-ts-children lang) replace each selection with its node's named children");
         s7_eval_c_string(g_scheme, bootstrap);
 
         // stock extensions: scheme files shipped with the editor, loaded in

@@ -204,10 +204,23 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   delta layer); highlighting is a follow-on (it means the C++ render-pipeline
   graft, §8.4). See `../kakoune/src/tree-sitter/VENDOR.md` for provenance.
 
+- **Structural text objects** (`scm/ts-objects.scm` + three core
+  primitives): the tree as an *interactive* editing surface, split per §8.4
+  — per-node work in core, policy in scheme. `(kak-ts-expand lang)` grows
+  each selection to the smallest named node containing it, and a selection
+  already covering a node exactly climbs to the nearest named ancestor, so
+  repeated calls walk the tree: verified ladder `a + b` → `return a + b;` →
+  `{ return a + b; }` → the whole function. `(kak-ts-children lang)` is the
+  inverse (function → its declaration parts); `(kak-ts-node-at lang line
+  col)` reports the innermost named node at a point. Selections that
+  converge on one ancestor merge. The extension owns the policy:
+  `kak-ts-register-filetype` routes kakoune filetypes to grammars, so the
+  interactive commands `:ts-expand`, `:ts-children`, `:ts-select <query>`
+  infer the grammar from the buffer — no explicit lang at the keyboard.
+
 ## Next
 
 Highlighting (grafting tree-sitter into kakoune's render pipeline, §8.4) and
 more grammars; incremental reparse once the §4.3 transaction/delta layer
-exists; structural text objects (`kak-ts-node-at` + parent/child navigation);
-binding the bridge to a capability-scoped named client; and a real session
-reply channel (§7.3) to replace the temp-file round-trip.
+exists; binding the bridge to a capability-scoped named client; and a real
+session reply channel (§7.3) to replace the temp-file round-trip.

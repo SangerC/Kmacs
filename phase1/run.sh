@@ -347,6 +347,45 @@ assert_eq "kak-ts-select selects all function bodies" "2" "$(cat "$tmp/ts-fns" 2
 assert_eq "kak-ts-select selects call parameters" \
     '("int a" "int b" "void")' "$(cat "$tmp/ts-params" 2>/dev/null)"
 
+# 21. structural text objects: the expand ladder (each call climbs the tree),
+# children (the inverse), and node-at. select is 1-based line.col; nodes 0-based.
+printf '%s\n' "edit $tmp/sample.c
+select 1.32,1.36
+s7 %{(kak-ts-expand \"c\")}
+s7 %{(call-with-output-file \"$tmp/ts-x1\" (lambda (p) (write (kak-selections) p)))}
+s7 %{(kak-ts-expand \"c\")}
+s7 %{(call-with-output-file \"$tmp/ts-x2\" (lambda (p) (write (kak-selections) p)))}
+s7 %{(kak-ts-expand \"c\")}
+s7 %{(call-with-output-file \"$tmp/ts-x3\" (lambda (p) (write (kak-selections) p)))}
+s7 %{(kak-ts-children \"c\")}
+s7 %{(call-with-output-file \"$tmp/ts-kids\" (lambda (p) (write (kak-selections) p)))}
+s7 %{(call-with-output-file \"$tmp/ts-nodeat\" (lambda (p) (write (kak-ts-node-at \"c\" 0 31) p)))}
+" | "$kak" -p "$S"
+sleep 0.6
+assert_eq "ts-expand: expression -> statement" '("return a + b;")' "$(cat "$tmp/ts-x1" 2>/dev/null)"
+assert_eq "ts-expand: statement -> block" '("{ return a + b; }")' "$(cat "$tmp/ts-x2" 2>/dev/null)"
+assert_eq "ts-expand: block -> function" '("int add(int a, int b) { return a + b; }")' "$(cat "$tmp/ts-x3" 2>/dev/null)"
+assert_eq "ts-children: function -> its named parts" \
+    '("int" "add(int a, int b)" "{ return a + b; }")' "$(cat "$tmp/ts-kids" 2>/dev/null)"
+assert_eq "kak-ts-node-at finds innermost named node" \
+    '("identifier" 0 31 0 32)' "$(cat "$tmp/ts-nodeat" 2>/dev/null)"
+
+# 22. ts-objects.scm extension: grammar inferred from the buffer's filetype,
+# so the interactive commands need no explicit lang
+printf '%s\n' "edit $tmp/sample.c
+set-option buffer filetype c
+select 1.32,1.36
+ts-expand
+s7 %{(call-with-output-file \"$tmp/ts-cmd\" (lambda (p) (write (kak-selections) p)))}
+ts-select %{(parameter_declaration) @p}
+s7 %{(call-with-output-file \"$tmp/ts-cmdsel\" (lambda (p) (write (kak-selections) p)))}
+" | "$kak" -p "$S"
+sleep 0.6
+assert_eq "ts-expand command infers grammar from filetype" \
+    '("return a + b;")' "$(cat "$tmp/ts-cmd" 2>/dev/null)"
+assert_eq "ts-select command infers grammar from filetype" \
+    '("int a" "int b" "void")' "$(cat "$tmp/ts-cmdsel" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

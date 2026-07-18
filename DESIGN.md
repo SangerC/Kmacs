@@ -775,6 +775,16 @@ means grafting into kakoune's C++ `Highlighter` render pipeline and hits the
 §8.4 hot-path budget; structural selection was delivered first as the lower-
 risk, headlessly-testable, founding-thesis payoff.
 
+*Also delivered: structural text objects.* `(kak-ts-expand)` /
+`(kak-ts-children)` / `(kak-ts-node-at)` make the tree an *interactive*
+editing surface: expand grows each selection to the smallest containing
+named node and climbs to the named ancestor when the selection already
+covers a node exactly, so repeated invocations walk expression → statement
+→ block → function. The split follows §8.4 to the letter — per-node work in
+core primitives, policy in a stock extension (`ts-objects.scm`) that routes
+filetypes to grammars so the interactive commands (`:ts-expand`,
+`:ts-select`) infer the grammar from the buffer.
+
 ### 7.2 Unicode discipline — the silent killer
 
 Grapheme clusters, CJK width, bidi, emoji: terminal editors suffer
