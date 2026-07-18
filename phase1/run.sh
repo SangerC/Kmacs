@@ -786,6 +786,56 @@ case "$roster" in
   *) echo "  FAIL: roster label missing edit count: $roster"; fails=$((fails+1));;
 esac
 
+# 32. the edit journal — crash recovery from the WAL (§7.5): every edit
+# (interactive multicursor, authored transaction, real-client delete + UNDO)
+# is appended to a per-buffer write-ahead file as it happens. The server is
+# then killed with SIGKILL — no shutdown path runs — and a DIFFERENT session
+# replays the WAL into content byte-identical to the buffer at the moment of
+# death. The undo leg matters: undo records carry raw un-normalized
+# coordinates, proving replay operates at the level records are captured at.
+JS="kmacs-jrnl-$$"
+"$kak" -d -s "$JS" -n >/dev/null 2>&1 &
+jpid=$!
+sleep 0.8
+printf 'line one\nline two\nline three\n' > "$tmp/jf.txt"
+printf '%s\n' "s7 %{(kak-journal-enable)}
+edit $tmp/jf.txt
+s7 %{(begin
+  (kak-replace-selections (list \"XX\"))
+  (kak-apply-transaction \"claude\" (kak-buffer-version) (list (list 1 0 1 4 \"AGENT\")))
+  (call-with-output-file \"$tmp/j-path\" (lambda (p) (display (kak-journal-path \"$tmp/jf.txt\") p))))}" | "$kak" -p "$JS"
+sleep 0.5
+# a real client: delete the last line, then undo it (raw-coordinate records)
+"$kak" -c "$JS" -ui dummy -e "edit $tmp/jf.txt; execute-keys gjxd; execute-keys u; quit!" >/dev/null 2>&1
+sleep 0.5
+printf '%s\n' "evaluate-commands -buffer $tmp/jf.txt %{ s7 %{(call-with-output-file \"$tmp/j-expected\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$JS"
+sleep 0.5
+kill -9 "$jpid" 2>/dev/null
+wait "$jpid" 2>/dev/null
+jwal=$(cat "$tmp/j-path" 2>/dev/null)
+# the WAL survived SIGKILL and carries authorship (the persisted §4.3 log)
+if grep -q "claude" "$jwal" 2>/dev/null && grep -q "interactive" "$jwal" 2>/dev/null; then
+    echo "  ok: WAL survived kill -9 with authored + interactive records"
+else echo "  FAIL: WAL missing/unattributed: $jwal"; fails=$((fails + 1)); fi
+# recovery runs in the MAIN session — not the one that died
+printf '%s\n' "s7 %{(call-with-output-file \"$tmp/j-recovered\" (lambda (p)
+  (display (kak-journal-recover \"$jwal\") p)))}" | "$kak" -p "$S"
+sleep 0.5
+if cmp -s "$tmp/j-expected" "$tmp/j-recovered"; then
+    echo "  ok: recovered content is byte-identical to the buffer at crash time"
+else
+    echo "  FAIL: recovery mismatch:"; diff "$tmp/j-expected" "$tmp/j-recovered" | head -5
+    fails=$((fails + 1))
+fi
+# the stock command surface: :journal-recover with a dead session's WAL path
+printf '%s\n' "journal-recover $jwal
+evaluate-commands -buffer *recovered* %{ s7 %{(call-with-output-file \"$tmp/j-cmd\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$S"
+sleep 0.5
+case "$(cat "$tmp/j-cmd" 2>/dev/null)" in
+  *"AGENT two"*) echo "  ok: :journal-recover opens the recovered content in a scratch buffer";;
+  *) echo "  FAIL: :journal-recover scratch: $(cat "$tmp/j-cmd" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null
@@ -793,6 +843,8 @@ wait "$kakpid" 2>/dev/null
 rm -rf "$tmp"
 # registry files outlive their sessions (stale-reaping is future work)
 rm -f "${XDG_RUNTIME_DIR:-/tmp}"/kakoune*/"$S.kmacs" /tmp/kakoune-*/"$S.kmacs" 2>/dev/null
+# the killed journal-test session's WAL directory
+rm -rf "${XDG_RUNTIME_DIR:-/tmp}"/kakoune*/"$JS.journal" /tmp/kakoune-*/"$JS.journal" 2>/dev/null
 
 echo
 if [ "$fails" -eq 0 ]; then echo "all tests passed"; else echo "$fails test(s) FAILED"; exit 1; fi

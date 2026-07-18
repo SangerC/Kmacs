@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts ~65 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 70 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -45,11 +45,11 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   injected world (safe base + granted primitives; everything else denied by an
   allowlist sweep that closes the confused-deputy escape). Profiles bind to
   client identity, so an agent connection is confined without its cooperation.
-- **Eight stock extensions**, autoloaded from [kakoune/scm/](kakoune/scm/) and
+- **Nine stock extensions**, autoloaded from [kakoune/scm/](kakoune/scm/) and
   written entirely in the extension language: interactive Magit-class
   `git-status`, menu pickers, cross-session shared registers, workspace
-  resolution + switcher, the agent roster, and tree-sitter objects +
-  highlighting.
+  resolution + switcher, the agent roster, crash-recovery commands, and
+  tree-sitter objects + highlighting.
 
 ### AI as a first-class client (DESIGN §4)
 
@@ -73,8 +73,15 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   cross-repo-rename payoff. The change log is **complete** — interactive
   keystrokes are folded in alongside authored edits (derived from the buffer's
   native change stream, no per-keystroke hook), so it doubles as a gapless
-  `didChange` stream and journal substrate, and `kak-author-stats` reads it as
-  per-agent blame that the roster surfaces as live "who's working" presence.
+  `didChange` stream, and `kak-author-stats` reads it as per-agent blame that
+  the roster surfaces as live "who's working" presence.
+- **Crash recovery from the write-ahead log** (§7.5). Opt in and every edit —
+  keystroke, transaction, undo — is journaled to a per-buffer WAL with
+  authorship as it happens; `kill -9` the server and any other session
+  replays the WAL into content **byte-identical** to the buffer at the moment
+  of death (replay runs through kakoune's own buffer machinery, so it is
+  identical by construction). `:journal-recover` opens a dead session's WAL
+  in a scratch buffer.
 - **Transport-agnostic reply channel** (§7.3) — the session replies to a
   client over a real socket stream (unix path or `host:port`), no polling, no
   temp-file race; the same primitive serves a remote / SSH-tunneled session.

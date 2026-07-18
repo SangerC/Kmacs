@@ -967,6 +967,27 @@ persistent undo across sessions, and "replay what agent X did yesterday"
 are one feature. Day-1 cost: journaling designed into the transaction
 format rather than around it.
 
+*Delivered, first form (phase 1): crash recovery.* A hook at the buffer's
+single mutation choke point (`do_insert`/`do_erase` — where keystrokes, API
+transactions, and undo/redo all funnel) appends every edit to a per-buffer
+write-ahead file as it happens: a snapshot record when a buffer is first
+seen, one record per mutation after, flushed per record; `reload()` — the
+one path outside the funnel — re-baselines with a fresh snapshot. Records
+carry authorship whenever the transaction layer is the writer, so the WAL is
+the §4.3 authored log, persisted — human-readable, replayable, per session.
+`(kak-journal-enable)` turns it on; `(kak-journal-recover wal-path)` replays
+a WAL **through kakoune's own buffer machinery** (a real, unregistered
+Buffer, applied below `insert`/`erase` coordinate re-normalization at the
+raw level records are captured at), so recovery is byte-identical to the
+in-memory buffer at the moment of the crash by construction — verified
+against a SIGKILLed server from a different session, undo records included.
+Stock commands `:journal-enable` / `:journal-recover` (journal.scm) are the
+human surface; recovery lands in a scratch buffer, never touching the file.
+Scope honesty: records are fflush()ed, not fsync()ed — the journal survives
+an editor crash, not an OS crash (per-keystroke fsync fails the §8.4
+budget); file-backed buffers only; persistent undo and cross-session replay
+remain the unclaimed parts of the §7.5 trio.
+
 ### 7.6 API stability, and the new twist: agents have knowledge cutoffs
 
 Emacs never breaks and is immortal; Neovim breaks often and churns. Kmacs

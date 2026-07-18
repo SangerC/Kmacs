@@ -397,6 +397,30 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   blame aggregated per author, the roster labelled with edit counts and ordered
   most-recently-active first.
 
+- **The edit journal — crash recovery from the WAL** (`scheme.cc`,
+  `buffer.{hh,cc}`, `scm/journal.scm`, DESIGN §7.5): the complete log, made
+  durable. A hook at the buffer's single mutation choke point
+  (`do_insert`/`do_erase` — keystrokes, API transactions, and undo/redo all
+  funnel through it; `reload()` is the one bypass and re-baselines) appends
+  every edit to a per-buffer write-ahead file as it happens: snapshot record
+  on first sight (the hook fires pre-change, so the snapshot is the true
+  base), then one record per mutation, flushed per record, with authorship
+  records whenever the transaction layer is the writer — the WAL *is* the
+  §4.3 authored log, persisted and human-readable. Recovery
+  (`kak-journal-recover`) replays the WAL through kakoune's own buffer
+  machinery — a real, unregistered `Buffer`, applied at the raw `do_*` level
+  records are captured at, below `insert`/`erase` coordinate re-normalization
+  (undo records carry un-normalized coordinates that renormalization would
+  silently corrupt) — so recovered content is byte-identical by construction.
+  Verified (phase1 test 32): interactive + authored + real-client
+  delete-then-undo edits journaled, server killed with SIGKILL, a *different*
+  session replays the WAL byte-identical to the buffer at the moment of
+  death; `:journal-recover` (the stock command) opens a dead session's WAL in
+  a scratch buffer. Durability honesty: fflush per record, not fsync —
+  survives an editor crash, not an OS crash; that is the §7.5 target and
+  per-keystroke fsync fails the §8.4 budget. Off by default; `:journal-enable`
+  opts a session in.
+
 ## Next
 
 The transaction/journal and presence stories are complete. One documented

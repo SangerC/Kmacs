@@ -260,6 +260,11 @@ private:
     BufferRange do_insert(BufferCoord pos, StringView content);
     BufferCoord do_erase(BufferCoord begin, BufferCoord end);
 
+    // kmacs (§7.5): journal replay applies raw records at the do_* level —
+    // insert()/erase() re-normalize coordinates, which would corrupt records
+    // captured below that normalization (e.g. undo's {line_count, 0} ends)
+    friend struct JournalReplay;
+
     void apply_modification(const Modification& modification);
     void revert_modification(const Modification& modification);
 
@@ -304,6 +309,17 @@ private:
     // observable state
     mutable ValueMap m_values;
 };
+
+// kmacs (§7.5): the single observation point for the edit journal. Every
+// buffer mutation funnels through do_insert/do_erase — insert, erase,
+// replace, undo, redo, history moves — so a hook there sees every edit
+// whatever its source, with the inserted content in hand, BEFORE the buffer
+// changes (so an observer can snapshot pre-change state lazily). reload()
+// rewrites lines outside that funnel and reports Reload (post-swap) so
+// observers can re-baseline. Null (zero overhead) unless a journal is on.
+enum class EditNotify { Insert, Erase, Reload };
+extern void (*g_edit_notify)(Buffer&, EditNotify, BufferCoord begin,
+                             BufferCoord end, StringView content);
 
 }
 

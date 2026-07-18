@@ -39,6 +39,17 @@ namespace Kakoune
 
 String runtime_directory(); // main.cc
 
+// kmacs §7.5: friend-of-Buffer shim — journal replay applies records at the
+// raw do_* level, below insert()/erase() coordinate re-normalization, because
+// that is the level the records were captured at (see buffer.hh)
+struct JournalReplay
+{
+    static void insert(Buffer& b, BufferCoord pos, StringView content)
+    { b.do_insert(pos, content); }
+    static void erase(Buffer& b, BufferCoord begin, BufferCoord end)
+    { b.do_erase(begin, end); }
+};
+
 namespace
 {
 
@@ -154,6 +165,20 @@ s7_pointer kak_option(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+// the edit journal's current-author state (§7.5, journal proper further
+// below): authored edits announce their author for the duration of the
+// buffer mutations they perform, so WAL records carry attribution. RAII;
+// nesting restores the outer author. Default: "interactive".
+String& journal_author() { static auto* s = new String{"interactive"}; return *s; }
+
+struct ScopedJournalAuthor
+{
+    String prev;
+    ScopedJournalAuthor(StringView author) : prev{journal_author()}
+    { journal_author() = String{author}; }
+    ~ScopedJournalAuthor() { journal_author() = prev; }
+};
+
 // ---- transactional edits with authorship (DESIGN §4.3, §8.1) --------------
 // Kakoune already version-stamps buffers (timestamp() = change count) and
 // records structured deltas (changes_since). This layer adds what agents
@@ -240,6 +265,7 @@ s7_int commit_tx_edits(Context& context, Vector<TxEdit>& edits, StringView autho
     size_t before = buffer.timestamp();
     {
         ScopedEdition edition{context};
+        ScopedJournalAuthor ja{author}; // WAL records carry the author (§7.5)
         for (auto& e : edits)
             buffer.replace(e.begin, e.end, e.text);
     }
@@ -382,6 +408,7 @@ s7_pointer kak_apply_changeset(s7_scheme* sc, s7_pointer args)
         Vector<std::pair<Buffer*, size_t>> applied; // buffer + its pre-edit version
         try
         {
+            ScopedJournalAuthor ja{author}; // WAL records carry the author (§7.5)
             for (auto& en : entries)
             {
                 size_t before = en.buffer->timestamp();
@@ -533,6 +560,258 @@ s7_pointer kak_author_stats(s7_scheme* sc, s7_pointer args)
                 s7_make_integer(sc, (s7_int)it->second.deltas),
                 s7_make_integer(sc, (s7_int)it->second.last_seq)), res);
         return res;
+    KAK_PRIMITIVE_END
+}
+
+// ---- the edit journal (DESIGN §7.5): crash recovery from the WAL -----------
+// The transaction layer made every edit observable; the journal makes every
+// edit DURABLE. A hook at the buffer's single mutation choke point
+// (g_edit_notify, buffer.{hh,cc}) appends each edit — keystrokes, API
+// transactions, undo/redo — to a per-buffer write-ahead file as it happens:
+// a full-content snapshot record when a buffer is first seen (the hook fires
+// pre-change, so the snapshot is the true base), then one record per
+// mutation, flushed per record. reload() rewrites content outside the choke
+// point, so it re-baselines with a fresh snapshot. Recovery replays the WAL
+// through kakoune's own buffer machinery (a real, unregistered Buffer at the
+// raw do_* level the records were captured at), so the reconstructed content
+// is byte-identical to the in-memory buffer at the moment of the crash — by
+// construction, not by reimplementation. Records carry authorship whenever
+// the transaction layer is the writer, so the WAL is the §4.3 authored log,
+// persisted.
+//
+// Durability: records are fflush()ed, not fsync()ed — the journal survives
+// an editor crash (kill -9) but not an OS crash or power loss. That is the
+// §7.5 target, and per-keystroke fsync is not a hot-path cost worth paying
+// (§8.4). v1 scope: file-backed buffers only (scratch/*debug* churn is not
+// worth journaling); journals are per-session and truncated on enable.
+
+String buffer_full_text(Buffer& buffer); // defined below (tree-sitter section)
+
+struct JournalFile { FILE* fp; String author; }; // author = last A record written
+
+std::map<std::string, JournalFile>& journal_files() // by buffer name; never destroyed
+{
+    static auto* m = new std::map<std::string, JournalFile>;
+    return *m;
+}
+String& journal_dir() { static auto* s = new String; return *s; } // "" = off
+bool& journal_replaying() { static bool b = false; return b; }
+
+// buffer names are absolute paths; escape them injectively into one filename
+String journal_escape(StringView name)
+{
+    String out;
+    for (char c : name)
+    {
+        if (c == '%') out += "%%";
+        else if (c == '/') out += "%_";
+        else out += c;
+    }
+    return out;
+}
+
+String journal_path_for(StringView bufname)
+{
+    return format("{}/{}.wal", journal_dir(), journal_escape(bufname));
+}
+
+void journal_write_blob(FILE* fp, char tag, StringView payload)
+{
+    fprintf(fp, "%c %d\n", tag, (int)payload.length());
+    fwrite(payload.data(), 1, (size_t)(int)payload.length(), fp);
+    fputc('\n', fp);
+}
+
+// the g_edit_notify observer: called before every buffer mutation
+void journal_notify(Buffer& buffer, EditNotify ev, BufferCoord begin,
+                    BufferCoord end, StringView content)
+{
+    if (journal_dir().empty() or journal_replaying())
+        return;
+    if (not (buffer.flags() & Buffer::Flags::File))
+        return;
+    try
+    {
+        auto& files = journal_files();
+        std::string key{buffer.name().c_str()};
+        auto it = files.find(key);
+        if (it == files.end())
+        {
+            if (ev == EditNotify::Reload)
+                return; // not yet journaled; first edit snapshots post-reload
+            FILE* fp = fopen(journal_path_for(buffer.name()).c_str(), "wb");
+            if (not fp)
+                return; // journaling must never break editing
+            it = files.emplace(key, JournalFile{fp, ""}).first;
+            journal_write_blob(fp, 'S', buffer_full_text(buffer)); // pre-change base
+        }
+        FILE* fp = it->second.fp;
+        if (ev == EditNotify::Reload) // content rewritten wholesale: re-baseline
+            journal_write_blob(fp, 'S', buffer_full_text(buffer));
+        else
+        {
+            if (journal_author() != it->second.author)
+            {
+                it->second.author = journal_author();
+                journal_write_blob(fp, 'A', it->second.author);
+            }
+            if (ev == EditNotify::Insert)
+            {
+                fprintf(fp, "I %d %d %d\n", (int)begin.line, (int)begin.column,
+                        (int)content.length());
+                fwrite(content.data(), 1, (size_t)(int)content.length(), fp);
+                fputc('\n', fp);
+            }
+            else
+                fprintf(fp, "E %d %d %d %d\n", (int)begin.line, (int)begin.column,
+                        (int)end.line, (int)end.column);
+        }
+        fflush(fp);
+    }
+    catch (...) {} // journaling must never break editing
+}
+
+// (kak-journal-enable [dir]) -> the journal directory. Installs the edit
+// observer; every file-backed buffer is journaled lazily from its next edit.
+s7_pointer kak_journal_enable(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        String dir;
+        if (s7_is_pair(args) and s7_is_string(s7_car(args)))
+            dir = s7_string(s7_car(args));
+        else
+            dir = format("{}/{}.journal", session_directory(),
+                         Server::instance().session());
+        if (not file_exists(dir))
+            make_directory(dir, 0700);
+        journal_dir() = dir;
+        g_edit_notify = &journal_notify;
+        return make_str(sc, dir);
+    KAK_PRIMITIVE_END
+}
+
+// (kak-journal-disable) -> #t; closes every WAL and stops observing
+s7_pointer kak_journal_disable(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        g_edit_notify = nullptr;
+        journal_dir() = "";
+        for (auto& [name, jf] : journal_files())
+            fclose(jf.fp);
+        journal_files().clear();
+        return s7_t(sc);
+    KAK_PRIMITIVE_END
+}
+
+// (kak-journal-path buffer-name) -> where that buffer's WAL lives
+s7_pointer kak_journal_path(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-journal-path", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        if (journal_dir().empty())
+            return kak_error(sc, "kak-journal-path: journal not enabled");
+        return make_str(sc, journal_path_for(s7_string(s7_car(args))));
+    KAK_PRIMITIVE_END
+}
+
+// split '\n'-terminated in-memory buffer text back into buffer lines
+BufferLines journal_lines(StringView content)
+{
+    BufferLines lines;
+    const char* pos = content.begin();
+    while (pos < content.end())
+    {
+        const char* eol = std::find(pos, content.end(), '\n');
+        lines.push_back(StringData::create({StringView{pos, eol}, "\n"}));
+        pos = eol + 1;
+    }
+    if (lines.empty())
+        lines.push_back(StringData::create({"\n"}));
+    return lines;
+}
+
+// cursor over the WAL byte stream; every malformation is a structured error
+struct JournalCursor
+{
+    const char* p;
+    const char* end;
+    char tag()
+    {
+        if (p >= end) return 0;
+        char t = *p++;
+        if (p < end and *p == ' ') ++p;
+        return t;
+    }
+    long num()
+    {
+        long v = 0; bool any = false;
+        while (p < end and *p >= '0' and *p <= '9') { v = v * 10 + (*p - '0'); ++p; any = true; }
+        if (not any) throw runtime_error("journal corrupt: expected a number");
+        if (p < end and (*p == ' ' or *p == '\n')) ++p;
+        return v;
+    }
+    StringView bytes(long n)
+    {
+        if (end - p < n + 1) throw runtime_error("journal corrupt: truncated payload");
+        StringView s{p, p + n};
+        p += n;
+        if (*p != '\n') throw runtime_error("journal corrupt: bad payload terminator");
+        ++p;
+        return s;
+    }
+};
+
+// (kak-journal-recover wal-path) -> the recovered buffer content, replayed
+// from the WAL through kakoune's own buffer machinery. Works from any
+// session — recovery does not need the crashed server.
+s7_pointer kak_journal_recover(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-journal-recover", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        String data = read_file(s7_string(s7_car(args)));
+        JournalCursor c{data.begin(), data.end()};
+        if (c.tag() != 'S')
+            throw runtime_error("journal corrupt: no snapshot header");
+        journal_replaying() = true;
+        auto guard = OnScopeEnd([] { journal_replaying() = false; });
+        Buffer replay{"*journal-recover*", Buffer::Flags::NoUndo,
+                      journal_lines(c.bytes(c.num()))};
+        for (char t = c.tag(); t != 0; t = c.tag())
+        {
+            switch (t)
+            {
+            case 'S': // re-baseline (a reload happened)
+                replay.reload(journal_lines(c.bytes(c.num())), ByteOrderMark::None,
+                              EolFormat::Lf, {InvalidTime, {}, {}});
+                break;
+            case 'A': // attribution record; content-neutral
+                c.bytes(c.num());
+                break;
+            case 'I':
+            {
+                long line = c.num(), col = c.num(), n = c.num();
+                BufferCoord pos{(int)line, (int)col};
+                if (not replay.is_valid(pos))
+                    throw runtime_error("journal corrupt: invalid insert coord");
+                JournalReplay::insert(replay, pos, c.bytes(n));
+                break;
+            }
+            case 'E':
+            {
+                long bl = c.num(), bc = c.num(), el = c.num(), ec = c.num();
+                BufferCoord b{(int)bl, (int)bc}, e{(int)el, (int)ec};
+                if (not replay.is_valid(b) or not replay.is_valid(e))
+                    throw runtime_error("journal corrupt: invalid erase range");
+                JournalReplay::erase(replay, b, e);
+                break;
+            }
+            default:
+                throw runtime_error("journal corrupt: unknown record type");
+            }
+        }
+        return make_str(sc, buffer_full_text(replay));
     KAK_PRIMITIVE_END
 }
 
@@ -1929,6 +2208,12 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-transactions" "complete change log for the current buffer since a version: (author base result changeset deltas), oldest first; authored transactions plus derived 'interactive spans for keyboard edits, so no edit is missing whatever its source (the didChange stream and authorship trail)" 'list #f
   '("since-version" integer "return transactions whose result version exceeds this"))
 (kak-defsig "kak-author-stats" "per-author blame summary across every buffer: (author tx-count delta-count last-seq); last-seq is the clock-free recency of the author's most recent transaction in the global log" 'list #f)
+(kak-defsig "kak-journal-enable" "journal every edit to per-buffer write-ahead files for crash recovery; returns the journal directory (§7.5). Session infrastructure — not an agent tool" 'string #t)
+(kak-defsig "kak-journal-disable" "close every WAL and stop journaling" 'boolean #t)
+(kak-defsig "kak-journal-path" "the write-ahead file path for a buffer" 'string #t
+  '("buffer-name" string "buffer name (the file path for file buffers)"))
+(kak-defsig "kak-journal-recover" "replay a write-ahead file and return the recovered buffer content, byte-identical to the buffer at crash time; works from any session" 'string #t
+  '("wal-path" string "path to the journal file"))
 (kak-defsig "kak-show-location" "make a client display a file at a line, centered" 'boolean #f
   '("client" string "target client name")
   '("file" string "file path to display")
@@ -2029,7 +2314,8 @@ constexpr const char* bootstrap = R"scm(
             "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
             "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
             "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
-            "kak-ts-set-highlighting" "kak-transactions" "kak-author-stats"))
+            "kak-ts-set-highlighting" "kak-transactions" "kak-author-stats"
+            "kak-journal-path" "kak-journal-recover"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -2105,6 +2391,14 @@ s7_scheme* scheme_instance()
                "(kak-transactions since-version) authored change log for the current buffer since a version");
         define("kak-author-stats", kak_author_stats, 0, 0,
                "(kak-author-stats) per-author blame summary (tx-count delta-count last-seq) across every buffer");
+        define("kak-journal-enable", kak_journal_enable, 0, 1,
+               "(kak-journal-enable [dir]) journal every edit to per-buffer WALs for crash recovery (§7.5)");
+        define("kak-journal-disable", kak_journal_disable, 0, 0,
+               "(kak-journal-disable) close every WAL and stop journaling");
+        define("kak-journal-path", kak_journal_path, 1, 0,
+               "(kak-journal-path buffer-name) the WAL path for a buffer");
+        define("kak-journal-recover", kak_journal_recover, 1, 0,
+               "(kak-journal-recover wal-path) replay a WAL; returns the recovered buffer content");
         define("kmacs--register-command", kmacs_register_command, 1, 0,
                "(kmacs--register-command name) internal: C half of kak-define-command");
         define("kak-spawn-stream", kak_spawn_stream, 1, 0,

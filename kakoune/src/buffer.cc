@@ -263,6 +263,9 @@ void Buffer::reload(BufferLines lines, ByteOrderMark bom, EolFormat eolformat, F
 
     m_last_save_history_id = m_history_id;
     m_fs_status = fs_status;
+
+    if (g_edit_notify) // kmacs §7.5: lines rewritten outside do_*; re-baseline
+        g_edit_notify(*this, EditNotify::Reload, {}, {}, {});
 }
 
 void Buffer::commit_undo_group()
@@ -393,12 +396,18 @@ void Buffer::check_invariant() const
 #endif
 }
 
+// kmacs (§7.5): the edit-journal observation hook; see buffer.hh
+void (*g_edit_notify)(Buffer&, EditNotify, BufferCoord, BufferCoord, StringView) = nullptr;
+
 BufferRange Buffer::do_insert(BufferCoord pos, StringView content)
 {
     kak_assert(is_valid(pos));
 
     if (content.empty())
         return {pos, pos};
+
+    if (g_edit_notify) // kmacs §7.5: pre-change, content in hand
+        g_edit_notify(*this, EditNotify::Insert, pos, pos, content);
 
     const bool at_end = is_end(pos);
     const bool append_lines = at_end and (m_lines.empty() or byte_at(back_coord()) == '\n');
@@ -445,6 +454,9 @@ BufferCoord Buffer::do_erase(BufferCoord begin, BufferCoord end)
 {
     if (begin == end)
         return begin;
+
+    if (g_edit_notify) // kmacs §7.5: pre-change
+        g_edit_notify(*this, EditNotify::Erase, begin, end, {});
 
     kak_assert(is_valid(begin));
     kak_assert(is_valid(end));
