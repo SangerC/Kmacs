@@ -529,6 +529,32 @@ sleep 0.3
 assert_eq "human follows to the agent's live location" "$tmp/code.txt 15" "$(cat "$tmp/followed" 2>/dev/null)"
 kill "$agpid" "$wpid" 2>/dev/null
 
+# 27. the session reply channel (§7.3): the editor replies to a client over a
+# real stream via kak-reply-send. A python listener on a unix socket gets a
+# large payload back (proving streaming, not a one-shot write), with no
+# polling and no temp file.
+reply_check=$(python3 - "$tmp/rc.sock" "$kak" "$S" <<'PY'
+import socket, subprocess, sys
+sock, kak, S = sys.argv[1:4]
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(sock); srv.listen(1); srv.settimeout(5)
+prog = '(kak-reply-send "%s" (make-string 100000 #\\z))' % sock
+subprocess.run([kak, "-p", S], input=('s7 %%{%s}' % prog).encode())
+try:
+    conn, _ = srv.accept()
+except socket.timeout:
+    print("timeout"); sys.exit()
+data = b""
+with conn:
+    while True:
+        b = conn.recv(65536)
+        if not b: break
+        data += b
+print("ok" if len(data) == 100000 and set(data) == {ord("z")} else "bad:%d" % len(data))
+PY
+)
+assert_eq "reply channel streams a large payload over a socket" "ok" "$reply_check"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

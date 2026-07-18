@@ -879,6 +879,22 @@ framing). Then "the session runs on the server, clients attach from
 anywhere" — including headless agents attaching from other machines — is
 deployment, not architecture.
 
+*First step delivered (phase 1): the reply channel is transport-agnostic.*
+The early bridge got results back over a shared-filesystem temp file with a
+`.done` sentinel and a polling loop — exactly the phase-0 fifo assumption
+this section warns against. `(kak-reply-send address data)` replaces it with
+a genuine stream: the client listens, the session connects back and writes,
+the read blocks until complete (no polling, no half-written race). Crucially
+`address` is a unix socket path *or* `host:port`, so the same primitive
+carries a reply to a local client or across a TCP/SSH-tunneled link — the
+transport-agnostic reply this section commits to, made concrete for the one
+direction (session→client) the agent bridge needed first. It is trusted
+infrastructure: no `kak-defsig` (not a projected tool), and the §4.6a sweep
+denies it to every capability profile, so only trusted outer programs can
+open a socket. The remaining protocol work is framing and the client→session
+direction; the reply half is proven, including a 100 KB payload streaming
+back intact.
+
 ### 7.4 Collaboration is the same problem as agents
 
 Real-time collab was bolted onto every editor (LiveShare) except the ones

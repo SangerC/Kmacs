@@ -9,8 +9,11 @@ language and models. This is Tier B: an out-of-process consumer in any
 language, here Python.
 
 Mechanics:
-  - `kak -p` is fire-and-forget, so results come back through a temp file the
-    editor writes and the bridge reads.
+  - `kak -p` is fire-and-forget, so the session replies over a real stream
+    (DESIGN §7.3): the bridge listens on a per-request unix socket and the
+    editor connects back via (kak-reply-send). The read blocks until the reply
+    is complete — no polling, no half-written file to race. The same channel
+    takes host:port for a remote / SSH-tunneled session.
   - Scheme to evaluate is written to a file and `load`ed, so no kak %{} or
     shell quoting can be broken by the payload.
 
@@ -23,6 +26,7 @@ stays trusted. Unset KMACS_PROFILE keeps the v1 trusted-connection behavior.
 """
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -113,20 +117,22 @@ def announce(status: str, tool: str = None) -> None:
 
 
 def eval_capture(expr: str, timeout: float = 5.0, profile: str = None) -> str:
-    """Evaluate a scheme expression in the session, return its displayed result.
+    """Evaluate a scheme expression in the session, return its result.
+
+    The session replies over a real stream (DESIGN §7.3): the bridge listens on
+    a per-request unix socket and the editor connects back via (kak-reply-send),
+    so the read blocks until the reply is complete — no polling, no half-written
+    file to race. The same channel takes host:port for a remote/SSH-tunneled
+    session; only the address the bridge advertises would change.
 
     When `profile` is set, `expr` is evaluated confined via
     (kak-eval-capability profile ...) — the tool call runs in the profile's
-    injected world, while the outer program that writes the reply stays trusted
-    (a confined profile cannot open files). Errors, including capability
-    denials, come back as the reply string rather than hanging.
-
-    The reply file is written and closed before a separate `.done` sentinel is
-    created, so polling on the sentinel never races a half-written reply.
+    injected world, while the outer program that sends the reply stays trusted
+    (a confined profile cannot open sockets). Errors, including capability
+    denials, come back as the reply string.
     """
     token = uuid.uuid4().hex
-    reply = os.path.join(REPLYDIR, token + ".out")
-    done = os.path.join(REPLYDIR, token + ".done")
+    sockpath = os.path.join(REPLYDIR, token + ".sock")
     exprf = os.path.join(REPLYDIR, token + ".scm")
     if profile:
         # kak-eval-capability catches internally and returns a string
@@ -135,21 +141,37 @@ def eval_capture(expr: str, timeout: float = 5.0, profile: str = None) -> str:
         inner = ('(catch #t (lambda () %s)'
                  ' (lambda (t i) (string-append "error: " (object->string t)'
                  ' " " (object->string i))))') % expr
-    program = (
-        '(let ((v %s))'
-        ' (call-with-output-file "%s" (lambda (p) (display v p)))'
-        ' (call-with-output-file "%s" (lambda (p) (display "1" p))))'
-    ) % (inner, reply, done)
-    with open(exprf, "w") as f:
-        f.write(program)
-    kak_send(in_client('s7 %%{(load "%s")}' % exprf))
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if os.path.exists(done):
-            with open(reply) as f:
-                return f.read()
-        time.sleep(0.02)
-    raise TimeoutError("no reply for: " + expr)
+    # a string value is sent as-is; any other value is rendered readably
+    program = ('(let ((v %s))'
+               ' (kak-reply-send %s (if (string? v) v (object->string v))))') % (
+        inner, scheme_str(sockpath))
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(sockpath)
+    srv.listen(1)
+    srv.settimeout(timeout)
+    try:
+        with open(exprf, "w") as f:
+            f.write(program)
+        kak_send(in_client('s7 %%{(load "%s")}' % exprf))
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            raise TimeoutError("no reply for: " + expr)
+        with conn:
+            conn.settimeout(timeout)
+            chunks = []
+            while True:
+                b = conn.recv(65536)
+                if not b:
+                    break
+                chunks.append(b)
+        return b"".join(chunks).decode("utf-8", "replace")
+    finally:
+        srv.close()
+        try:
+            os.unlink(sockpath)
+        except OSError:
+            pass
 
 
 def load_schemas():

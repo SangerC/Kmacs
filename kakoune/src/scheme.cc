@@ -23,9 +23,13 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <netdb.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 
@@ -824,6 +828,80 @@ s7_pointer kak_ts_set_highlighting(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+// ---- the session reply channel (DESIGN §7.3) -----------------------------
+// A transport-agnostic way for the session to reply to a client over a real
+// stream, instead of the shared-filesystem temp-file round-trip phase 0 and
+// the early bridge used. `address` is a unix socket path (has a '/') or
+// "host:port" (TCP — the remote / SSH-tunneled generalization §7.3 wants);
+// the same primitive serves both. Synchronous, user-action band (a reply,
+// never the hot path). Trusted infrastructure — no kak-defsig, so it is not
+// a projected tool, and the §4.6a sweep denies it to every capability
+// profile; the bridge calls it only from its trusted outer program.
+s7_pointer kak_reply_send(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-reply-send", 1, s7_car(args), "a string");
+    if (not s7_is_string(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-reply-send", 2, s7_cadr(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        const char* address = s7_string(s7_car(args));
+        const char* data = s7_string(s7_cadr(args));
+        s7_int data_len = s7_string_length(s7_cadr(args));
+        const char* colon = strchr(address, ':');
+        const char* slash = strchr(address, '/');
+        int fd = -1;
+        if (colon and not slash) // host:port -> TCP (remote / SSH-tunneled)
+        {
+            String host{StringView{address, ByteCount{(int)(colon - address)}}};
+            addrinfo hints{};
+            hints.ai_family = AF_UNSPEC;
+            hints.ai_socktype = SOCK_STREAM;
+            addrinfo* res = nullptr;
+            if (getaddrinfo(host.c_str(), colon + 1, &hints, &res) != 0 or not res)
+                return kak_error(sc, "kak-reply-send: address resolution failed");
+            for (addrinfo* ai = res; ai and fd < 0; ai = ai->ai_next)
+            {
+                fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+                if (fd < 0)
+                    continue;
+                if (::connect(fd, ai->ai_addr, ai->ai_addrlen) != 0)
+                {
+                    ::close(fd);
+                    fd = -1;
+                }
+            }
+            freeaddrinfo(res);
+        }
+        else // unix socket path
+        {
+            sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            size_t alen = ::strlen(address);
+            if (alen >= sizeof(addr.sun_path))
+                return kak_error(sc, "kak-reply-send: socket path too long");
+            memcpy(addr.sun_path, address, alen + 1);
+            fd = socket(AF_UNIX, SOCK_STREAM, 0);
+            if (fd >= 0 and ::connect(fd, (sockaddr*)&addr, sizeof(addr)) != 0)
+            {
+                ::close(fd);
+                fd = -1;
+            }
+        }
+        if (fd < 0)
+            return kak_error(sc, format("kak-reply-send: connect to '{}' failed", address));
+        s7_int off = 0;
+        while (off < data_len)
+        {
+            ssize_t n = ::write(fd, data + off, (size_t)(data_len - off));
+            if (n <= 0)
+                break;
+            off += n;
+        }
+        ::close(fd);
+        return s7_t(sc);
+    KAK_PRIMITIVE_END
+}
+
 // ---- async streams on the editor's event loop ----------------------------
 // The §8 laws made real: kakoune's EventManager is the only scheduler;
 // scheme sees chunks via callbacks and rebuilds fiber ergonomics with
@@ -1579,6 +1657,8 @@ s7_scheme* scheme_instance()
                "(kak-file-exists path) whether a file or directory exists at path");
         define("kak-capture", kak_capture, 1, 0,
                "(kak-capture cmd) run a shell command, return its stdout (blocking; user-action band)");
+        define("kak-reply-send", kak_reply_send, 2, 0,
+               "(kak-reply-send address data) write data to a unix-socket path or host:port reply channel (§7.3)");
         define("kak-session", kak_session_name, 0, 0, "(kak-session) this session's name");
         define("kak-current-client", kak_current_client, 0, 0,
                "(kak-current-client) name of the client in the current context, or \"\"");

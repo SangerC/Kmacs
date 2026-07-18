@@ -30,9 +30,13 @@ returns the editor's generated schemas; `tools/call` drives the session.
   (`kak_show_location` → `(kak-show-location …)`), argument order and types
   taken from the schema.
 - **Transport**: scheme is written to a file and `load`ed (no kak `%{}` or
-  shell quoting can be broken by the payload); results return through a temp
-  file guarded by a `.done` sentinel (so a poll never races a half-written
-  reply), since `kak -p` is fire-and-forget.
+  shell quoting can be broken by the payload). Since `kak -p` is
+  fire-and-forget, the session replies over a **real stream** (DESIGN §7.3):
+  the bridge listens on a per-request unix socket and the editor connects back
+  via `(kak-reply-send address data)`. The read blocks until the reply is
+  complete — no polling, no `.done` sentinel, no half-written file to race.
+  `kak-reply-send` also takes `host:port`, so the same channel serves a remote
+  / SSH-tunneled session; only the address the bridge advertises changes.
 
 ## Capability confinement (§4.6)
 
@@ -79,8 +83,8 @@ the v1 default.
 Combined with the roster (`agents.scm`), this delivers both halves of
 agent-as-client: **authority** (capability confinement) and **presence** (a
 visible, steerable, native client, with `kak-agent-sync` publishing its live
-cursor for follow mode). What remains is a real reply channel (vs the
-temp-file round-trip) with the §7.3 session-protocol work.
+cursor for follow mode) — and, with the §7.3 socket reply channel above, over
+a transport that generalizes to remote sessions.
 
 ## Test
 

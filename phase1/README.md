@@ -290,9 +290,22 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   agent's real viewport — verified end to end (native client-list membership,
   self-sync to line 15, human following there).
 
+- **The session reply channel** (`kak-reply-send`, DESIGN §7.3): the session
+  replies to a client over a **real stream** instead of the shared-filesystem
+  temp-file round-trip. `(kak-reply-send address data)` connects to a unix
+  socket path or a `host:port` and writes — the same primitive for local and
+  remote/SSH-tunneled sessions, the transport-agnostic reply §7.3 asks for.
+  The bridge now listens on a per-request unix socket and the editor connects
+  back, so the read blocks until the reply is complete: no polling, no `.done`
+  sentinel, no half-written-file race. Trusted infrastructure (no signature,
+  so not a projected tool; the §4.6a sweep denies it to every capability
+  profile — the bridge calls it only from its trusted outer program).
+  Verified: a 100 KB payload streams back intact over the socket (phase1 test
+  27), and the whole bridge suite now runs over this channel — including the
+  large generated-schema fetch.
+
 ## Next
 
-Incremental reparse once the §4.3 transaction/delta layer exists; a real
-session reply channel (§7.3) to replace the temp-file round-trip; continuous
+Incremental reparse once the §4.3 transaction/delta layer exists; continuous
 follow (a NormalIdle hook auto-syncing the agent's cursor); and per-agent
 latency in the roster from the §8.4 blame hook.
