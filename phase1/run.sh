@@ -433,6 +433,28 @@ PY
 assert_eq "tree-sitter highlighting renders + live query swap restyles" "highlighted+live" "$hl_check"
 echo "kill!" | "$kak" -p "$S9"; sleep 0.3; kill "$kakpid9" 2>/dev/null
 
+# 24. second grammar: scheme — the dogfood. The expand ladder works on scheme
+# code, and the editor structurally queries ITS OWN stock extension, finding
+# the "ts-expand" command name inside the file that defines it.
+printf '(define (double x) (* 2 x))\n' > "$tmp/sample.scm"
+printf '%s\n' "edit $tmp/sample.scm
+select 1.23,1.23
+s7 %{(kak-ts-expand \"scheme\")}
+s7 %{(call-with-output-file \"$tmp/scm-x1\" (lambda (p) (write (kak-selections) p)))}
+s7 %{(kak-ts-expand \"scheme\")}
+s7 %{(call-with-output-file \"$tmp/scm-x2\" (lambda (p) (write (kak-selections) p)))}
+edit $KMACS_RUNTIME/ts-objects.scm
+s7 %{(kak-ts-select \"scheme\" \"(string) @s\")}
+s7 %{(call-with-output-file \"$tmp/scm-dog\" (lambda (p) (write (kak-selections) p)))}
+" | "$kak" -p "$S"
+sleep 0.6
+assert_eq "scheme expand: number -> call" '("(* 2 x)")' "$(cat "$tmp/scm-x1" 2>/dev/null)"
+assert_eq "scheme expand: call -> define form" '("(define (double x) (* 2 x))")' "$(cat "$tmp/scm-x2" 2>/dev/null)"
+case "$(cat "$tmp/scm-dog" 2>/dev/null)" in
+    *ts-expand*) echo "  ok: dogfood — editor structurally queries its own extension" ;;
+    *) echo "  FAIL: dogfood query: [$(cat "$tmp/scm-dog" 2>/dev/null | head -c 120)]"; fails=$((fails + 1)) ;;
+esac
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

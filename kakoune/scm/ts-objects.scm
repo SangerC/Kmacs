@@ -12,6 +12,7 @@
   #t)
 
 (kak-ts-register-filetype "c" "c")
+(kak-ts-register-filetype "scheme" "scheme")
 
 (define (kmacs--ts-lang)
   (let* ((ft (kak-option "filetype"))

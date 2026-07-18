@@ -12,8 +12,13 @@ s7, and is called synchronously.
 - `grammars/c/` — tree-sitter-c grammar, from
   https://github.com/tree-sitter/tree-sitter-c tag **v0.24.2**. Compile unit is
   `parser.c`; exports `tree_sitter_c()`. No external scanner.
+- `grammars/scheme/` — tree-sitter-scheme grammar, from
+  https://github.com/6cdh/tree-sitter-scheme tag **v0.24.7**. Compile unit is
+  `parser.c`; exports `tree_sitter_scheme()`. No external scanner. The dogfood
+  grammar: the editor's own extension language.
 
-ABI: grammar language version 15; runtime v0.25.9 loads ABI 13–15. Matched.
+ABI: c grammar language version 15, scheme grammar 14; runtime v0.25.9 loads
+ABI 13–15. Matched.
 
 ## Build
 Compiled as C objects with `$(CC)` (see ../Makefile `.ts-*.o` rules), linked

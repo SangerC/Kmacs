@@ -289,6 +289,7 @@ s7_pointer kak_capture(s7_scheme* sc, s7_pointer args)
 // selections × syntax trees = structural multi-selection.
 
 extern "C" const TSLanguage* tree_sitter_c(void);
+extern "C" const TSLanguage* tree_sitter_scheme(void);
 
 // registered grammars: name -> language. Parsers are cached per language
 // (reuse avoids per-call setup). Both maps are heap-allocated and never
@@ -298,6 +299,7 @@ const std::map<String, const TSLanguage*>& ts_languages()
 {
     static auto* m = new std::map<String, const TSLanguage*>{
         {"c", tree_sitter_c()},
+        {"scheme", tree_sitter_scheme()},
     };
     return *m;
 }

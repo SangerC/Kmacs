@@ -236,9 +236,18 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   and default faces cannot load), asserting real drawn atoms from the json
   UI carry the mapped faces before and after a mid-session query swap.
 
+- **Second grammar: scheme — the dogfood** (`grammars/scheme/`,
+  tree-sitter-scheme v0.24.7): the editor's own extension language parses
+  through the machinery its extensions define. The N-grammar design is now
+  proven with N>1: one line in `ts_languages()`, one Makefile object, one
+  `kak-ts-register-filetype` call, one highlight registration — no other
+  code changed. Verified: the expand ladder works on scheme code
+  (`2` → `(* 2 x)` → the whole define form), and the editor structurally
+  queries **its own stock extension**, finding the `ts-expand` command name
+  inside the file that defines it.
+
 ## Next
 
-More grammars (scheme, to dogfood our own extensions); incremental reparse
-once the §4.3 transaction/delta layer exists; binding the bridge to a
-capability-scoped named client; and a real session reply channel (§7.3) to
-replace the temp-file round-trip.
+Incremental reparse once the §4.3 transaction/delta layer exists; binding
+the bridge to a capability-scoped named client; and a real session reply
+channel (§7.3) to replace the temp-file round-trip.

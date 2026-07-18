@@ -53,7 +53,7 @@ LIBS += -lm -ldl
 # amalgamation (lib.c) and the C grammar are each one C object; the C++ tree
 # reaches api.h via CPPFLAGS. Built without wasm (no wasmtime dependency).
 ts_dir := tree-sitter
-objects += .ts-lib$(suffix).o .ts-c$(suffix).o
+objects += .ts-lib$(suffix).o .ts-c$(suffix).o .ts-scheme$(suffix).o
 CPPFLAGS += -I$(ts_dir)/lib/include
 
 ifeq ($(static),yes)
@@ -126,6 +126,9 @@ kak$(suffix) : $(objects) .version.o
 
 .ts-c$(suffix).o: $(ts_dir)/grammars/c/parser.c
 	$(CC) -O2 -g -std=gnu11 -I$(ts_dir)/grammars/c -c -o $@ $<
+
+.ts-scheme$(suffix).o: $(ts_dir)/grammars/scheme/parser.c
+	$(CC) -O2 -g -std=gnu11 -I$(ts_dir)/grammars/scheme -c -o $@ $<
 
 .version.o: .version.cc
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c -o $@ $<

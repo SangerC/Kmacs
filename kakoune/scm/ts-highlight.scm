@@ -26,6 +26,20 @@
   (list "keyword=keyword" "type=type" "string=string" "value=value"
         "comment=comment" "meta=meta" "function=function"))
 
+;; the dogfood grammar: the editor's own extension language, so these very
+;; files highlight and structurally edit through the machinery they define
+(kak-ts-set-highlighting "scheme"
+  "(comment) @comment
+   (block_comment) @comment
+   (string) @string
+   (character) @string
+   (number) @value
+   (boolean) @value
+   (keyword) @keyword
+   (list . (symbol) @function)"
+  (list "comment=comment" "string=string" "value=value"
+        "keyword=keyword" "function=function"))
+
 ;; enable on the current window; grammar inferred from the buffer's filetype
 (kak-define-command "ts-highlight-enable"
   (lambda ()
