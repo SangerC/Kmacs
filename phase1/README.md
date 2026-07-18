@@ -246,8 +246,22 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   queries **its own stock extension**, finding the `ts-expand` command name
   inside the file that defines it.
 
+- **The bridge, capability-confined** (`../bridge/`, DESIGN §4.6): set
+  `KMACS_PROFILE=readonly` (or `editor`) and every MCP tool call is evaluated
+  in that profile's injected world via `kak-eval-capability` — the agent can
+  call only granted primitives, and an ungranted call (e.g. `kak_exec` under
+  `readonly`) returns a structured `capability-denied` error and never
+  executes. The tool call runs sandboxed while the trusted outer program
+  writes the reply; the boundary stringifies results so no live object
+  escapes. `bridge/test.sh` drives the same bridge bound to `readonly` and
+  asserts a granted tool works, an ungranted one is denied, and the denied
+  call's side effect never happens. This closes the *authority* half of
+  §4.1's agent-as-client; addressable citizenship is a further step. Depended
+  on the confused-deputy fix (§4.6a) — a confined bridge is only as safe as
+  the sandbox it runs in.
+
 ## Next
 
-Incremental reparse once the §4.3 transaction/delta layer exists; binding
-the bridge to a capability-scoped named client; and a real session reply
-channel (§7.3) to replace the temp-file round-trip.
+Full agent-as-client citizenship (a named, addressable client other clients
+can steer); incremental reparse once the §4.3 transaction/delta layer exists;
+and a real session reply channel (§7.3) to replace the temp-file round-trip.

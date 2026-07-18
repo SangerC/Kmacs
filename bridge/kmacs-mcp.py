@@ -14,9 +14,12 @@ Mechanics:
   - Scheme to evaluate is written to a file and `load`ed, so no kak %{} or
     shell quoting can be broken by the payload.
 
-v1 scope: the bridge drives the session as a trusted p-connection.
-Confining it to a capability profile (§4.6) means attaching as a named
-client and assigning it a profile — noted as future work.
+Capability confinement (§4.6): set KMACS_PROFILE to a capability profile
+(e.g. readonly or editor) and every tool call is evaluated in that profile's
+injected world via (kak-eval-capability ...) — the agent can touch only its
+granted primitives, and an ungranted call returns a structured
+capability-denied error instead of executing. The bridge's own schema fetch
+stays trusted. Unset KMACS_PROFILE keeps the v1 trusted-connection behavior.
 """
 import json
 import os
@@ -28,6 +31,7 @@ import uuid
 
 SESSION = os.environ.get("KMACS_SESSION") or (sys.argv[1] if len(sys.argv) > 1 else None)
 KAK = os.environ.get("KAK", "kak")
+PROFILE = os.environ.get("KMACS_PROFILE")  # None = trusted; else confine tool calls
 REPLYDIR = tempfile.mkdtemp(prefix="kmacs-mcp-")
 
 _schemas_by_name = {}  # mcp tool name -> schema dict
@@ -41,23 +45,34 @@ def scheme_str(s: str) -> str:
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def eval_capture(expr: str, timeout: float = 5.0) -> str:
+def eval_capture(expr: str, timeout: float = 5.0, profile: str = None) -> str:
     """Evaluate a scheme expression in the session, return its displayed result.
 
+    When `profile` is set, `expr` is evaluated confined via
+    (kak-eval-capability profile ...) — the tool call runs in the profile's
+    injected world, while the outer program that writes the reply stays trusted
+    (a confined profile cannot open files). Errors, including capability
+    denials, come back as the reply string rather than hanging.
+
     The reply file is written and closed before a separate `.done` sentinel is
-    created, so polling on the sentinel never races a half-written reply. Errors
-    are captured into the reply rather than hanging.
+    created, so polling on the sentinel never races a half-written reply.
     """
     token = uuid.uuid4().hex
     reply = os.path.join(REPLYDIR, token + ".out")
     done = os.path.join(REPLYDIR, token + ".done")
     exprf = os.path.join(REPLYDIR, token + ".scm")
+    if profile:
+        # kak-eval-capability catches internally and returns a string
+        inner = "(kak-eval-capability %s %s)" % (scheme_str(profile), scheme_str(expr))
+    else:
+        inner = ('(catch #t (lambda () %s)'
+                 ' (lambda (t i) (string-append "error: " (object->string t)'
+                 ' " " (object->string i))))') % expr
     program = (
-        '(let ((v (catch #t (lambda () %s)'
-        ' (lambda (t i) (string-append "error: " (object->string t) " " (object->string i))))))'
+        '(let ((v %s))'
         ' (call-with-output-file "%s" (lambda (p) (display v p)))'
         ' (call-with-output-file "%s" (lambda (p) (display "1" p))))'
-    ) % (expr, reply, done)
+    ) % (inner, reply, done)
     with open(exprf, "w") as f:
         f.write(program)
     kak_send('s7 %%{(load "%s")}' % exprf)
@@ -118,7 +133,8 @@ def handle(msg):
         respond(rid, {
             "protocolVersion": "2024-11-05",
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "kmacs-mcp", "version": "0.1"},
+            "serverInfo": {"name": "kmacs-mcp", "version": "0.1",
+                           "profile": PROFILE or "trusted"},
         })
     elif method == "notifications/initialized":
         pass  # notification, no reply
@@ -131,7 +147,7 @@ def handle(msg):
         try:
             if not _schemas_by_name:
                 load_schemas()
-            result = eval_capture(build_call(name, arguments))
+            result = eval_capture(build_call(name, arguments), profile=PROFILE)
             respond(rid, {"content": [{"type": "text", "text": result}]})
         except Exception as e:  # noqa: BLE001 — surface as MCP tool error
             respond(rid, {"content": [{"type": "text", "text": "error: %s" % e}],

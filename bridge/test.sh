@@ -64,6 +64,49 @@ for l in open('$tmp/out.jsonl'):
 ")
 assert "tools/call returns a result" "$S" "$sess"
 
+# ---- capability confinement: same bridge, bound to the readonly profile ----
+# a granted tool (kak_session) works; an ungranted one (kak_exec) is denied
+# and its side effect never happens.
+KMACS_PROFILE=readonly python3 "$here/kmacs-mcp.py" "$S" > "$tmp/ro.jsonl" 2>>"$tmp/err.log" <<EOF
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kak_session","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kak_exec","arguments":{"cmds":"echo -to-file $tmp/pwnfx -- should-not-happen"}}}
+EOF
+sleep 0.5
+
+# initialize advertises the bound profile
+prof=$(py "
+import json
+for l in open('$tmp/ro.jsonl'):
+    m=json.loads(l)
+    if m.get('id')==1: print(m['result']['serverInfo'].get('profile'))
+")
+assert "confined bridge advertises its profile" "readonly" "$prof"
+
+# granted tool still works under readonly. The capability boundary stringifies
+# results (object->string) so no live scheme object escapes the sandbox, so a
+# confined string result comes back in readable form (quoted).
+rosess=$(py "
+import json
+for l in open('$tmp/ro.jsonl'):
+    m=json.loads(l)
+    if m.get('id')==2: print(m['result']['content'][0]['text'])
+")
+assert "readonly bridge: granted tool works" "\"$S\"" "$rosess"
+
+# ungranted tool is denied AND its side effect did not occur
+rodeny=$(py "
+import json
+for l in open('$tmp/ro.jsonl'):
+    m=json.loads(l)
+    if m.get('id')==3:
+        t=m['result']['content'][0]['text']
+        print('denied' if 'capability-denied' in t else 'LEAKED:'+t)
+")
+assert "readonly bridge: ungranted tool denied" "denied" "$rodeny"
+assert "readonly bridge: denied tool had no side effect" "" "$(cat "$tmp/pwnfx" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"; sleep 0.3; kill "$kakpid" 2>/dev/null; wait "$kakpid" 2>/dev/null
 rm -rf "$tmp"
 echo

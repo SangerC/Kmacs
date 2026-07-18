@@ -34,14 +34,33 @@ returns the editor's generated schemas; `tools/call` drives the session.
   file guarded by a `.done` sentinel (so a poll never races a half-written
   reply), since `kak -p` is fire-and-forget.
 
-## Scope (v1)
+## Capability confinement (§4.6)
 
-The bridge drives the session as a trusted `kak -p` connection. Confining it
-to a capability profile (§4.6) means attaching as a *named client* and
-assigning it a profile (e.g. `readonly` or `editor`) — the enforcement
-mechanism exists (`kak-set-client-capability`); wiring the bridge through a
-named client attachment is the remaining step. A real reply channel (vs the
-temp-file round-trip) arrives with the §7.3 session-protocol work.
+Set `KMACS_PROFILE` to a capability profile and every tool call is evaluated
+in that profile's injected world:
+
+```sh
+KMACS_PROFILE=readonly KMACS_SESSION=mysession python3 bridge/kmacs-mcp.py
+```
+
+Under a profile the agent can call only that profile's granted primitives; an
+ungranted call (e.g. `kak_exec` under `readonly`) returns a structured
+`capability-denied` error and never executes — verified in `test.sh`, which
+also asserts the denied call's side effect does not occur. The confinement
+reuses the exact mechanism the extension language uses (`kak-eval-capability`,
+DESIGN §4.6a): the tool call runs sandboxed while the outer program that
+writes the reply stays trusted (a confined profile cannot open files). The
+capability boundary stringifies results (`object->string`) so no live scheme
+object escapes the sandbox — confined string results therefore come back in
+readable (quoted) form. `initialize` advertises the bound profile in
+`serverInfo.profile` (`"trusted"` when unset). Unset `KMACS_PROFILE` keeps the
+trusted-connection behavior.
+
+Note this confines *authority* (what the agent may do), which is the security
+half of §4.1's agent-as-client. Full *citizenship* — the agent attaching as a
+named, addressable client other clients can steer and see — is a further step,
+as is a real reply channel (vs the temp-file round-trip) with the §7.3
+session-protocol work.
 
 ## Test
 
