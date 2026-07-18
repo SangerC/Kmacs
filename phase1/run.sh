@@ -297,6 +297,25 @@ case "$gitout" in
 esac
 echo "kill!" | "$kak" -p "$S7name"; sleep 0.3; kill "$kakpid7" 2>/dev/null
 
+# 19. interactive git-status: stage the file under the cursor
+S8name="kmacs-p1h-$$"
+( cd "$gitrepo" && "$kak" -d -s "$S8name" ) & kakpid8=$!
+sleep 0.9
+( cd "$gitrepo" && "$kak" -c "$S8name" -ui dummy -e "rename-client gclient" ) >/dev/null 2>&1 & cpid8=$!
+sleep 0.7
+# open status, move cursor to the first entry line (header is 2 lines), stage it
+echo 'evaluate-commands -client gclient %{ git-status; execute-keys %{2j}; git-status-stage }' | "$kak" -p "$S8name"
+sleep 0.6
+echo 's7 %{(call-with-output-file "'"$tmp"'/gitstage" (lambda (p) (write (git-status-entries) p)))}' | "$kak" -p "$S8name"
+sleep 0.4
+stageout=$(cat "$tmp/gitstage" 2>/dev/null)
+# tracked.txt was " M" (unstaged); after staging it becomes "M " (staged)
+case "$stageout" in
+    *'"M " "tracked.txt"'*) echo "  ok: interactive git-status staged file under cursor" ;;
+    *) echo "  FAIL: git-status-stage: [$stageout]"; fails=$((fails + 1)) ;;
+esac
+echo "kill!" | "$kak" -p "$S8name"; sleep 0.3; kill "$cpid8" "$kakpid8" 2>/dev/null
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

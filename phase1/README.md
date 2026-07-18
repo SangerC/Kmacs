@@ -167,9 +167,18 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   `("??" "untracked.txt")` entries. Pure scheme over the FFI, core stays
   VCS-agnostic (git.kak precedent, DESIGN §9.5).
 
+- **Interactive `git-status`** (the Magit surface): the status buffer
+  installs a buffer-local keymap — `s` stage, `u` unstage, `g` refresh —
+  each acting on the file under the cursor. The cursor line maps back to
+  a `(code path)` entry via the stored render list, the action shells out
+  (`git add`/`git reset`), and the buffer re-renders. Verified against a
+  real repo: opening status, moving to an entry, and pressing-the-
+  equivalent of `s` flips `tracked.txt` from `" M"` (unstaged) to `"M "`
+  (staged). Real editor-state reads (`kak-selection-ranges`) driving real
+  side effects, all in scheme.
+
 ## Next
 
-Toward the Magit test proper: interactive `git-status` (stage/unstage
-keybindings on the status buffer), then structural syntax (tree-sitter
-as an in-process session service, §7.1/§8.2), and the agent tool bridge
-(MCP server exposing `kak-tool-schemas` over a connection).
+Structural syntax (tree-sitter as an in-process session service,
+§7.1/§8.2), and the agent tool bridge (an MCP server exposing
+`kak-tool-schemas` and driving a session over a connection).

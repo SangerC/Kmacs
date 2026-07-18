@@ -38,30 +38,73 @@
            (loop (+ i 1) (+ i 1) (if (> i start) (cons (substring s start i) acc) acc)))
           (else (loop (+ i 1) start acc)))))
 
-;; render a scratch buffer from text via a register (no execute-keys
-;; escaping headaches); needs a client context, so it runs for a client
-(define (kmacs--show-scratch client name text)
-  (kak-set-register "k" (list text))
-  (let ((pfx (if (equal? client "") "" (string-append "evaluate-commands -client " client " "))))
-    (kak-exec (string-append pfx "%{ edit -scratch " name
-                             "; execute-keys %{%\"kR} }"))))
+(define (git-status-text-from branch entries)
+  (string-append
+   "git status — branch: " branch "\n\n"
+   (if (null? entries)
+       "(working tree clean)\n"
+       (apply string-append
+              (map (lambda (e) (string-append "  " (car e) " " (cadr e) "\n"))
+                   entries)))))
 
 (define (git-status-text)
   "(git-status-text) a human-readable git status summary"
-  (let ((branch (git-current-branch))
-        (entries (git-status-entries)))
-    (string-append
-     "git status — branch: " branch "\n\n"
-     (if (null? entries)
-         "(working tree clean)\n"
-         (apply string-append
-                (map (lambda (e) (string-append "  " (car e) " " (cadr e) "\n"))
-                     entries))))))
+  (git-status-text-from (git-current-branch) (git-status-entries)))
 
-;; :git-status — Magit-style status buffer for the current client
-(kak-define-command "git-status"
+;; entries shown in the current *git-status* render, so a keybinding can map
+;; the cursor line back to a file. Two header lines precede the entries.
+(define kmacs--git-shown-entries ())
+(define kmacs--git-header-lines 2)
+
+;; render the status buffer for a client and install its Magit-style keymap.
+;; content goes through a register (no execute-keys escaping); map buffer
+;; binds keys only in this buffer.
+(define (kmacs--render-git-status client)
+  (let* ((branch (git-current-branch))
+         (entries (git-status-entries))
+         (text (git-status-text-from branch entries)))
+    (set! kmacs--git-shown-entries entries)
+    (kak-set-register "k" (list text))
+    (let ((pfx (if (equal? client "") "" (string-append "evaluate-commands -client " client " "))))
+      (kak-exec (string-append
+                 pfx "%{ edit -scratch *git-status*"
+                 "; execute-keys %{%\"kRgg}"
+                 "; map buffer normal s %{:git-status-stage<ret>}"
+                 "; map buffer normal u %{:git-status-unstage<ret>}"
+                 "; map buffer normal g %{:git-status-refresh<ret>} }")))))
+
+;; the (code path) entry under the cursor, or #f
+(define (kmacs--git-entry-at-cursor)
+  (let ((ranges (kak-selection-ranges)))
+    (and (pair? ranges)
+         (let ((idx (- (caddr (car ranges)) kmacs--git-header-lines)))
+           (and (>= idx 0) (< idx (length kmacs--git-shown-entries))
+                (list-ref kmacs--git-shown-entries idx))))))
+
+;; simple shell single-quote (v1: assumes no single-quote in paths)
+(define (kmacs--shq s) (string-append "'" s "'"))
+
+(kak-define-command "git-status-stage"
   (lambda ()
-    (kmacs--show-scratch (kak-current-client) "*git-status*" (git-status-text))))
+    (let ((entry (kmacs--git-entry-at-cursor)))
+      (when entry
+        (git-run (string-append "add -- " (kmacs--shq (cadr entry))))
+        (kmacs--render-git-status (kak-current-client))))))
+
+(kak-define-command "git-status-unstage"
+  (lambda ()
+    (let ((entry (kmacs--git-entry-at-cursor)))
+      (when entry
+        (git-run (string-append "reset -q HEAD -- " (kmacs--shq (cadr entry))))
+        (kmacs--render-git-status (kak-current-client))))))
+
+(kak-define-command "git-status-refresh"
+  (lambda () (kmacs--render-git-status (kak-current-client))))
+
+;; :git-status — Magit-style status buffer for the current client.
+;;   s stage · u unstage · g refresh
+(kak-define-command "git-status"
+  (lambda () (kmacs--render-git-status (kak-current-client))))
 
 ;; :git-blame-line <file> <line> — one-line blame, to the status line
 (kak-define-command "git-blame-line"
