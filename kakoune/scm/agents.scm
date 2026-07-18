@@ -129,16 +129,66 @@
           '("kak-agent-announce" "kak-agent-set" "kak-agent-field"
             "kak-agent-forget" "kak-agent-goto" "kak-agent-sync" "kak-agent-autosync"))
 
-;; the roster picker: view agents with status, jump to the selected one.
+;; blame-backed activity (DESIGN §8.4): the authored transaction log records
+;; who edited what; kak-author-stats aggregates it per author. The roster reads
+;; it so presence shows real work — how many edits an agent has committed and
+;; how recently — rather than only self-reported status. Recency is last-seq
+;; (the position of the author's newest transaction in the global log): a
+;; clock-free "who edited most recently" ordering. An agent's roster name is its
+;; author name, so the two line up.
+(define (kak-agent-activity name)
+  "(kak-agent-activity name) the agent's (tx-count delta-count last-seq) from the blame log, or #f if it has authored nothing"
+  (let loop ((s (kak-author-stats)))
+    (cond ((null? s) #f)
+          ((equal? (caar s) name) (cdar s))
+          (else (loop (cdr s))))))
+
+(kak-defsig "kak-agent-activity" "the agent's (tx-count delta-count last-seq) from the blame log, or #f" 'list #f
+  '("name" string "agent identity"))
+(kmacs--wrap-contract! "kak-agent-activity")
+
+;; the roster picker: view agents with status + blame activity, jump to the
+;; selected one. The most recently active agent (highest last-seq) sorts first,
+;; so the roster answers "who is working right now" at a glance.
+(define (kmacs--agent-blame-label name)
+  (let ((a (kak-agent-activity name)))
+    (if a
+        (string-append " " (number->string (car a)) " edits")
+        "")))
+
 (define (kmacs--agent-items client)
-  (map (lambda (entry)
-         (let* ((name (car entry))
-                (status (or (kak-agent-field name "status") "?"))
-                (profile (or (kak-agent-field name "profile") "trusted"))
-                (label (string-append name " [" status "] (" profile ")")))
-           (list label
-                 (let ((n name) (c client)) (lambda () (kak-agent-goto n c))))))
-       (kak-agents)))
+  (let ((entries (kak-agents)))
+    (map (lambda (entry)
+           (let* ((name (car entry))
+                  (status (or (kak-agent-field name "status") "?"))
+                  (profile (or (kak-agent-field name "profile") "trusted"))
+                  (label (string-append name " [" status "] (" profile ")"
+                                        (kmacs--agent-blame-label name))))
+             (list label
+                   (let ((n name) (c client)) (lambda () (kak-agent-goto n c))))))
+         ;; most recently active first (by blame last-seq; unedited agents last)
+         (kmacs--sort-by-recency entries))))
+
+;; stable sort of roster entries by blame recency (last-seq), descending; agents
+;; that have authored nothing keep announce order at the end. s7 here has no
+;; stable sort helper, so this is a tiny insertion sort (rosters are small).
+(define (kmacs--recency name)
+  (let ((a (kak-agent-activity name))) (if a (caddr a) 0)))
+
+(define (kmacs--sort-by-recency entries)
+  ;; out stays fully ordered after each insertion, so no final reverse
+  (let loop ((in entries) (out ()))
+    (if (null? in)
+        out
+        (loop (cdr in) (kmacs--insert-by-recency (car in) out)))))
+
+(define (kmacs--insert-by-recency e out)
+  ;; out is already sorted descending; find e's slot (higher recency first)
+  (let ((r (kmacs--recency (car e))))
+    (let loop ((before ()) (after out))
+      (if (or (null? after) (> r (kmacs--recency (caar after))))
+          (append (reverse before) (list e) after)
+          (loop (cons (car after) before) (cdr after))))))
 
 (define (kak-agent-roster client)
   "(kak-agent-roster client) present the agent roster picker to client"

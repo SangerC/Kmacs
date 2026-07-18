@@ -411,21 +411,70 @@ s7_pointer kak_apply_changeset(s7_scheme* sc, s7_pointer args)
 }
 
 // (kak-transactions since-version) -> the authored log for the current buffer
-// with result version > since: (author base result ((type sl sc el ec)...)).
-// The didChange stream and the authorship/undo trail, in one place.
+// with result version > since: (author base result changeset ((type sl sc el
+// ec)...)), oldest first. The didChange stream and the authorship/undo trail,
+// in one place.
+//
+// COMPLETE, not just API edits: authored transactions (kak-apply-transaction
+// et al.) cover the version spans they created, but a human typing at the
+// keyboard also advances the buffer version without touching this log. Rather
+// than fire a hook on every keystroke, we DERIVE those edits — any version span
+// between since and now not claimed by an authored transaction is unattributed
+// input, recovered from the buffer's own native change stream (which retains
+// every change) and labelled "interactive". The result is a gapless log where
+// no edit is missing whatever its source, and it cannot double-count because
+// the interactive spans are exactly the log's complement (DESIGN §4.3 — the
+// authored log doubles as the didChange stream).
+//
+// Note: a file-backed buffer records its initial load as the change at version
+// 0->1, so querying from since=0 yields that load as the first "interactive"
+// span (from the empty buffer, loading content IS the first change). Agents and
+// journals track from a known baseline version, where this does not arise.
 s7_pointer kak_transactions(s7_scheme* sc, s7_pointer args)
 {
     if (not s7_is_integer(s7_car(args)))
         return s7_wrong_type_arg_error(sc, "kak-transactions", 1, s7_car(args), "an integer");
     KAK_PRIMITIVE_BEGIN
         size_t since = (size_t)s7_integer(s7_car(args));
-        StringView name = current_context(sc).buffer().name();
-        s7_pointer res = s7_nil(sc);
-        auto& log = tx_log();
-        for (auto it = log.rbegin(); it != log.rend(); ++it)
+        Buffer& buffer = current_context(sc).buffer();
+        StringView name = buffer.name();
+        size_t now = buffer.timestamp();
+
+        // authored transactions for this buffer touching (since, now], sorted
+        // by base — their [base, result) intervals partition the version line;
+        // whatever they leave uncovered is interactive input
+        std::vector<const Transaction*> authored;
+        for (auto& tx : tx_log())
+            if (tx.buffer == name and tx.result > since)
+                authored.push_back(&tx);
+        std::sort(authored.begin(), authored.end(),
+                  [](const Transaction* a, const Transaction* b) { return a->base < b->base; });
+
+        auto interactive_deltas = [&](size_t a, size_t b) {
+            Vector<TxDelta> d;
+            auto all = buffer.changes_since(a);       // [a, now)
+            for (size_t i = 0; i < b - a and i < all.size(); ++i) // truncate to [a, b)
+                d.push_back({all[i].type == Buffer::Change::Insert, all[i].begin, all[i].end});
+            return d;
+        };
+
+        // collect every row (C++ data) before touching s7, oldest first
+        struct Row { String author; size_t base, result; String changeset; Vector<TxDelta> deltas; };
+        std::vector<Row> rows;
+        size_t cursor = since;
+        for (auto* tx : authored)
         {
-            if (it->buffer != name or it->result <= since)
-                continue;
+            if (tx->base > cursor)  // an interactive gap precedes this transaction
+                rows.push_back({"interactive", cursor, tx->base, "", interactive_deltas(cursor, tx->base)});
+            rows.push_back({tx->author, tx->base, tx->result, tx->changeset, tx->deltas});
+            cursor = tx->result;
+        }
+        if (cursor < now)           // trailing interactive input after the last transaction
+            rows.push_back({"interactive", cursor, now, "", interactive_deltas(cursor, now)});
+
+        s7_pointer res = s7_nil(sc);
+        for (auto it = rows.rbegin(); it != rows.rend(); ++it)
+        {
             s7_pointer dl = s7_nil(sc);
             for (auto d = it->deltas.rbegin(); d != it->deltas.rend(); ++d)
                 dl = s7_cons(sc, s7_list(sc, 5,
@@ -441,6 +490,48 @@ s7_pointer kak_transactions(s7_scheme* sc, s7_pointer args)
                 make_str(sc, it->changeset),
                 dl), res);
         }
+        return res;
+    KAK_PRIMITIVE_END
+}
+
+// (kak-author-stats) -> ((author tx-count delta-count last-seq)...), the blame
+// summary aggregated across every buffer's authored log (DESIGN §8.4). tx-count
+// is how many transactions the author committed, delta-count the total changes
+// they touched, and last-seq the 1-based position of their most recent
+// transaction in the global log — a clock-free recency signal (higher = more
+// recently active). This is the presence layer's activity source: the roster
+// reads it to show who is actually editing, backed by the change record rather
+// than self-reported status. Interactive edits are not in tx_log (they are
+// derived per-buffer on demand), so this reflects authored/API activity —
+// exactly the "who is an agent doing work" question the roster asks.
+s7_pointer kak_author_stats(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        (void)args;
+        struct Stat { size_t tx = 0, deltas = 0, last_seq = 0; };
+        std::vector<std::pair<String, Stat>> stats; // insertion-ordered, small N
+        auto& log = tx_log();
+        for (size_t i = 0; i < log.size(); ++i)
+        {
+            auto& tx = log[i];
+            auto found = std::find_if(stats.begin(), stats.end(),
+                                      [&](auto& s) { return s.first == tx.author; });
+            if (found == stats.end())
+            {
+                stats.push_back({tx.author, Stat{}});
+                found = stats.end() - 1;
+            }
+            found->second.tx += 1;
+            found->second.deltas += tx.deltas.size();
+            found->second.last_seq = i + 1;
+        }
+        s7_pointer res = s7_nil(sc);
+        for (auto it = stats.rbegin(); it != stats.rend(); ++it)
+            res = s7_cons(sc, s7_list(sc, 4,
+                make_str(sc, it->first),
+                s7_make_integer(sc, (s7_int)it->second.tx),
+                s7_make_integer(sc, (s7_int)it->second.deltas),
+                s7_make_integer(sc, (s7_int)it->second.last_seq)), res);
         return res;
     KAK_PRIMITIVE_END
 }
@@ -1835,8 +1926,9 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-apply-changeset" "apply an atomic multi-buffer changeset (DESIGN §9.2, the cross-repo-rename payoff): entries is a list of (buffer-name base-version edits); every base version is validated before anything is applied, so one stale part rejects the whole changeset with nothing changed. Returns a list of (buffer-name new-version)" 'list #f
   '("author" string "who is making the changeset")
   '("entries" list "list of (buffer-name base-version edits); buffers must be open"))
-(kak-defsig "kak-transactions" "authored change log for the current buffer since a version: (author base result changeset deltas); the didChange stream and the authorship trail" 'list #f
+(kak-defsig "kak-transactions" "complete change log for the current buffer since a version: (author base result changeset deltas), oldest first; authored transactions plus derived 'interactive spans for keyboard edits, so no edit is missing whatever its source (the didChange stream and authorship trail)" 'list #f
   '("since-version" integer "return transactions whose result version exceeds this"))
+(kak-defsig "kak-author-stats" "per-author blame summary across every buffer: (author tx-count delta-count last-seq); last-seq is the clock-free recency of the author's most recent transaction in the global log" 'list #f)
 (kak-defsig "kak-show-location" "make a client display a file at a line, centered" 'boolean #f
   '("client" string "target client name")
   '("file" string "file path to display")
@@ -1937,7 +2029,7 @@ constexpr const char* bootstrap = R"scm(
             "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
             "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
             "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
-            "kak-ts-set-highlighting" "kak-transactions"))
+            "kak-ts-set-highlighting" "kak-transactions" "kak-author-stats"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -1947,7 +2039,7 @@ constexpr const char* bootstrap = R"scm(
     "kak-workspace-id" "kak-workspace-roots" "kak-workspace-meta-get"
     "kak-workspace-meta-keys" "kak-root-of"
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-node-at"
-    "kak-buffer-version" "kak-transactions"))
+    "kak-buffer-version" "kak-transactions" "kak-author-stats"))
 (kak-defcap "editor"
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-set-register" "kak-replace-selections"
@@ -1956,7 +2048,7 @@ constexpr const char* bootstrap = R"scm(
     "kak-root-of"
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
     "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
-    "kak-buffer-version" "kak-transactions" "kak-apply-transaction"
+    "kak-buffer-version" "kak-transactions" "kak-author-stats" "kak-apply-transaction"
     "kak-rebase-transaction" "kak-apply-changeset"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
@@ -2011,6 +2103,8 @@ s7_scheme* scheme_instance()
                "(kak-apply-changeset author entries) atomic multi-buffer edit; all-or-nothing across buffers");
         define("kak-transactions", kak_transactions, 1, 0,
                "(kak-transactions since-version) authored change log for the current buffer since a version");
+        define("kak-author-stats", kak_author_stats, 0, 0,
+               "(kak-author-stats) per-author blame summary (tx-count delta-count last-seq) across every buffer");
         define("kmacs--register-command", kmacs_register_command, 1, 0,
                "(kmacs--register-command name) internal: C half of kak-define-command");
         define("kak-spawn-stream", kak_spawn_stream, 1, 0,

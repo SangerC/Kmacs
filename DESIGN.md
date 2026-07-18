@@ -505,9 +505,21 @@ changed, and an exception mid-apply rolls back the buffers already touched
 undo groups into a changeset rather than one cross-buffer undo unit — but the
 atomicity guarantee agents need for multi-file refactors holds, and every part
 is logged under one shared changeset id (the log tuple is now `(author base
-result changeset deltas)`). The one remaining piece is hooking kakoune's own
-interactive edits into the log (edits through this API are logged; raw
-keystrokes are not yet).
+result changeset deltas)`).
+
+*Also delivered: a complete log — interactive edits included.* The authored log
+is no longer only API edits. Kakoune version-stamps every buffer change whatever
+its source, so rather than fire a hook on every keystroke, `(kak-transactions
+since-version)` **derives** the non-transaction edits: any version span not
+claimed by an authored transaction is recovered from the buffer's native change
+stream and labelled `interactive`, producing a gapless log (each authored span's
+`result` is the next span's `base`) that cannot double-count because the
+interactive spans are exactly the log's complement. The `didChange` stream and
+§7.5 journal now miss no edit — human keystrokes, the multicursor primitive, and
+authored transactions all appear, each carrying its author. `(kak-author-stats)`
+aggregates the log per author, and the §4.1 roster reads it to show who is
+actually working, backed by the change record rather than self-reported status
+(§8.4).
 
 ### 4.4 Proposal states, not just edits
 
@@ -1094,6 +1106,17 @@ text objects — while per-cell work executes in core/library code, and any
 scheme hook on the render path carries a time budget with demotion to
 async on overrun. Side benefit: per-plugin/per-agent latency blame, which
 the capability model can act on.
+
+*Delivered, first form (phase 1): blame.* The authored transaction log (§4.3)
+is the blame substrate — every recorded change carries its author, and once
+interactive edits are folded in the log covers all activity.
+`(kak-author-stats)` aggregates it per author across every buffer:
+`(author tx-count delta-count last-seq)`. `last-seq` (the author's most recent
+position in the global log) is a clock-free recency signal — s7 here has no wall
+clock, so ordering by log position stands in for wall-time latency until a clock
+primitive is warranted. The §4.1 roster consumes it directly: presence is
+ordered and annotated by real edit activity, not self-report. Time-based latency
+(and the render-path hook budget with async demotion) remain future work.
 
 ### 8.5 The wire's answer to chattiness: ship code, push deltas
 

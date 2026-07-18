@@ -637,7 +637,11 @@ s7 %{(call-with-output-file \"$tmp/tx-apply\" (lambda (p)
            (list (list 0 0 0 5 \"AAA\") (list 2 0 2 5 \"GGG\"))) p)))}
 s7 %{(call-with-output-file \"$tmp/tx-text\" (lambda (p) (display (kak-buffer-text) p)))}
 s7 %{(call-with-output-file \"$tmp/tx-log\" (lambda (p)
-  (let ((tx (car (kak-transactions 0)))) (write (list (car tx) (length (list-ref tx 4))) p))))}
+  (let loop ((l (kak-transactions 0)))
+    (cond ((null? l) (write '(none) p))
+          ((equal? (caar l) \"claude\")
+           (write (list (caar l) (length (list-ref (car l) 4))) p))
+          (else (loop (cdr l)))))))}
 s7 %{(begin
   (define stale (kak-buffer-version))
   (kak-apply-transaction \"agentA\" stale (list (list 1 0 1 4 \"BBB\")))
@@ -726,6 +730,61 @@ sleep 0.3
 assert_eq "stale changeset rejected" "REJECTED" "$(cat "$tmp/cs-bad" 2>/dev/null)"
 assert_eq "rejected changeset left buffer A untouched (valid part not applied)" \
     "frontend NEW" "$(cat "$tmp/cs-a2" 2>/dev/null | tr -d '\n')"
+
+# 30. interactive-edit folding (§4.3): the authored log is COMPLETE, not just
+# API edits. A change made outside the transaction API (here the multicursor
+# primitive, which — like a raw keystroke — never touches tx_log) is DERIVED
+# from the buffer's native change stream and surfaces as an "interactive" span,
+# so the didChange stream misses no edit. Authored and interactive spans
+# interleave gaplessly (each result == the next base).
+printf 'one\ntwo\nthree\n' > "$tmp/iv.txt"
+printf '%s\n' "edit $tmp/iv.txt
+s7 %{(begin
+  (define base (kak-buffer-version))                                   ;; post-load baseline
+  (kak-apply-transaction \"claude\" base (list (list 0 0 0 3 \"AAA\"))) ;; authored
+  (kak-replace-selections (list \"zz\"))                               ;; NOT via the tx API
+  (kak-apply-transaction \"claude\" (kak-buffer-version) (list (list 1 0 1 3 \"BBB\")))
+  (call-with-output-file \"$tmp/iv-rows\" (lambda (p)
+    (write (map (lambda (tx) (list (car tx) (cadr tx) (caddr tx)))
+                (kak-transactions base)) p))))}" | "$kak" -p "$S"
+sleep 0.5
+# authored, then an interactive (multicursor) span, then authored — gapless
+assert_eq "interactive edit folded into the log between authored transactions" \
+    '(("claude" 1 3) ("interactive" 3 5) ("claude" 5 7))' \
+    "$(cat "$tmp/iv-rows" 2>/dev/null)"
+
+# 31. per-agent blame in the roster (§8.4): the authored log is the presence
+# layer's activity source. kak-author-stats aggregates it per author, and the
+# roster sorts agents by that recency so "who is working right now" is answered
+# from the change record, not self-reported status.
+printf '%s\n' "edit $tmp/iv.txt
+s7 %{(begin
+  (kak-agent-announce \"scout\" (list (cons \"status\" \"idle\")))
+  (kak-agent-announce \"worker\" (list (cons \"status\" \"working\")))
+  ;; worker authors an edit last -> most recent -> sorts first in the roster
+  (kak-apply-transaction \"scout\" (kak-buffer-version) (list (list 0 0 0 3 \"S\")))
+  (kak-apply-transaction \"worker\" (kak-buffer-version) (list (list 0 0 0 1 \"W\")))
+  (call-with-output-file \"$tmp/blame\" (lambda (p)
+    (write (map (lambda (s) (list (car s) (cadr s))) (kak-author-stats)) p)))
+  (call-with-output-file \"$tmp/roster\" (lambda (p)
+    (write (map (lambda (it) (car it)) (kmacs--agent-items \"\")) p))))}" | "$kak" -p "$S"
+sleep 0.5
+# each author's transaction count is aggregated from the log
+blame=$(cat "$tmp/blame" 2>/dev/null)
+case "$blame" in
+  *'("scout" 1)'*) case "$blame" in *'("worker" 1)'*) echo "  ok: per-author blame aggregated ($blame)";; *) echo "  FAIL: blame missing worker: $blame"; fails=$((fails+1));; esac;;
+  *) echo "  FAIL: blame missing scout: $blame"; fails=$((fails+1));;
+esac
+# roster labels carry edit counts and worker (most recent) sorts before scout
+roster=$(cat "$tmp/roster" 2>/dev/null)
+case "$roster" in
+  \(\"worker*scout*) echo "  ok: roster sorts by blame recency, most recent first ($roster)";;
+  *) echo "  FAIL: roster recency order wrong: $roster"; fails=$((fails+1));;
+esac
+case "$roster" in
+  *"1 edits"*) echo "  ok: roster label carries blame edit count";;
+  *) echo "  FAIL: roster label missing edit count: $roster"; fails=$((fails+1));;
+esac
 
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3

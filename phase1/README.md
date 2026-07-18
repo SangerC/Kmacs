@@ -367,10 +367,45 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   left untouched. Kakoune's undo is per-buffer, so this composes buffer-level
   undo groups into a changeset rather than one cross-buffer undo unit.
 
+- **Interactive edits folded into the authored log** (`scheme.cc`, DESIGN
+  §4.3): the authored log is now **complete**, not just API edits. Kakoune
+  version-stamps every buffer change whatever its source, but only
+  transaction-API edits were recorded with an author; a human typing (or any
+  non-transaction edit, e.g. the multicursor primitive) advanced the version
+  invisibly. Rather than fire a hook on every keystroke, `kak-transactions`
+  now **derives** those edits: any version span between `since` and now not
+  claimed by an authored transaction is recovered from the buffer's own native
+  change stream (which retains every change) and labelled `interactive`. The
+  result is a gapless log — every authored span's `result` is the next span's
+  `base` — that cannot double-count, because the interactive spans are exactly
+  the log's complement. The didChange stream and §7.5 journal now miss no edit.
+  (Querying from `since=0` surfaces the initial file load as the first
+  interactive span, since from the empty buffer loading content *is* a change;
+  agents track from a known baseline where this doesn't arise.) Verified
+  (phase1 test 30): an edit made outside the transaction API appears as an
+  `interactive` span interleaved gaplessly between two authored transactions.
+
+- **Per-agent blame in the roster** (`kak-author-stats`, `agents.scm`, DESIGN
+  §8.4): the now-complete authored log is the presence layer's activity source.
+  `(kak-author-stats)` aggregates it per author across every buffer —
+  `(author tx-count delta-count last-seq)`, where `last-seq` is the position of
+  the author's most recent transaction in the global log, a clock-free recency
+  signal (s7 here has no wall clock). The roster picker reads it: each agent's
+  label carries its edit count, and agents sort by recency so **"who is working
+  right now" is answered from the change record, not self-reported status**.
+  Presence is backed by what agents actually did. Verified (phase1 test 31):
+  blame aggregated per author, the roster labelled with edit counts and ordered
+  most-recently-active first.
+
 ## Next
 
-An O(edit-size) incremental reparse refinement that consumes the transaction
-deltas directly (skipping the prefix/suffix scan); hooking kakoune's own
-interactive edits into the transaction log (API edits are logged, raw
-keystrokes are not yet); and per-agent latency in the roster from the §8.4
-blame hook.
+The transaction/journal and presence stories are complete. One documented
+micro-optimization remains open by choice: an O(edit-size) incremental reparse
+that consumes the transaction deltas directly instead of the current
+prefix/suffix diff. It is **deliberately deferred** — the prefix/suffix
+approach derives the tree-sitter edit from old-vs-new text, which makes it
+correct for *any* edit source and impossible to corrupt subtree reuse with a
+bad edit descriptor; consuming raw deltas would trade that robustness for a
+constant-factor win on already-fast, already-incremental code. The refinement
+is worth doing only if profiling on very large buffers shows the prefix/suffix
+scan to be a real cost, which it is not today.

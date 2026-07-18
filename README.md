@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts ~60 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts ~65 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -70,8 +70,11 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   hits agents worst — or **rebases** it, forward-mapping its coordinates
   through the intervening changes (true conflicts still rejected). Multi-buffer
   edits land as an all-or-nothing **changeset** (`kak-apply-changeset`) — the
-  cross-repo-rename payoff. The authored change log doubles as the `didChange`
-  stream and a journal substrate.
+  cross-repo-rename payoff. The change log is **complete** — interactive
+  keystrokes are folded in alongside authored edits (derived from the buffer's
+  native change stream, no per-keystroke hook), so it doubles as a gapless
+  `didChange` stream and journal substrate, and `kak-author-stats` reads it as
+  per-agent blame that the roster surfaces as live "who's working" presence.
 - **Transport-agnostic reply channel** (§7.3) — the session replies to a
   client over a real socket stream (unix path or `host:port`), no polling, no
   temp-file race; the same primitive serves a remote / SSH-tunneled session.
