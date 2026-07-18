@@ -157,9 +157,19 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   right session. One extension, entirely in the extension language,
   exercising the registry + picker + window provider together.
 
+- **`git.scm`** (the Magit test, first form): `kak-capture` (new core
+  primitive — synchronous shell capture, user-action band, never the hot
+  path) underpins `git-current-branch`, `git-status-entries` (parsed
+  `--porcelain`), `git-status-text`, and commands `git-status` (a
+  Magit-style scratch buffer, filled via a register to sidestep
+  execute-keys escaping) and `git-blame-line`. Verified against a real
+  temp repo: correct branch and parsed `( " M" "tracked.txt")` /
+  `("??" "untracked.txt")` entries. Pure scheme over the FFI, core stays
+  VCS-agnostic (git.kak precedent, DESIGN §9.5).
+
 ## Next
 
-Toward the Magit test proper: `git.scm` (status/diff/blame over the
-FFI), then structural syntax (tree-sitter as an in-process session
-service, §7.1/§8.2), and the agent tool bridge (MCP server exposing
-`kak-tool-schemas` over a connection).
+Toward the Magit test proper: interactive `git-status` (stage/unstage
+keybindings on the status buffer), then structural syntax (tree-sitter
+as an in-process session service, §7.1/§8.2), and the agent tool bridge
+(MCP server exposing `kak-tool-schemas` over a connection).

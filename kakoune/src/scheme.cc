@@ -215,6 +215,8 @@ s7_pointer kak_workspace_sessions(s7_scheme* sc, s7_pointer args)
         s7_pointer res = s7_nil(sc);
         for (auto& name : list_files(session_directory()))
         {
+            if (name.empty() or name.back() == '/')
+                continue; // directory (e.g. shared-regs), not a session socket
             if (name.length() > 6 and StringView{name}.substr(name.length() - 6) == ".kmacs")
                 continue; // registry file, not a socket
             String info_path = format("{}/{}.kmacs", session_directory(), name);
@@ -252,6 +254,27 @@ s7_pointer kak_file_exists(s7_scheme* sc, s7_pointer args)
         return s7_wrong_type_arg_error(sc, "kak-file-exists", 1, s7_car(args), "a string");
     KAK_PRIMITIVE_BEGIN
         return s7_make_boolean(sc, file_exists(s7_string(s7_car(args))));
+    KAK_PRIMITIVE_END
+}
+
+// synchronous shell capture: run cmd, return stdout as a string. Blocking
+// is acceptable here — this is the user-action band (git status, format),
+// never the hot path (§8.3, which uses kak-stream-lines instead).
+s7_pointer kak_capture(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-capture", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        FILE* p = popen(s7_string(s7_car(args)), "r");
+        if (not p)
+            return kak_error(sc, "kak-capture: popen failed");
+        String out;
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, p)) > 0)
+            out += StringView{buf, (ByteCount)(int)n};
+        pclose(p);
+        return make_str(sc, out);
     KAK_PRIMITIVE_END
 }
 
@@ -847,6 +870,8 @@ constexpr const char* bootstrap = R"scm(
   '("path" string "directory path"))
 (kak-defsig "kak-file-exists" "whether a file or directory exists at path" 'boolean #f
   '("path" string "path to test"))
+(kak-defsig "kak-capture" "run a shell command, return its stdout (blocking; user-action band)" 'string #f
+  '("cmd" string "shell command"))
 (kak-defsig "kak-workspace-id" "workspace identity; defaults to the session name" 'string #f)
 (kak-defsig "kak-workspace-set-id" "set the workspace identity" 'boolean #f
   '("id" string "workspace identity"))
@@ -881,7 +906,7 @@ constexpr const char* bootstrap = R"scm(
             "kak-spawn-stream" "kak-define-command" "kak-on-hook" "kak-stream-lines"
             "kak-workspace-announce" "kak-register" "kak-set-register" "kak-mkdir"
             "kak-workspace-set-id" "kak-workspace-add-root" "kak-workspace-meta-set"
-            "kak-workspace-meta-get" "kak-root-of" "kak-file-exists"
+            "kak-workspace-meta-get" "kak-root-of" "kak-file-exists" "kak-capture"
             "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
             "kak-client-capability"))
 
@@ -955,6 +980,8 @@ s7_scheme* scheme_instance()
                "(kak-mkdir path) create a directory (and parents); idempotent");
         define("kak-file-exists", kak_file_exists, 1, 0,
                "(kak-file-exists path) whether a file or directory exists at path");
+        define("kak-capture", kak_capture, 1, 0,
+               "(kak-capture cmd) run a shell command, return its stdout (blocking; user-action band)");
         define("kak-session", kak_session_name, 0, 0, "(kak-session) this session's name");
         define("kak-current-client", kak_current_client, 0, 0,
                "(kak-current-client) name of the client in the current context, or \"\"");

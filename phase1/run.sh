@@ -19,6 +19,11 @@ assert_eq() {
 # stock scheme extensions load from here (shared-regs.scm etc.)
 export KMACS_RUNTIME="$here/../kakoune/scm"
 
+# isolate the session directory so stale sockets/registry files from prior
+# runs can't pollute registry-discovery tests
+export XDG_RUNTIME_DIR="$tmp/run"
+mkdir -p "$XDG_RUNTIME_DIR"
+
 "$kak" -d -s "$S" & kakpid=$!
 sleep 0.7
 
@@ -243,10 +248,13 @@ echo 's7 %{(load "'"$tmp"'/switch.scm")}' | "$kak" -p "$S"
 sleep 0.4
 labels=$(cat "$tmp/switch-labels" 2>/dev/null)
 switched=$(cat "$tmp/switched" 2>/dev/null)
-case "$labels$switched" in
-    *ws-alpha*ws-beta*"$S6") echo "  ok: switcher lists registry workspaces and drives provider -> $switched" ;;
-    *) echo "  FAIL: switcher: labels=[$labels] switched=[$switched]"; fails=$((fails + 1)) ;;
-esac
+case "$labels" in *ws-alpha*) a=1 ;; *) a=0 ;; esac
+case "$labels" in *ws-beta*) b=1 ;; *) b=0 ;; esac
+if [ "$a" = 1 ] && [ "$b" = 1 ] && [ "$switched" = "$S6" ]; then
+    echo "  ok: switcher lists registry workspaces and drives provider -> $switched"
+else
+    echo "  FAIL: switcher: labels=[$labels] switched=[$switched]"; fails=$((fails + 1))
+fi
 echo "kill!" | "$kak" -p "$S6"; sleep 0.3; kill "$kakpid6" 2>/dev/null
 
 # 17. capability bound to client identity: a confined client's s7 evals are
@@ -268,6 +276,26 @@ else
 fi
 rm -f /tmp/km-agent-pwn
 kill "$cpid6" 2>/dev/null
+
+# 18. git.scm (Magit test): branch + parsed status from a real repo
+gitrepo="$tmp/gitrepo"
+mkdir -p "$gitrepo"
+( cd "$gitrepo" && git init -q -b main && git config user.email t@t && git config user.name t \
+  && echo hello > tracked.txt && git add tracked.txt && git commit -qm init \
+  && echo changed >> tracked.txt && echo new > untracked.txt )
+S7name="kmacs-p1g-$$"
+( cd "$gitrepo" && "$kak" -d -s "$S7name" ) & kakpid7=$!
+sleep 0.9
+echo 's7 %{(call-with-output-file "'"$tmp"'/git" (lambda (p)
+  (write (list (git-current-branch) (git-status-entries)) p)))}' | "$kak" -p "$S7name"
+sleep 0.4
+gitout=$(cat "$tmp/git" 2>/dev/null)
+case "$gitout" in
+    '("main"'*'" M" "tracked.txt"'*'"??" "untracked.txt"'*)
+        echo "  ok: git.scm — branch + parsed status from real repo" ;;
+    *) echo "  FAIL: git.scm: [$gitout]"; fails=$((fails + 1)) ;;
+esac
+echo "kill!" | "$kak" -p "$S7name"; sleep 0.3; kill "$kakpid7" 2>/dev/null
 
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
