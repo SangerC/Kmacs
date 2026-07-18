@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""kmacs MCP bridge — exposes a kmacs session's FFI to an agent harness.
+
+Speaks MCP (JSON-RPC 2.0 over stdio) to a harness on one side and drives a
+kmacs session via `kak -p` on the other. The tool list is the schema
+projection the editor generates from its own FFI signatures
+(`kak-tool-schemas`) — DESIGN §4.2, one API surface for both the extension
+language and models. This is Tier B: an out-of-process consumer in any
+language, here Python.
+
+Mechanics:
+  - `kak -p` is fire-and-forget, so results come back through a temp file the
+    editor writes and the bridge reads.
+  - Scheme to evaluate is written to a file and `load`ed, so no kak %{} or
+    shell quoting can be broken by the payload.
+
+v1 scope: the bridge drives the session as a trusted p-connection.
+Confining it to a capability profile (§4.6) means attaching as a named
+client and assigning it a profile — noted as future work.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+SESSION = os.environ.get("KMACS_SESSION") or (sys.argv[1] if len(sys.argv) > 1 else None)
+KAK = os.environ.get("KAK", "kak")
+REPLYDIR = tempfile.mkdtemp(prefix="kmacs-mcp-")
+
+_schemas_by_name = {}  # mcp tool name -> schema dict
+
+
+def kak_send(cmds: str) -> None:
+    subprocess.run([KAK, "-p", SESSION], input=cmds.encode(), check=False)
+
+
+def scheme_str(s: str) -> str:
+    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def eval_capture(expr: str, timeout: float = 5.0) -> str:
+    """Evaluate a scheme expression in the session, return its displayed result.
+
+    The reply file is written and closed before a separate `.done` sentinel is
+    created, so polling on the sentinel never races a half-written reply. Errors
+    are captured into the reply rather than hanging.
+    """
+    token = uuid.uuid4().hex
+    reply = os.path.join(REPLYDIR, token + ".out")
+    done = os.path.join(REPLYDIR, token + ".done")
+    exprf = os.path.join(REPLYDIR, token + ".scm")
+    program = (
+        '(let ((v (catch #t (lambda () %s)'
+        ' (lambda (t i) (string-append "error: " (object->string t) " " (object->string i))))))'
+        ' (call-with-output-file "%s" (lambda (p) (display v p)))'
+        ' (call-with-output-file "%s" (lambda (p) (display "1" p))))'
+    ) % (expr, reply, done)
+    with open(exprf, "w") as f:
+        f.write(program)
+    kak_send('s7 %%{(load "%s")}' % exprf)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if os.path.exists(done):
+            with open(reply) as f:
+                return f.read()
+        time.sleep(0.02)
+    raise TimeoutError("no reply for: " + expr)
+
+
+def load_schemas():
+    global _schemas_by_name
+    tools = json.loads(eval_capture("(kak-tool-schemas)"))
+    _schemas_by_name = {t["name"]: t for t in tools}
+    return tools
+
+
+def build_call(name: str, arguments: dict) -> str:
+    """Translate an MCP tool call into a scheme expression."""
+    schema = _schemas_by_name[name]
+    fn = name.replace("_", "-")
+    props = schema["inputSchema"]["properties"]
+    order = schema["inputSchema"].get("required", list(props.keys()))
+    args = []
+    for pname in order:
+        val = arguments.get(pname)
+        typ = props[pname].get("type", "string")
+        if typ == "integer":
+            args.append(str(int(val)))
+        elif typ == "boolean":
+            args.append("#t" if val else "#f")
+        elif typ == "array":
+            args.append("(list " + " ".join(scheme_str(x) for x in (val or [])) + ")")
+        else:
+            args.append(scheme_str(val))
+    return "(" + " ".join([fn] + args) + ")"
+
+
+# ---- JSON-RPC / MCP loop -------------------------------------------------
+
+def respond(rid, result):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}) + "\n")
+    sys.stdout.flush()
+
+
+def respond_error(rid, code, message):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid,
+                                 "error": {"code": code, "message": message}}) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg):
+    method = msg.get("method")
+    rid = msg.get("id")
+    if method == "initialize":
+        respond(rid, {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "kmacs-mcp", "version": "0.1"},
+        })
+    elif method == "notifications/initialized":
+        pass  # notification, no reply
+    elif method == "tools/list":
+        respond(rid, {"tools": load_schemas()})
+    elif method == "tools/call":
+        params = msg.get("params", {})
+        name = params.get("name")
+        arguments = params.get("arguments", {})
+        try:
+            if not _schemas_by_name:
+                load_schemas()
+            result = eval_capture(build_call(name, arguments))
+            respond(rid, {"content": [{"type": "text", "text": result}]})
+        except Exception as e:  # noqa: BLE001 — surface as MCP tool error
+            respond(rid, {"content": [{"type": "text", "text": "error: %s" % e}],
+                          "isError": True})
+    elif rid is not None:
+        respond_error(rid, -32601, "method not found: %s" % method)
+
+
+def main():
+    if not SESSION:
+        sys.stderr.write("usage: KMACS_SESSION=<name> kmacs-mcp.py  (or pass session as arg1)\n")
+        return 2
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            handle(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

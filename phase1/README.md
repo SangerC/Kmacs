@@ -177,8 +177,18 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   (staged). Real editor-state reads (`kak-selection-ranges`) driving real
   side effects, all in scheme.
 
+- **The MCP bridge** (`../bridge/kmacs-mcp.py`, DESIGN §4.2 closed on the
+  agent side): an out-of-process MCP server (Tier B, Python) that serves
+  the editor's generated `kak-tool-schemas` as MCP tools and translates
+  `tools/call` into scheme evaluated in the session. Verified end to end
+  by an MCP-client test driving the real JSON-RPC handshake — a tool call
+  writing a file proves an agent harness can drive the editor through the
+  generated schema surface with no hand-written glue. Details and v1
+  scope in `../bridge/README.md`.
+
 ## Next
 
 Structural syntax (tree-sitter as an in-process session service,
-§7.1/§8.2), and the agent tool bridge (an MCP server exposing
-`kak-tool-schemas` and driving a session over a connection).
+§7.1/§8.2); binding the bridge to a capability-scoped named client;
+and a real session reply channel (§7.3) to replace the temp-file
+round-trip.
