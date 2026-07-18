@@ -32,6 +32,7 @@ import uuid
 SESSION = os.environ.get("KMACS_SESSION") or (sys.argv[1] if len(sys.argv) > 1 else None)
 KAK = os.environ.get("KAK", "kak")
 PROFILE = os.environ.get("KMACS_PROFILE")  # None = trusted; else confine tool calls
+AGENT = os.environ.get("KMACS_AGENT") or ("mcp-" + (SESSION or "agent"))
 REPLYDIR = tempfile.mkdtemp(prefix="kmacs-mcp-")
 
 _schemas_by_name = {}  # mcp tool name -> schema dict
@@ -43,6 +44,22 @@ def kak_send(cmds: str) -> None:
 
 def scheme_str(s: str) -> str:
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def announce(status: str, tool: str = None) -> None:
+    """Publish this agent's presence/status to the session roster (agents.scm).
+
+    Announcement is trusted bridge infrastructure — not wrapped in a capability
+    profile — so a confined agent still becomes visible and steerable without
+    needing kak-agent-* granted. Fire-and-forget; the roster is best-effort.
+    The values are controlled (agent name, profile, status, tool name), so a
+    simple `s7 %{...}` cannot be broken by untrusted payload.
+    """
+    info = '(list (cons "profile" %s) (cons "status" %s))' % (
+        scheme_str(PROFILE or "trusted"), scheme_str(status))
+    kak_send("s7 %%{(kak-agent-announce %s %s)}" % (scheme_str(AGENT), info))
+    if tool:
+        kak_send('s7 %%{(kak-agent-set %s "tool" %s)}' % (scheme_str(AGENT), scheme_str(tool)))
 
 
 def eval_capture(expr: str, timeout: float = 5.0, profile: str = None) -> str:
@@ -130,11 +147,12 @@ def handle(msg):
     method = msg.get("method")
     rid = msg.get("id")
     if method == "initialize":
+        announce("idle")  # become a visible citizen of the session roster
         respond(rid, {
             "protocolVersion": "2024-11-05",
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "kmacs-mcp", "version": "0.1",
-                           "profile": PROFILE or "trusted"},
+                           "profile": PROFILE or "trusted", "agent": AGENT},
         })
     elif method == "notifications/initialized":
         pass  # notification, no reply
@@ -147,11 +165,14 @@ def handle(msg):
         try:
             if not _schemas_by_name:
                 load_schemas()
+            announce("working", tool=name)
             result = eval_capture(build_call(name, arguments), profile=PROFILE)
             respond(rid, {"content": [{"type": "text", "text": result}]})
         except Exception as e:  # noqa: BLE001 — surface as MCP tool error
             respond(rid, {"content": [{"type": "text", "text": "error: %s" % e}],
                           "isError": True})
+        finally:
+            announce("idle")
     elif rid is not None:
         respond_error(rid, -32601, "method not found: %s" % method)
 
@@ -160,14 +181,17 @@ def main():
     if not SESSION:
         sys.stderr.write("usage: KMACS_SESSION=<name> kmacs-mcp.py  (or pass session as arg1)\n")
         return 2
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            handle(json.loads(line))
-        except json.JSONDecodeError:
-            continue
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                handle(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    finally:
+        kak_send("s7 %%{(kak-agent-forget %s)}" % scheme_str(AGENT))  # leave the roster
     return 0
 
 

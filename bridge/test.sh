@@ -25,6 +25,7 @@ python3 "$here/kmacs-mcp.py" "$S" > "$tmp/out.jsonl" 2>"$tmp/err.log" <<EOF
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kak_exec","arguments":{"cmds":"echo -to-file $tmp/toolfx -- driven-by-agent"}}}
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kak_session","arguments":{}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kak_agents","arguments":{}}}
 EOF
 sleep 0.5
 
@@ -63,6 +64,18 @@ for l in open('$tmp/out.jsonl'):
     if m.get('id')==4: print(m['result']['content'][0]['text'])
 ")
 assert "tools/call returns a result" "$S" "$sess"
+
+# the bridge announced itself into the session roster (agents.scm), so it is a
+# visible, addressable citizen — its own kak_agents tool call sees it.
+roster=$(py "
+import json
+for l in open('$tmp/out.jsonl'):
+    m=json.loads(l)
+    if m.get('id')==5:
+        t=m['result']['content'][0]['text']
+        print('present' if 'mcp-$S' in t else 'absent:'+t)
+")
+assert "bridge announces itself as a session citizen" "present" "$roster"
 
 # ---- capability confinement: same bridge, bound to the readonly profile ----
 # a granted tool (kak_session) works; an ungranted one (kak_exec) is denied

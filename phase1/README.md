@@ -260,8 +260,26 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   on the confused-deputy fix (§4.6a) — a confined bridge is only as safe as
   the sandbox it runs in.
 
+- **The agent roster** (`scm/agents.scm`, DESIGN §4.1 — agents as citizens):
+  agents announce identity and status into in-memory session state (one
+  server, one s7 instance, one roster shared by every client and -p
+  connection — no files, unlike the cross-session workspace registry).
+  `kak-agent-announce`/`-set`/`-get`/`-field`/`-agents`/`-forget` maintain the
+  roster; `kak-agent-goto` steers a client to an agent's announced
+  buffer:line (the human jumping *to* an agent — the inverse of
+  `kak-show-location`); `:kmacs-agents` is the roster picker. Pure scheme over
+  existing primitives, per §5. The **MCP bridge announces itself**: on
+  `initialize` it joins the roster, flips to `working` (with the tool name)
+  around each call and back to `idle`, and leaves on exit — so a confined
+  agent is not just bounded but *visible and steerable* (the bridge does the
+  announcing as trusted infrastructure, so nothing need be granted to the
+  sandbox). Verified: roster visible across connections, a client steered to
+  an agent's location, forget removes it (phase1 test 25), and the bridge
+  appearing in its own `kak_agents` result (bridge test).
+
 ## Next
 
-Full agent-as-client citizenship (a named, addressable client other clients
-can steer); incremental reparse once the §4.3 transaction/delta layer exists;
-and a real session reply channel (§7.3) to replace the temp-file round-trip.
+Incremental reparse once the §4.3 transaction/delta layer exists; a real
+session reply channel (§7.3) to replace the temp-file round-trip; and richer
+roster presence (live cursor/selection publishing, per-agent latency from the
+§8.4 blame hook).

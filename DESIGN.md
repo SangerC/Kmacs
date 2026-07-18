@@ -433,6 +433,24 @@ your client directly) and **follow** (agent moves its own visible
 selections; an extension mirrors its location into your client on
 demand).
 
+*Delivered, first form (phase 1): presence + steering.* Two halves of
+agent-as-client are now real. **Authority**: the MCP bridge can be bound to
+a capability profile (`KMACS_PROFILE`), so a tool call runs in that
+profile's injected world and an ungranted call is denied — the security
+half, resting on the §4.6a confused-deputy fix. **Presence**: an agent
+roster (`scm/agents.scm`, pure scheme over the FFI per §5) lets agents
+announce identity and status into in-memory session state, shared by every
+client and `-p` connection; `kak-agent-goto` steers a client to an agent's
+announced location (the human jumping *to* an agent, inverse of
+`kak-show-location`), and `:kmacs-agents` is the roster picker. The bridge
+announces itself on `initialize`, flips `working`/`idle` around each tool
+call, and leaves on exit — so a confined agent is also visible and
+steerable. What remains for full citizenship is a genuine kakoune *client*
+connection for the headless agent (so it appears in native client lists and
+takes `evaluate-commands -client` directly) and live cursor/selection
+publishing for the "follow" mode; the roster is the presence layer beneath
+both.
+
 ### 4.2 One API surface, two consumers
 
 The FFI designed for the extension language **is** the tool schema for models.

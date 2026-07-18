@@ -470,6 +470,35 @@ case "$(cat "$tmp/scm-dog" 2>/dev/null)" in
     *) echo "  FAIL: dogfood query: [$(cat "$tmp/scm-dog" 2>/dev/null | head -c 120)]"; fails=$((fails + 1)) ;;
 esac
 
+# 25. agent roster (§4.1 agents-as-citizens): agents announce presence/status
+# into in-memory session state, visible across connections; a human client can
+# steer to an agent's announced location. Announce on one -p connection, read
+# from another (shared server state), then jump a client to the agent.
+printf 'int main(void) { return 0; }\n' > "$tmp/agentbuf.c"
+printf '%s\n' 's7 %{(begin
+  (kak-agent-announce "claude-a" (list (cons "profile" "editor") (cons "status" "working")))
+  (kak-agent-set "claude-a" "buffer" "'"$tmp"'/agentbuf.c")
+  (kak-agent-set "claude-a" "line" "1")
+  (kak-agent-announce "claude-b" (list (cons "profile" "readonly") (cons "status" "idle"))))}' | "$kak" -p "$S"
+sleep 0.3
+echo 's7 %{(call-with-output-file "'"$tmp"'/roster" (lambda (p) (write (list (map car (kak-agents)) (kak-agent-field "claude-a" "status") (kak-agent-field "claude-b" "profile")) p)))}' | "$kak" -p "$S"
+sleep 0.3
+assert_eq "agent roster visible across connections" \
+    '(("claude-a" "claude-b") "working" "readonly")' "$(cat "$tmp/roster" 2>/dev/null)"
+# steer a human client to claude-a's announced location
+"$kak" -c "$S" -ui dummy -e "rename-client obs; edit! $tmp/otherbuf" >/dev/null 2>&1 & cpidA=$!
+sleep 0.7
+echo 's7 %{(kak-agent-goto "claude-a" "obs")}' | "$kak" -p "$S"
+sleep 0.4
+echo 'evaluate-commands -client obs %{ echo -to-file '"$tmp"'/agentsteer -- %val{bufname} }' | "$kak" -p "$S"
+sleep 0.3
+assert_eq "human steers to agent's announced location" "$tmp/agentbuf.c" "$(cat "$tmp/agentsteer" 2>/dev/null)"
+# forget drops it from the roster
+echo 's7 %{(begin (kak-agent-forget "claude-b") (call-with-output-file "'"$tmp"'/roster2" (lambda (p) (write (map car (kak-agents)) p))))}' | "$kak" -p "$S"
+sleep 0.3
+assert_eq "agent-forget drops it from the roster" '("claude-a")' "$(cat "$tmp/roster2" 2>/dev/null)"
+kill "$cpidA" 2>/dev/null
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null
