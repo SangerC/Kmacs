@@ -88,6 +88,21 @@
       (kak-agent-set name "line" (number->string (+ 1 (caddr (car ranges)))))))
   #t)
 
+;; continuous follow: keep the roster location live without polling. Called in
+;; the agent client's own context, this installs a window-scoped NormalIdle
+;; hook so the agent republishes its cursor whenever it goes idle — the
+;; presence layer becomes real-time, and any human who then jumps (kak-agent-
+;; goto / :kmacs-agents) lands on where the agent actually is.
+(kak-define-command "kmacs-agent-sync-cmd"
+  (lambda (name) (kak-agent-sync name)))
+
+(define (kak-agent-autosync name)
+  "(kak-agent-autosync name) auto-publish the current client's cursor to the roster on every idle"
+  (kak-exec (string-append
+             "hook -group kmacs-agent-sync window NormalIdle .* %{ kmacs-agent-sync-cmd " name " }"))
+  (kak-agent-sync name) ; publish once immediately
+  #t)
+
 (kak-defsig "kak-agent-announce" "register or replace an agent's presence in the session roster" 'boolean #f
   '("name" string "agent identity")
   '("info" list "presence alist of (key . value) string pairs"))
@@ -108,9 +123,11 @@
   '("client" string "client to steer"))
 (kak-defsig "kak-agent-sync" "publish the current context's buffer:cursor as the agent's roster location" 'boolean #f
   '("name" string "agent identity"))
+(kak-defsig "kak-agent-autosync" "auto-publish the current client's cursor to the roster on every idle (continuous follow)" 'boolean #f
+  '("name" string "agent identity"))
 (for-each kmacs--wrap-contract!
           '("kak-agent-announce" "kak-agent-set" "kak-agent-field"
-            "kak-agent-forget" "kak-agent-goto" "kak-agent-sync"))
+            "kak-agent-forget" "kak-agent-goto" "kak-agent-sync" "kak-agent-autosync"))
 
 ;; the roster picker: view agents with status, jump to the selected one.
 (define (kmacs--agent-items client)

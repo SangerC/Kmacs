@@ -221,6 +221,9 @@ def handle(msg):
     if method == "initialize":
         if ATTACH:
             attach_client()      # become a genuine kakoune client
+            # keep the roster location live from the agent client's own context
+            kak_send('evaluate-commands -client %s %%{ s7 %%{(kak-agent-autosync %s)} }'
+                     % (AGENT, scheme_str(AGENT)))
         announce("idle")         # become a visible citizen of the session roster
         respond(rid, {
             "protocolVersion": "2024-11-05",

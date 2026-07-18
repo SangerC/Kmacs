@@ -347,9 +347,17 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   a conflict, leaving no trace. Operational transformation in first form, on
   the transaction delta log.
 
+- **Continuous follow** (`agents.scm`, DESIGN §4.1): `kak-agent-autosync`
+  installs a window-scoped `NormalIdle` hook so the agent republishes its
+  cursor to the roster on every idle — presence is real-time, not
+  manually-refreshed, so a human jumping to an agent lands where it actually
+  is. The bridge installs it automatically when attached as a client
+  (`KMACS_CLIENT=1`). Verified (phase1 test 26b): moving the agent's cursor
+  updates its roster location on idle with no explicit sync call.
+
 ## Next
 
 An O(edit-size) incremental reparse refinement that consumes the transaction
-deltas directly (skipping the prefix/suffix scan); cross-file transaction
-atomicity; continuous follow (a NormalIdle hook auto-syncing the agent's
-cursor); and per-agent latency in the roster from the §8.4 blame hook.
+deltas directly (skipping the prefix/suffix scan); cross-file (workspace-
+scoped) transaction atomicity for the §6 cross-repo-rename payoff; and
+per-agent latency in the roster from the §8.4 blame hook.

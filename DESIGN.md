@@ -460,9 +460,11 @@ is *also* confined — the two properties compose. Both §4.1 modes now exist:
 **jump** (`kak-show-location`, an agent driving a human) and **follow**
 (`kak-agent-sync` publishes the agent's live buffer:cursor from its own
 context into the roster; `kak-agent-goto` mirrors it into a human's client).
-Continuous follow (a `NormalIdle` hook auto-syncing) is a small increment on
-top; the primitive is proven. The last remaining piece is transport, not
-model: a real reply channel (§7.3) to replace the temp-file round-trip.
+Follow is now **continuous**: `kak-agent-autosync` installs a window-scoped
+`NormalIdle` hook so the agent republishes its cursor on every idle — the
+roster location tracks the agent in real time, so a human jumping to it lands
+where the agent actually is. The bridge installs it automatically when
+attached as a client.
 
 ### 4.2 One API surface, two consumers
 

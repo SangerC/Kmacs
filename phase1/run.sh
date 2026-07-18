@@ -578,6 +578,26 @@ sleep 0.3
 assert_eq "human follows to the agent's live location" "$tmp/code.txt 15" "$(cat "$tmp/followed" 2>/dev/null)"
 kill "$agpid" "$wpid" 2>/dev/null
 
+# 26b. continuous follow: kak-agent-autosync installs a window-scoped NormalIdle
+# hook so the agent republishes its cursor on every idle — the roster location
+# stays live with no manual sync. Move the agent's cursor and confirm the
+# roster updates on its own.
+seq 1 40 | sed 's/^/ln-/' > "$tmp/auto.txt"  # fresh buffer (no inherited cursor)
+"$kak" -c "$S" -ui dummy -e "rename-client claude-y; edit $tmp/auto.txt" >/dev/null 2>&1 & aypid=$!
+sleep 0.7
+echo 'evaluate-commands -client claude-y %{ s7 %{(kak-agent-autosync "claude-y")} }' | "$kak" -p "$S"
+sleep 0.3
+echo 's7 %{(call-with-output-file "'"$tmp"'/auto1" (lambda (p) (write (kak-agent-field "claude-y" "line") p)))}' | "$kak" -p "$S"
+sleep 0.2
+# move the cursor with NO manual sync; the idle hook must auto-publish
+echo 'evaluate-commands -client claude-y %{ execute-keys 22g }' | "$kak" -p "$S"
+sleep 0.6
+echo 's7 %{(call-with-output-file "'"$tmp"'/auto2" (lambda (p) (write (kak-agent-field "claude-y" "line") p)))}' | "$kak" -p "$S"
+sleep 0.3
+assert_eq "autosync publishes initial location" '"1"' "$(cat "$tmp/auto1" 2>/dev/null)"
+assert_eq "autosync republishes cursor on idle (no manual sync)" '"22"' "$(cat "$tmp/auto2" 2>/dev/null)"
+kill "$aypid" 2>/dev/null
+
 # 27. the session reply channel (§7.3): the editor replies to a client over a
 # real stream via kak-reply-send. A python listener on a unix socket gets a
 # large payload back (proving streaming, not a one-shot write), with no
