@@ -48,6 +48,14 @@ deps := $(addprefix ., $(sources:.cc=$(suffix).d))
 objects += .s7$(suffix).o
 LIBS += -lm -ldl
 
+# vendored tree-sitter: in-process structural-syntax library service (DESIGN
+# §7.1/§8.2). Pure C with no loop — same build shape as s7. The runtime
+# amalgamation (lib.c) and the C grammar are each one C object; the C++ tree
+# reaches api.h via CPPFLAGS. Built without wasm (no wasmtime dependency).
+ts_dir := tree-sitter
+objects += .ts-lib$(suffix).o .ts-c$(suffix).o
+CPPFLAGS += -I$(ts_dir)/lib/include
+
 ifeq ($(static),yes)
     LDFLAGS += -static -pthread
 endif
@@ -109,6 +117,15 @@ kak$(suffix) : $(objects) .version.o
 
 .s7$(suffix).o: s7.c s7.h
 	$(CC) -O2 -g -DWITH_C_LOADER=0 -c -o $@ s7.c
+
+# gnu11 (not c11): tree-sitter's unicode.h uses glibc endian macros
+# (le16toh/be16toh) and POSIX fdopen, which strict c11 hides behind
+# feature-test macros. gnu11 exposes them; clang accepts it too (macOS CI).
+.ts-lib$(suffix).o: $(ts_dir)/lib/src/lib.c
+	$(CC) -O2 -g -std=gnu11 -I$(ts_dir)/lib/src -I$(ts_dir)/lib/include -c -o $@ $<
+
+.ts-c$(suffix).o: $(ts_dir)/grammars/c/parser.c
+	$(CC) -O2 -g -std=gnu11 -I$(ts_dir)/grammars/c -c -o $@ $<
 
 .version.o: .version.cc
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c -o $@ $<
