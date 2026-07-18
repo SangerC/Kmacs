@@ -153,6 +153,125 @@ s7_pointer kak_option(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+// ---- transactional edits with authorship (DESIGN §4.3, §8.1) --------------
+// Kakoune already version-stamps buffers (timestamp() = change count) and
+// records structured deltas (changes_since). This layer adds what agents
+// need on top: an authored, atomic edit that carries the BASE VERSION it was
+// computed against — the core rejects it if the buffer moved on (§8.1, the
+// staleness race that hits agents worst) — recorded in a queryable log that
+// doubles as the didChange source (§4.3) and the §7.5 journal substrate.
+
+struct TxDelta { bool insert; BufferCoord begin; BufferCoord end; };
+struct Transaction
+{
+    String buffer;
+    String author;
+    size_t base;    // buffer version the edit was computed against
+    size_t result;  // buffer version after applying
+    Vector<TxDelta> deltas;
+};
+
+// session-level, heap-allocated and never destroyed (the streams() pattern);
+// this is the write-ahead log §7.5 journals and §7.4 replays from
+std::vector<Transaction>& tx_log()
+{
+    static auto* v = new std::vector<Transaction>;
+    return *v;
+}
+
+s7_pointer kak_buffer_version(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        return s7_make_integer(sc, (s7_int)current_context(sc).buffer().timestamp());
+    KAK_PRIMITIVE_END
+}
+
+// (kak-apply-transaction author base-version edits) -> new version, or a
+// structured 'stale error if base-version is an integer and no longer matches
+// the buffer (optimistic concurrency; #f base skips the check). edits is a
+// list of (start-line start-col end-line end-col text), 0-based, end
+// exclusive; applied bottom-up as one undoable group, logged with author.
+s7_pointer kak_apply_transaction(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-apply-transaction", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        Context& context = current_context(sc);
+        Buffer& buffer = context.buffer();
+        s7_pointer base = s7_cadr(args);
+        if (s7_is_integer(base) and (size_t)s7_integer(base) != buffer.timestamp())
+            return kak_error(sc, format("stale: base version {} != current {}",
+                                        s7_integer(base), buffer.timestamp()));
+
+        struct Edit { BufferCoord begin; BufferCoord end; String text; };
+        Vector<Edit> edits;
+        for (s7_pointer p = s7_caddr(args); s7_is_pair(p); p = s7_cdr(p))
+        {
+            s7_pointer e = s7_car(p);
+            if (not (s7_is_pair(e) and s7_list_length(sc, e) == 5))
+                return kak_error(sc, "kak-apply-transaction: each edit is (sl sc el ec text)");
+            BufferCoord begin{(int)s7_integer(s7_list_ref(sc, e, 0)),
+                              (int)s7_integer(s7_list_ref(sc, e, 1))};
+            BufferCoord end{(int)s7_integer(s7_list_ref(sc, e, 2)),
+                            (int)s7_integer(s7_list_ref(sc, e, 3))};
+            s7_pointer t = s7_list_ref(sc, e, 4);
+            if (not s7_is_string(t))
+                return s7_wrong_type_arg_error(sc, "kak-apply-transaction", 3, t, "text string in edit");
+            edits.push_back({buffer.clamp(begin), buffer.clamp(end), String{s7_string(t)}});
+        }
+        // apply bottom-up so an earlier edit never shifts a later one's coords
+        std::sort(edits.begin(), edits.end(),
+                  [](const Edit& a, const Edit& b) { return b.begin < a.begin; });
+
+        size_t before = buffer.timestamp();
+        {
+            ScopedEdition edition{context};
+            for (auto& e : edits)
+                buffer.replace(e.begin, e.end, e.text);
+        }
+        Vector<TxDelta> deltas;
+        for (auto& c : buffer.changes_since(before))
+            deltas.push_back({c.type == Buffer::Change::Insert, c.begin, c.end});
+        tx_log().push_back({buffer.name(), String{s7_string(s7_car(args))},
+                            before, buffer.timestamp(), std::move(deltas)});
+        return s7_make_integer(sc, (s7_int)buffer.timestamp());
+    KAK_PRIMITIVE_END
+}
+
+// (kak-transactions since-version) -> the authored log for the current buffer
+// with result version > since: (author base result ((type sl sc el ec)...)).
+// The didChange stream and the authorship/undo trail, in one place.
+s7_pointer kak_transactions(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_integer(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-transactions", 1, s7_car(args), "an integer");
+    KAK_PRIMITIVE_BEGIN
+        size_t since = (size_t)s7_integer(s7_car(args));
+        StringView name = current_context(sc).buffer().name();
+        s7_pointer res = s7_nil(sc);
+        auto& log = tx_log();
+        for (auto it = log.rbegin(); it != log.rend(); ++it)
+        {
+            if (it->buffer != name or it->result <= since)
+                continue;
+            s7_pointer dl = s7_nil(sc);
+            for (auto d = it->deltas.rbegin(); d != it->deltas.rend(); ++d)
+                dl = s7_cons(sc, s7_list(sc, 5,
+                    make_str(sc, d->insert ? "insert" : "erase"),
+                    s7_make_integer(sc, (int)d->begin.line),
+                    s7_make_integer(sc, (int)d->begin.column),
+                    s7_make_integer(sc, (int)d->end.line),
+                    s7_make_integer(sc, (int)d->end.column)), dl);
+            res = s7_cons(sc, s7_list(sc, 4,
+                make_str(sc, it->author),
+                s7_make_integer(sc, (s7_int)it->base),
+                s7_make_integer(sc, (s7_int)it->result),
+                dl), res);
+        }
+        return res;
+    KAK_PRIMITIVE_END
+}
+
 String call_scheme_str(s7_scheme* sc, const char* fn, s7_pointer arglist, Context& context);
 
 s7_pointer kak_register_get(s7_scheme* sc, s7_pointer args)
@@ -1480,6 +1599,13 @@ constexpr const char* bootstrap = R"scm(
   '("strings" list-of-string "one replacement per selection"))
 (kak-defsig "kak-option" "option value as string" 'string #f
   '("name" string "option name"))
+(kak-defsig "kak-buffer-version" "current buffer version stamp; read it alongside content, pass it back as an edit's base-version (DESIGN §8.1)" 'integer #f)
+(kak-defsig "kak-apply-transaction" "apply an authored, atomic edit that carries the base version it was computed against; the core rejects it (stale error) if the buffer has moved on. edits are (start-line start-col end-line end-col text), 0-based, end exclusive. Returns the new buffer version" 'integer #f
+  '("author" string "who is making the edit (this agent, that plugin)")
+  '("base-version" integer "the buffer version the edit was computed against")
+  '("edits" list "list of (start-line start-col end-line end-col text)"))
+(kak-defsig "kak-transactions" "authored change log for the current buffer since a version: (author base result deltas); the didChange stream and the authorship trail" 'list #f
+  '("since-version" integer "return transactions whose result version exceeds this"))
 (kak-defsig "kak-show-location" "make a client display a file at a line, centered" 'boolean #f
   '("client" string "target client name")
   '("file" string "file path to display")
@@ -1580,7 +1706,7 @@ constexpr const char* bootstrap = R"scm(
             "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
             "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
             "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
-            "kak-ts-set-highlighting"))
+            "kak-ts-set-highlighting" "kak-transactions"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -1589,7 +1715,8 @@ constexpr const char* bootstrap = R"scm(
     "kak-option" "kak-register" "kak-doc" "kak-signatures" "kak-session"
     "kak-workspace-id" "kak-workspace-roots" "kak-workspace-meta-get"
     "kak-workspace-meta-keys" "kak-root-of"
-    "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-node-at"))
+    "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-node-at"
+    "kak-buffer-version" "kak-transactions"))
 (kak-defcap "editor"
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-set-register" "kak-replace-selections"
@@ -1597,7 +1724,8 @@ constexpr const char* bootstrap = R"scm(
     "kak-workspace-roots" "kak-workspace-meta-get" "kak-workspace-meta-keys"
     "kak-root-of"
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
-    "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"))
+    "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
+    "kak-buffer-version" "kak-transactions" "kak-apply-transaction"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)
@@ -1641,6 +1769,12 @@ s7_scheme* scheme_instance()
         define("kak-replace-selections", kak_replace_selections, 1, 0,
                "(kak-replace-selections strings) replace each selection with the matching string");
         define("kak-option", kak_option, 1, 0, "(kak-option name) option value as string");
+        define("kak-buffer-version", kak_buffer_version, 0, 0,
+               "(kak-buffer-version) current buffer version stamp (for optimistic concurrency)");
+        define("kak-apply-transaction", kak_apply_transaction, 3, 0,
+               "(kak-apply-transaction author base-version edits) authored atomic edit; rejects if stale");
+        define("kak-transactions", kak_transactions, 1, 0,
+               "(kak-transactions since-version) authored change log for the current buffer since a version");
         define("kmacs--register-command", kmacs_register_command, 1, 0,
                "(kmacs--register-command name) internal: C half of kak-define-command");
         define("kak-spawn-stream", kak_spawn_stream, 1, 0,

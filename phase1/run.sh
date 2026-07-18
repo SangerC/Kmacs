@@ -555,6 +555,44 @@ PY
 )
 assert_eq "reply channel streams a large payload over a socket" "ok" "$reply_check"
 
+# 28. transactional edits with authorship + optimistic concurrency (§4.3/§8.1):
+# an authored atomic multi-edit advances the version and is logged with its
+# deltas; a second edit computed against a now-stale base version is rejected,
+# the core protecting agents from the read-reason-edit staleness race. All in
+# one connection so the operations share the tx.txt buffer context.
+printf 'alpha\nbeta\ngamma\n' > "$tmp/tx.txt"
+printf '%s\n' "edit $tmp/tx.txt
+s7 %{(call-with-output-file \"$tmp/tx-v0\" (lambda (p) (write (kak-buffer-version) p)))}
+s7 %{(call-with-output-file \"$tmp/tx-apply\" (lambda (p)
+  (write (kak-apply-transaction \"claude\" (kak-buffer-version)
+           (list (list 0 0 0 5 \"AAA\") (list 2 0 2 5 \"GGG\"))) p)))}
+s7 %{(call-with-output-file \"$tmp/tx-text\" (lambda (p) (display (kak-buffer-text) p)))}
+s7 %{(call-with-output-file \"$tmp/tx-log\" (lambda (p)
+  (let ((tx (car (kak-transactions 0)))) (write (list (car tx) (length (cadddr tx))) p))))}
+s7 %{(begin
+  (define stale (kak-buffer-version))
+  (kak-apply-transaction \"agentA\" stale (list (list 1 0 1 4 \"BBB\")))
+  (call-with-output-file \"$tmp/tx-reject\" (lambda (p)
+    (display (catch #t
+      (lambda () (kak-apply-transaction \"agentB\" stale (list (list 0 0 0 3 \"Z\"))) \"APPLIED\")
+      (lambda (t i) \"REJECTED\")) p)))
+  (call-with-output-file \"$tmp/tx-final\" (lambda (p) (display (kak-buffer-text) p))))}
+" | "$kak" -p "$S"
+sleep 0.6
+# multi-edit applied atomically (both ends changed, middle intact)
+assert_eq "authored atomic multi-edit applied" "$(printf 'AAA\nbeta\nGGG\n')" "$(cat "$tmp/tx-text" 2>/dev/null)"
+# version advanced past v0 (each replace = erase+insert)
+v0=$(cat "$tmp/tx-v0" 2>/dev/null); vn=$(cat "$tmp/tx-apply" 2>/dev/null)
+if [ -n "$v0" ] && [ -n "$vn" ] && [ "$vn" -gt "$v0" ]; then
+    echo "  ok: buffer version advanced $v0 -> $vn"
+else echo "  FAIL: version: v0=$v0 vn=$vn"; fails=$((fails + 1)); fi
+# logged with author and its deltas (2 edits x erase+insert = 4 deltas)
+assert_eq "transaction logged with author and deltas" '("claude" 4)' "$(cat "$tmp/tx-log" 2>/dev/null)"
+# the staleness race: agentB's edit against a now-stale base version is rejected
+assert_eq "stale-base edit rejected (agent staleness race)" "REJECTED" "$(cat "$tmp/tx-reject" 2>/dev/null)"
+# agentA's edit landed; agentB's rejected edit left no trace
+assert_eq "rejected edit had no effect" "$(printf 'AAA\nBBB\nGGG\n')" "$(cat "$tmp/tx-final" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

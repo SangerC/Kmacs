@@ -482,6 +482,20 @@ agents need; authorship metadata is what makes agent edits reviewable and
 selectively revertible. Retrofitting authorship into an undo system is
 miserable; adding it on day 1 is a struct field.
 
+*Delivered, first form (phase 1).* Kakoune already version-stamps buffers
+(`timestamp()` = change count) and records structured deltas
+(`changes_since`) — the delta substrate this design assumed. The transaction
+layer adds what agents need on top: `(kak-apply-transaction author
+base-version edits)` applies a list of range edits as **one undoable group**
+tagged with its **author**, and `(kak-transactions since-version)` returns
+the authored log for a buffer — `(author base result deltas)` — which is
+simultaneously the authorship/undo trail, the `didChange` stream for §7.1,
+and the write-ahead journal for §7.5. All three primitives project to MCP,
+so an agent edits through the same versioned, authored, atomic path a plugin
+does (§4.2). The remaining pieces are cross-*file* atomicity (the log is
+per-buffer today) and hooking kakoune's own interactive edits into the same
+log (edits made through this API are logged; raw keystrokes are not yet).
+
 ### 4.4 Proposal states, not just edits
 
 The winning interaction pattern is "agent proposes, human accepts" — ghost
@@ -999,6 +1013,16 @@ not per-client: **reads are version-stamped, and edit application carries
 the base version — the core rejects or rebases stale applications**
 (optimistic concurrency on the transaction log; §4.4 buffer forks are the
 escape hatch for large proposals). Amends §4.3.
+
+*Delivered (phase 1): reject.* `(kak-buffer-version)` is the stamp an agent
+reads alongside content and passes back as an edit's `base-version`;
+`(kak-apply-transaction …)` rejects with a structured `stale` error when the
+buffer has moved on. Verified: agent A and agent B read the same version;
+A's edit lands and bumps the version; B's edit against the now-stale base is
+rejected, leaving no trace, and only A's transaction is logged. **Rebase**
+(replaying B's edit onto the new version instead of rejecting) is the natural
+next increment on top of the delta log; reject is the safe default and the
+property that actually protects agents today.
 
 ### 8.2 Session services come in two flavors (footgun)
 

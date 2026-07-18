@@ -304,8 +304,26 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   27), and the whole bridge suite now runs over this channel — including the
   large generated-schema fetch.
 
+- **Transactional edits with authorship + optimistic concurrency**
+  (`scheme.cc`, DESIGN §4.3/§8.1): kakoune already version-stamps buffers and
+  records deltas; this adds what agents need on top. `(kak-buffer-version)` is
+  the stamp read alongside content; `(kak-apply-transaction author
+  base-version edits)` applies range edits `(sl sc el ec text)` as one
+  undoable group tagged with its author, and **rejects with a `stale` error
+  if the buffer moved past `base-version`** — the §8.1 read-reason-edit race
+  that hits agents worst, fixed in core. `(kak-transactions since-version)`
+  returns the authored log `(author base result deltas)` — the authorship
+  trail, the `didChange` stream (unblocking incremental tree-sitter, §7.1),
+  and the §7.5 journal substrate in one. All three project to MCP, so agents
+  edit through the same versioned/authored/atomic path plugins do. Verified
+  (phase1 test 28): an authored atomic multi-edit advances the version and
+  logs its deltas; a concurrent edit against a now-stale base is rejected and
+  leaves no trace.
+
 ## Next
 
-Incremental reparse once the §4.3 transaction/delta layer exists; continuous
-follow (a NormalIdle hook auto-syncing the agent's cursor); and per-agent
-latency in the roster from the §8.4 blame hook.
+Incremental tree-sitter reparse consuming the transaction deltas (now
+unblocked, §7.1); rebase (replay a stale edit onto the new version instead of
+rejecting, §8.1); cross-file transaction atomicity; continuous follow (a
+NormalIdle hook auto-syncing the agent's cursor); and per-agent latency in the
+roster from the §8.4 blame hook.
