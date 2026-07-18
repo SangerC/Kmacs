@@ -9,6 +9,7 @@
 #include "exception.hh"
 #include "face_registry.hh"
 #include "file.hh"
+#include "highlighter.hh"
 #include "remote.hh"
 #include "option_manager.hh"
 #include "parameters_parser.hh"
@@ -598,6 +599,226 @@ s7_pointer kak_ts_children(s7_scheme* sc, s7_pointer args)
         sels = std::move(out);
         sels.merge_overlapping();
         return s7_make_integer(sc, (int)sels.size());
+    KAK_PRIMITIVE_END
+}
+
+// ---- tree-sitter highlighting: the render-pass graft ----------------------
+// The §8.4 law, literally: scheme CONFIGURES the hot path — it registers the
+// highlights query and the capture->face mapping via
+// (kak-ts-set-highlighting) — and the render pass below executes entirely in
+// C, consuming the cached tree synchronously (§8.2). No scheme runs while
+// drawing. The query is compiled at registration time, so a malformed query
+// is a structured error to its author, never a render-time surprise; config
+// replacement takes effect on the next draw (the live/late-bound bar).
+
+struct TSHighlightConfig
+{
+    TSQuery* query = nullptr;
+    Vector<String> capture_faces; // per capture id; "" = unstyled
+};
+
+// lang -> config; heap-allocated and never destroyed, like streams()
+std::map<String, TSHighlightConfig>& ts_highlight_configs()
+{
+    static auto* m = new std::map<String, TSHighlightConfig>;
+    return *m;
+}
+
+// the split-and-merge idiom of highlighters.cc's file-local highlight_range,
+// specialized to face application (skip_replaced = false)
+void ts_hl_range(DisplayBuffer& display_buffer, BufferCoord begin,
+                 BufferCoord end, const Face& face)
+{
+    if (begin >= end or end <= display_buffer.range().begin
+                     or begin >= display_buffer.range().end)
+        return;
+    for (auto& line : display_buffer.lines())
+    {
+        auto& range = line.range();
+        if (range.end <= begin or end < range.begin)
+            continue;
+        for (auto atom_it = line.begin(); atom_it != line.end(); ++atom_it)
+        {
+            bool is_replaced = atom_it->type() == DisplayAtom::ReplacedRange;
+            if (not atom_it->has_buffer_range() or
+                end <= atom_it->begin() or begin >= atom_it->end())
+                continue;
+            if (not is_replaced and begin > atom_it->begin())
+                atom_it = ++line.split(atom_it, begin);
+            if (not is_replaced and end < atom_it->end())
+            {
+                atom_it = line.split(atom_it, end);
+                atom_it->face = merge_faces(atom_it->face, face);
+                ++atom_it;
+            }
+            else
+                atom_it->face = merge_faces(atom_it->face, face);
+        }
+    }
+}
+
+struct TreeSitterHighlighter : Highlighter
+{
+    TreeSitterHighlighter(String lang)
+        : Highlighter{HighlightPass::Colorize}, m_lang{std::move(lang)},
+          m_cursor{ts_query_cursor_new()} {}
+
+    ~TreeSitterHighlighter() override
+    {
+        if (m_tree)
+            ts_tree_delete(m_tree);
+        ts_query_cursor_delete(m_cursor);
+    }
+
+private:
+    void do_highlight(HighlightContext context, DisplayBuffer& display_buffer,
+                      BufferRange range) override
+    {
+        auto it = ts_highlight_configs().find(m_lang);
+        if (it == ts_highlight_configs().end() or not it->second.query)
+            return;
+        auto& cfg = it->second;
+
+        // tree cache: reparse only when the buffer or its content changed
+        // (keyed by name, not pointer, so a recycled address can't alias).
+        // v1 full reparse; incremental lands with the §4.3 delta layer.
+        Buffer& buffer = context.context.buffer();
+        if (buffer.name() != m_buffer_name or buffer.timestamp() != m_timestamp)
+        {
+            TSParser* parser = ts_parser_for(m_lang);
+            if (not parser)
+                return;
+            if (m_tree)
+            {
+                ts_tree_delete(m_tree);
+                m_tree = nullptr;
+            }
+            String text = buffer_full_text(buffer);
+            m_tree = ts_parser_parse_string(parser, nullptr, text.data(),
+                                            (uint32_t)(int)text.length());
+            m_buffer_name = buffer.name();
+            m_timestamp = buffer.timestamp();
+        }
+        if (not m_tree)
+            return;
+
+        // resolve each capture's face once per pass; captures whose face is
+        // unmapped or undefined in this context stay unstyled
+        Vector<Face> faces;
+        Vector<char> resolved;
+        for (auto& name : cfg.capture_faces)
+        {
+            Face face{};
+            char ok = 0;
+            if (not name.empty())
+            {
+                try { face = context.context.faces()[name]; ok = 1; }
+                catch (runtime_error&) {}
+            }
+            faces.push_back(face);
+            resolved.push_back(ok);
+        }
+
+        // query only the displayed range
+        ts_query_cursor_set_point_range(m_cursor,
+            {(uint32_t)(int)range.begin.line, (uint32_t)(int)range.begin.column},
+            {(uint32_t)(int)range.end.line, (uint32_t)(int)range.end.column});
+        ts_query_cursor_exec(m_cursor, cfg.query, ts_tree_root_node(m_tree));
+        TSQueryMatch match;
+        while (ts_query_cursor_next_match(m_cursor, &match))
+            for (uint16_t i = 0; i < match.capture_count; ++i)
+            {
+                uint32_t id = match.captures[i].index;
+                if (id >= resolved.size() or not resolved[id])
+                    continue;
+                TSNode node = match.captures[i].node;
+                TSPoint s = ts_node_start_point(node), e = ts_node_end_point(node);
+                ts_hl_range(display_buffer,
+                            {(int)s.row, (int)s.column},
+                            {(int)e.row, (int)e.column}, faces[id]);
+            }
+    }
+
+    String m_lang;
+    String m_buffer_name;
+    size_t m_timestamp = (size_t)-1;
+    TSTree* m_tree = nullptr;
+    TSQueryCursor* m_cursor;
+};
+
+const HighlighterDesc ts_highlighter_desc = {
+    "Parameters: <lang>\n"
+    "Highlight the buffer with tree-sitter grammar <lang>, using the query "
+    "and face mapping registered via (kak-ts-set-highlighting)",
+    {}
+};
+
+std::unique_ptr<Highlighter> create_ts_highlighter(HighlighterParameters params, Highlighter*)
+{
+    if (params.size() != 1)
+        throw runtime_error{"wrong parameter count"};
+    if (not ts_language_for(params[0]))
+        throw runtime_error{format("unknown tree-sitter grammar '{}'", params[0])};
+    return std::make_unique<TreeSitterHighlighter>(params[0]);
+}
+
+// (kak-ts-set-highlighting lang query faces) -> capture count. faces are
+// "capture=face" strings; a capture resolves by exact name, then by its
+// prefix before the first dot ("function.special" falls back to "function").
+s7_pointer kak_ts_set_highlighting(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-set-highlighting", 1, s7_car(args), "a string");
+    if (not s7_is_string(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-ts-set-highlighting", 2, s7_cadr(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        StringView lang = s7_string(s7_car(args));
+        const TSLanguage* language = ts_language_for(lang);
+        if (not language)
+            return kak_error(sc, format("kak-ts-set-highlighting: unknown grammar '{}'", lang));
+        std::map<String, String> face_map;
+        for (s7_pointer p = s7_caddr(args); s7_is_pair(p); p = s7_cdr(p))
+        {
+            if (not s7_is_string(s7_car(p)))
+                return s7_wrong_type_arg_error(sc, "kak-ts-set-highlighting", 3, s7_car(p), "a list of capture=face strings");
+            StringView entry = s7_string(s7_car(p));
+            auto eq = find(entry, '=');
+            if (eq == entry.end())
+                return kak_error(sc, format("kak-ts-set-highlighting: malformed mapping '{}' (want capture=face)", entry));
+            face_map[String{entry.begin(), eq}] = String{eq + 1, entry.end()};
+        }
+        StringView qsrc = s7_string(s7_cadr(args));
+        uint32_t erroff = 0;
+        TSQueryError qerr = TSQueryErrorNone;
+        TSQuery* query = ts_query_new(language, qsrc.data(),
+                                      (uint32_t)(int)qsrc.length(), &erroff, &qerr);
+        if (not query)
+            return kak_error(sc, format("kak-ts-set-highlighting: query error {} at offset {}",
+                                        (int)qerr, erroff));
+        uint32_t capture_count = ts_query_capture_count(query);
+        Vector<String> capture_faces;
+        for (uint32_t id = 0; id < capture_count; ++id)
+        {
+            uint32_t len = 0;
+            const char* cname = ts_query_capture_name_for_id(query, id, &len);
+            String name{StringView{cname, (ByteCount)(int)len}};
+            auto exact = face_map.find(name);
+            if (exact != face_map.end())
+                capture_faces.push_back(exact->second);
+            else
+            {
+                auto dot = find(StringView{name}, '.');
+                auto prefix = dot == name.end()
+                            ? face_map.end() : face_map.find(String{name.begin(), dot});
+                capture_faces.push_back(prefix == face_map.end() ? String{} : prefix->second);
+            }
+        }
+        auto& cfg = ts_highlight_configs()[String{lang}];
+        if (cfg.query)
+            ts_query_delete(cfg.query);
+        cfg.query = query;
+        cfg.capture_faces = std::move(capture_faces);
+        return s7_make_integer(sc, (int)capture_count);
     KAK_PRIMITIVE_END
 }
 
@@ -1228,6 +1449,10 @@ constexpr const char* bootstrap = R"scm(
   '("lang" string "grammar name"))
 (kak-defsig "kak-ts-children" "replace each selection with the named children of the node spanning it; returns the selection count" 'integer #f
   '("lang" string "grammar name"))
+(kak-defsig "kak-ts-set-highlighting" "register the highlighting query and capture->face mapping consumed by the tree-sitter highlighter; returns the capture count" 'integer #f
+  '("lang" string "grammar name")
+  '("query" string "tree-sitter highlights query")
+  '("faces" list-of-string "capture=face mappings"))
 
 (kak-defsig "kak-defcap" "define a capability profile granting the named primitives" 'boolean #t
   '("profile" string "profile name")
@@ -1251,7 +1476,8 @@ constexpr const char* bootstrap = R"scm(
             "kak-workspace-meta-get" "kak-root-of" "kak-file-exists" "kak-capture"
             "kak-defcap" "kak-eval-capability" "kak-set-client-capability"
             "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
-            "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"))
+            "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
+            "kak-ts-set-highlighting"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -1349,6 +1575,8 @@ s7_scheme* scheme_instance()
                "(kak-ts-expand lang) expand each selection to the containing named node");
         define("kak-ts-children", kak_ts_children, 1, 0,
                "(kak-ts-children lang) replace each selection with its node's named children");
+        define("kak-ts-set-highlighting", kak_ts_set_highlighting, 3, 0,
+               "(kak-ts-set-highlighting lang query faces) register highlight query + capture=face map");
         s7_eval_c_string(g_scheme, bootstrap);
 
         // stock extensions: scheme files shipped with the editor, loaded in
@@ -1447,6 +1675,12 @@ void register_scheme_commands()
         },
         "kmacs-hook-run <id> <param>...: internal, dispatch a hook to scheme",
         ParameterDesc{ {}, ParameterDesc::Flags::None, 1, (size_t)-1 });
+
+    // the tree-sitter highlighter type: addable anywhere highlighters go
+    // (window/buffer/global scope), configured by (kak-ts-set-highlighting)
+    HighlighterRegistry::instance().insert({
+        "tree-sitter",
+        { create_ts_highlighter, &ts_highlighter_desc } });
 
     // eager init: the bootstrap also registers scheme-defined commands
     // (kmacs-tools), which must exist before the first wire request

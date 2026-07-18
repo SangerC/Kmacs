@@ -785,6 +785,25 @@ core primitives, policy in a stock extension (`ts-objects.scm`) that routes
 filetypes to grammars so the interactive commands (`:ts-expand`,
 `:ts-select`) infer the grammar from the buffer.
 
+*Also delivered: highlighting — the render-pipeline graft, and §8.4 became
+law rather than aspiration.* A `tree-sitter` highlighter type in kakoune's
+registry consumes the cached tree synchronously inside the render pass
+(§8.2's whole argument for in-process); scheme configures it —
+`(kak-ts-set-highlighting lang query capture=face-map)`, query compiled at
+registration so authors get structured errors, not render-time surprises —
+and zero scheme executes while drawing. The tree caches per highlighter and
+reparses only when buffer content changes; the query cursor is scoped to
+the displayed range. Two verification notes worth recording: (1) *live
+restyling holds* — replacing the registered query at the REPL restyles the
+next draw, extending the live/late-bound bar to the render pipeline; (2)
+the first version of the highlighting test passed *spuriously*, because the
+test server loaded kakoune's stock rc and its regex highlighters styled the
+same faces — the test now runs on a `-n` server where every styled atom is
+attributable to the tree-sitter highlighter alone. A reminder that §7.1's
+"sits awkwardly beside the old engine" warning applies to test isolation
+too: both engines coexist by design (the regex highlighters still work),
+so proof of the new one requires silencing the old.
+
 ### 7.2 Unicode discipline — the silent killer
 
 Grapheme clusters, CJK width, bidi, emoji: terminal editors suffer

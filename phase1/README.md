@@ -218,9 +218,27 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   interactive commands `:ts-expand`, `:ts-children`, `:ts-select <query>`
   infer the grammar from the buffer — no explicit lang at the keyboard.
 
+- **Tree-sitter highlighting** (the render-pipeline graft, §8.4 made law):
+  a `tree-sitter` highlighter type joins kakoune's highlighter registry
+  (`add-highlighter window/x tree-sitter c`). Scheme **configures** the hot
+  path — `(kak-ts-set-highlighting lang query capture=face-list)` compiles
+  the query at registration time (malformed queries are structured errors to
+  their author, never render-time surprises) — and the render pass executes
+  entirely in C: cached tree per highlighter (reparse only on buffer/content
+  change), query cursor scoped to the displayed range, atom split-and-merge
+  identical to stock highlighters. No scheme runs while drawing. Captures
+  resolve to faces by exact name then dotted-prefix fallback; unresolved
+  faces skip gracefully. `ts-highlight.scm` ships the stock C query and
+  auto-enables on registered filetypes via a WinSetOption hook. **Live
+  restyling verified**: swapping the registered query at the REPL restyles
+  the next draw — the live/late-bound bar holds for the render pipeline.
+  Verified on an isolated `-n` server (kakoune's stock regex highlighters
+  and default faces cannot load), asserting real drawn atoms from the json
+  UI carry the mapped faces before and after a mid-session query swap.
+
 ## Next
 
-Highlighting (grafting tree-sitter into kakoune's render pipeline, §8.4) and
-more grammars; incremental reparse once the §4.3 transaction/delta layer
-exists; binding the bridge to a capability-scoped named client; and a real
-session reply channel (§7.3) to replace the temp-file round-trip.
+More grammars (scheme, to dogfood our own extensions); incremental reparse
+once the §4.3 transaction/delta layer exists; binding the bridge to a
+capability-scoped named client; and a real session reply channel (§7.3) to
+replace the temp-file round-trip.

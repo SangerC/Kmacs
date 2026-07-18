@@ -386,6 +386,53 @@ assert_eq "ts-expand command infers grammar from filetype" \
 assert_eq "ts-select command infers grammar from filetype" \
     '("int a" "int b" "void")' "$(cat "$tmp/ts-cmdsel" 2>/dev/null)"
 
+# 23. tree-sitter highlighting (§8.4: scheme configures, core renders) — on a
+# dedicated -n server so kakoune's stock regex highlighters and default faces
+# cannot load: every styled atom below is attributable to the tree-sitter
+# highlighter alone (undefined faces like `function` double as negative
+# controls, skipped gracefully). Auto-enabled by the filetype hook in
+# ts-highlight.scm; then the config is swapped live mid-session and an edit
+# forces a redraw, asserting the next draw restyles (the live/late-bound bar
+# holds for the render pipeline).
+S9="kmacs-p1i-$$"
+"$kak" -n -d -s "$S9" & kakpid9=$!
+sleep 0.8
+printf '%s\n' 'face global keyword red
+face global type green
+face global string blue
+face global docstring yellow' | "$kak" -p "$S9"
+( sleep 1.5
+  echo 's7 %{(kak-ts-set-highlighting "c" "(primitive_type) @k" (list "k=docstring"))}' | "$kak" -p "$S9"
+  sleep 0.6
+  echo 'evaluate-commands -client client0 %{ execute-keys %{o// x<esc>} }' | "$kak" -p "$S9"
+  sleep 0.8 ) &
+sleep 4 | "$kak" -c "$S9" -ui json -e "edit $tmp/sample.c; set-option buffer filetype c" \
+    > "$tmp/draw.jsonl" 2>/dev/null
+hl_check=$(python3 - "$tmp/draw.jsonl" <<'PY'
+import json, sys
+draws = []
+for line in open(sys.argv[1]):
+    line = line.strip()
+    if not line: continue
+    try: m = json.loads(line)
+    except json.JSONDecodeError: continue
+    if m.get("method") != "draw": continue
+    draws.append([(a.get("contents",""), a.get("face",{}).get("fg",""))
+                  for dl in m["params"][0] for a in dl])
+assert len(draws) >= 2, "expected an initial draw and a post-swap draw"
+first, last = draws[0], draws[-1]
+def has(d, text, fg): return any(c == text and f == fg for c, f in d)
+assert has(first, "return", "red"), "keyword face not applied"
+assert has(first, "int", "green") or has(first, "nt", "green"), "type face not applied"
+assert has(first, '"hi"', "blue"), "string face not applied"
+assert has(last, "int", "yellow") or has(last, "nt", "yellow"), "live query swap not rendered"
+assert not any(c == "return" and f == "red" for c, f in last), "old query still active after swap"
+print("highlighted+live")
+PY
+)
+assert_eq "tree-sitter highlighting renders + live query swap restyles" "highlighted+live" "$hl_check"
+echo "kill!" | "$kak" -p "$S9"; sleep 0.3; kill "$kakpid9" 2>/dev/null
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null
