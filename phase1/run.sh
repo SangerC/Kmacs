@@ -922,6 +922,10 @@ printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
   (call-with-output-file \"$tmp/lsp-line\" (lambda (p) (write (kak-lsp-line-diags \"c\") p))))} }" | "$kak" -p "$S"
 sleep 0.5
 assert_eq "lsp handshake completed (initialize/initialized)" "#t" "$(cat "$tmp/lsp-ready" 2>/dev/null)"
+# positionEncoding negotiated to utf-8 -> byte columns are correct, no conversion
+printf '%s\n' "s7 %{(call-with-output-file \"$tmp/lsp-enc\" (lambda (p) (display (kak-lsp-encoding \"c\") p)))}" | "$kak" -p "$S"
+sleep 0.3
+assert_eq "position encoding negotiated to utf-8 (byte columns correct)" "utf-8" "$(cat "$tmp/lsp-enc" 2>/dev/null)"
 assert_eq "didOpen pushed diagnostics back through the event loop" \
     '((0 0 1 "opened v1 len35"))' "$(cat "$tmp/lsp-d1" 2>/dev/null)"
 # the didChange was INCREMENTAL (ring events, 'i' prefix) and carried the

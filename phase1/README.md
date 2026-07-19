@@ -584,6 +584,14 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   against unsaved edits) is the last open §9.3 piece; its substrates
   (attribution + rebase) are now both in place.
 
+- **LSP positionEncoding negotiation** (`lsp.scm` — the "negotiation first"
+  half of the UTF-16 story): initialize offers `general.positionEncodings:
+  ["utf-8", "utf-16"]`. Our columns are byte offsets, so when the server
+  picks **utf-8** (the LSP 3.17 modern default) positions are correct with
+  zero conversion; the choice is stored (`kak-lsp-encoding`). Verified (test
+  34): the server selects utf-8. byte↔utf-16 conversion for a legacy server
+  that refuses utf-8 on non-ASCII lines is the remaining follow-on.
+
 ## Phase-1 status: the thesis is demonstrated
 
 Every architectural claim phase 1 set out to prove is now built and
@@ -621,10 +629,10 @@ sync, diagnostic anchoring, completion staleness, and proposal rebase.
 
 Phase 1's remaining work is small and incremental, not architectural:
 
-- **LSP:** UTF-16 position conversion for legacy servers (LSP 3.17
-  `positionEncoding` negotiation first, conversion after); `executeCommand`
-  for command-form code actions; multi-instance rename/reference fan-out
-  (single-instance is done).
+- **LSP:** byte↔utf-16 column conversion for legacy servers that refuse the
+  negotiated utf-8 (negotiation is done); `executeCommand` for command-form
+  code actions; multi-instance rename/reference fan-out (single-instance is
+  done).
 - **Proposals:** simultaneous ghosts (per-spec version stamps); the
   persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
   deviation).

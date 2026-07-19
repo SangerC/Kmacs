@@ -71,9 +71,14 @@ while True:
         break
     method = msg.get("method")
     if method == "initialize":
+        # honor positionEncoding negotiation: pick utf-8 if the client offers
+        offered = (msg["params"].get("capabilities", {})
+                   .get("general", {}).get("positionEncodings", []))
+        encoding = "utf-8" if "utf-8" in offered else "utf-16"
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"capabilities": {"textDocumentSync": 2,
-                                          "definitionProvider": True},
+                                          "definitionProvider": True,
+                                          "positionEncoding": encoding},
                          "serverInfo": {"name": "fake-lsp"}}})
     elif method == "textDocument/didOpen":
         td = msg["params"]["textDocument"]

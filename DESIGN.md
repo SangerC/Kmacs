@@ -837,8 +837,17 @@ action's `WorkspaceEdit` through the very same `kak-apply-changeset` path as
 rename (authored `"code-action"`, atomic, revertible). Quickfixes and
 refactors are agent-and-human edits like any other. Verified against a real
 server (phase1 test 36b). Pure-`command` actions (server-side
-`executeCommand`) are noted, not yet run — v1 handles the `edit` form. Still
-open in the arc: UTF-16 positions for legacy servers.
+`executeCommand`) are noted, not yet run — v1 handles the `edit` form.
+
+*Also delivered: positionEncoding negotiation* (the "negotiation first" half
+of the UTF-16 story). Initialize offers `general.positionEncodings:
+["utf-8", "utf-16"]`; our columns are byte offsets, so when the server picks
+**utf-8** — the LSP 3.17 modern default (rust-analyzer, clangd, gopls,
+recent pyright) — every position is correct with zero conversion, and the
+negotiated encoding is stored (`kak-lsp-encoding`). Verified: the client
+offers utf-8 and the server selects it (phase1 test 34). Actual byte↔utf-16
+column conversion, needed only for a legacy server that refuses utf-8 on
+non-ASCII lines, is the remaining follow-on.
 
 ### 6.3 Designed with agents in mind
 

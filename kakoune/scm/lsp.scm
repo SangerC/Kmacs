@@ -108,12 +108,29 @@
     (kmacs--lsp-request id "initialize"
       (list (cons "processId" 'null)
             (cons "rootUri" (string-append "file://" root))
-            (cons "capabilities" ()))
+            ;; positionEncoding negotiation (LSP 3.17): we offer utf-8 first.
+            ;; Our columns are byte offsets, so when the server picks utf-8 —
+            ;; the modern default (rust-analyzer, clangd, gopls, recent
+            ;; pyright) — positions are correct with no conversion. A server
+            ;; that falls back to utf-16 is recorded; conversion for that case
+            ;; is the documented next layer (non-ASCII lines only).
+            (cons "capabilities"
+              (list (cons "general"
+                      (list (cons "positionEncodings" (vector "utf-8" "utf-16")))))))
       (lambda (result)
         (hash-table-set! st 'caps (kmacs--lsp-get result "capabilities"))
+        ;; per spec: absent positionEncoding means utf-16
+        (hash-table-set! st 'encoding
+          (or (kmacs--lsp-ref result "capabilities" "positionEncoding") "utf-16"))
         (kmacs--lsp-notify id "initialized" ())
         (hash-table-set! st 'ready #t)))
     id))
+
+(define (kak-lsp-encoding ft)
+  "(kak-lsp-encoding ft) the negotiated position encoding (utf-8 / utf-16); utf-8 needs no column conversion"
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+    (and id (let ((st (hash-table-ref kmacs--lsp-state id)))
+              (and st (hash-table-ref st 'encoding))))))
 
 (define (kak-lsp-ready ft)
   "(kak-lsp-ready ft) whether the filetype's server finished its handshake"
@@ -530,6 +547,8 @@
   '("root" string "workspace root path"))
 (kak-defsig "kak-lsp-ready" "whether the filetype's server finished its handshake" 'boolean #f
   '("ft" string "kakoune filetype"))
+(kak-defsig "kak-lsp-encoding" "the negotiated position encoding (utf-8/utf-16); utf-8 needs no column conversion" 'string #f
+  '("ft" string "kakoune filetype"))
 (kak-defsig "kak-lsp-stop" "polite shutdown of a filetype's server" 'boolean #t
   '("ft" string "kakoune filetype"))
 (kak-defsig "kak-lsp-open" "didOpen the current buffer to the filetype's server" 'boolean #f
@@ -563,7 +582,7 @@
 (for-each kmacs--wrap-contract!
           '("kak-lsp-register-filetype" "kak-lsp-ready" "kak-lsp-stop"
             "kak-lsp-open" "kak-lsp-sync" "kak-lsp-diagnostics"
-            "kak-lsp-line-diags" "kak-lsp-complete"))
+            "kak-lsp-line-diags" "kak-lsp-complete" "kak-lsp-encoding"))
 
 ;; ---- commands --------------------------------------------------------------
 ;; :lsp-start — start the registered server for the current buffer's filetype;
