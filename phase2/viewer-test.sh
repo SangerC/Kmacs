@@ -91,6 +91,30 @@ assert state["client"] == "watcher"
 assert state["profile"] == "readonly"
 PY
 
+python3 - ./kmacs-view.py <<'PY'
+import contextlib
+import importlib.util
+import io
+import sys
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[1])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+base = {"text": "one\ntwo\nthree", "selections": [], "mode": "normal",
+        "buffer": "*scratch*", "modified": False, "version": 1,
+        "client": "viewer", "profile": "editor"}
+changed = dict(base, text="one\nTWO\nthree", version=2)
+output = io.StringIO()
+with contextlib.redirect_stdout(output):
+    viewer.paint(changed, base)
+damage = output.getvalue()
+assert "\x1b[2J" not in damage
+assert "\x1b[2;1H" in damage and "TWO" in damage
+assert "\x1b[1;1H" not in damage and "\x1b[3;1H" not in damage
+assert "\x1b[4;1H" in damage
+PY
+
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"
 server_pid=

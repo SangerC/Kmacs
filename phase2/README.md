@@ -215,12 +215,16 @@ normal mode, and validate the resulting selection/version. A second readonly
 viewer then observes the same state, proving the display is a client of the
 shared session rather than a private editor copy.
 
-The viewer multiplexes terminal input and subscribed session events. It redraws
+The viewer multiplexes terminal input and subscribed session events. It updates
 after local input and immediately after another client advances the buffer
 version. `--watch-once` is the deterministic headless form used to prove a
-readonly viewer wakes and observes an external editor's commit. Rendering still
-rebuilds the full model; the next step is row/cell damage so large buffers do
-not require full repaint.
+readonly viewer wakes and observes an external editor's commit. The viewer
+compares successive rendered rows and emits cursor-addressed erase/repaint
+sequences only for changed rows (plus status when its state changes); the first
+frame alone clears the screen. Selection styling is clipped and reset per row,
+so independently damaged rows never inherit stale terminal attributes. The
+test exercises a middle-row edit and proves untouched content rows are absent
+from the emitted damage.
 
 ## Bootstrap
 
