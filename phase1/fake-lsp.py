@@ -44,9 +44,9 @@ def send(obj):
     sys.stdout.buffer.flush()
 
 
-def diag(uri, message):
+def diag(uri, message, version):
     send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-          "params": {"uri": uri, "diagnostics": [
+          "params": {"uri": uri, "version": version, "diagnostics": [
               {"range": {"start": {"line": 0, "character": 0},
                          "end": {"line": 0, "character": 3}},
                "severity": 1, "message": message}]}})
@@ -78,7 +78,7 @@ while True:
     elif method == "textDocument/didOpen":
         td = msg["params"]["textDocument"]
         docs[td["uri"]] = td["text"]
-        diag(td["uri"], "opened v%d len%d" % (td["version"], len(td["text"])))
+        diag(td["uri"], "opened v%d len%d" % (td["version"], len(td["text"])), td["version"])
     elif method == "textDocument/didChange":
         td = msg["params"]["textDocument"]
         uri = td["uri"]
@@ -92,7 +92,7 @@ while True:
         if DUMP:
             with open(DUMP, "w") as f:
                 f.write(text)
-        diag(uri, "%ssynced v%d len%d" % (mode, td["version"], len(text)))
+        diag(uri, "%ssynced v%d len%d" % (mode, td["version"], len(text)), td["version"])
     elif method == "textDocument/definition":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": [{"uri": "file:///DEF/target.c",

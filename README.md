@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts 77 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 79 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -113,7 +113,10 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   straight from the editor's own change stream (a content-carrying edit ring
   at the journal choke point), no rediffing, with automatic full-text
   fallback on any continuity gap — verified byte-identical against a
-  server's independent reconstruction.
+  server's independent reconstruction. Diagnostics **render in-buffer**
+  through kakoune's stock ranges machinery with severity faces — and because
+  LSP document versions are buffer timestamps here, lagged diagnostics
+  forward-map onto moved text automatically.
 
 ### Workspaces (DESIGN §9)
 

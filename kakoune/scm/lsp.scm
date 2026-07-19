@@ -23,6 +23,18 @@
 (define kmacs--lsp-by-ft (make-hash-table))  ; filetype -> conn id
 (define kmacs--lsp-servers (make-hash-table)) ; filetype -> server command
 
+;; in-buffer rendering rides kakoune's own machinery: a range-specs option
+;; painted per publishDiagnostics + the stock `ranges` highlighter. The
+;; option carries a timestamp and kakoune forward-maps the ranges through
+;; subsequent edits — and because this client stamps didOpen/didChange with
+;; kak-buffer-version (== the buffer timestamp), a server's diagnostics
+;; `version` field IS a kakoune timestamp: lagged diagnostics land glued to
+;; the text they were computed against, even while the human keeps typing.
+(kak-exec "try %{ declare-option -hidden range-specs lsp_diag_ranges }")
+(kak-exec "try %{ set-face global LspError red,default+u }")
+(kak-exec "try %{ set-face global LspWarning yellow,default+u }")
+(kak-exec "try %{ set-face global LspInfo cyan,default+u }")
+
 (define (kak-lsp-register-filetype ft cmd)
   "(kak-lsp-register-filetype ft cmd) declare the language server command for a filetype"
   (hash-table-set! kmacs--lsp-servers ft cmd)
@@ -67,11 +79,13 @@
          (when k
            (hash-table-set! pending (kmacs--lsp-get msg "id") #f)
            (k (kmacs--lsp-get msg "result")))))
-      ;; server pushes diagnostics -> store per uri
+      ;; server pushes diagnostics -> store per uri + paint into the buffer
       ((equal? (kmacs--lsp-get msg "method") "textDocument/publishDiagnostics")
-       (hash-table-set! (hash-table-ref st 'diags)
-                        (kmacs--lsp-ref msg "params" "uri")
-                        (kmacs--lsp-ref msg "params" "diagnostics")))
+       (let* ((params (kmacs--lsp-get msg "params"))
+              (uri (kmacs--lsp-get params "uri"))
+              (diags (kmacs--lsp-get params "diagnostics")))
+         (hash-table-set! (hash-table-ref st 'diags) uri diags)
+         (kmacs--lsp-paint uri diags (kmacs--lsp-get params "version"))))
       ;; server->client request -> answer empty (v1: no capability behind it)
       ((and (kmacs--lsp-get msg "id") (kmacs--lsp-get msg "method"))
        (kak-lsp-send id (list (cons "jsonrpc" "2.0")
@@ -159,6 +173,8 @@
   (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
     (and id
          (let ((v (kak-track-edits))) ; ring anchor == didOpen version
+           ;; diagnostics render in this buffer from here on
+           (kak-exec "try %{ add-highlighter buffer/kmacs-lsp-diags ranges lsp_diag_ranges }")
            (kmacs--lsp-notify id "textDocument/didOpen"
              (list (cons "textDocument"
                      (list (cons "uri" (kmacs--lsp-uri))
@@ -192,6 +208,42 @@
                     (hash-table-set! synced uri (kak-buffer-version))
                     #t))))))))
 
+;; ---- diagnostics: painting ------------------------------------------------
+(define (kmacs--lsp-face severity)
+  (cond ((equal? severity 1) "LspError")
+        ((equal? severity 2) "LspWarning")
+        (else "LspInfo")))
+
+;; LSP range (0-based, end-exclusive) -> kakoune range-spec (1-based,
+;; end-inclusive). An empty or zero-width end still highlights one cell.
+(define (kmacs--lsp-spec d)
+  (let* ((sl (kmacs--lsp-ref d "range" "start" "line"))
+         (sc (kmacs--lsp-ref d "range" "start" "character"))
+         (el (kmacs--lsp-ref d "range" "end" "line"))
+         (ec (kmacs--lsp-ref d "range" "end" "character"))
+         (end-col (if (= el sl) (max ec (+ sc 1)) (max ec 1))))
+    (string-append (number->string (+ 1 sl)) "." (number->string (+ 1 sc)) ","
+                   (number->string (+ 1 el)) "." (number->string end-col)
+                   "|" (kmacs--lsp-face (kmacs--lsp-get d "severity")))))
+
+;; paint a uri's diagnostics into its buffer's range-specs option. The spec
+;; list is stamped with the server-reported version when present (it is a
+;; kakoune timestamp — see the header note), else the buffer's live
+;; timestamp; kakoune forward-maps the ranges from there. A missing buffer
+;; (diags for an unopened file) is a silent no-op via `try`.
+(define (kmacs--lsp-paint uri diags version)
+  (when (and (string? uri) (> (length uri) 7))
+    (let ((specs (if (vector? diags)
+                     (apply string-append
+                            (map (lambda (d) (string-append " " (kmacs--lsp-spec d)))
+                                 (vector->list diags)))
+                     "")))
+      (kak-exec (string-append
+                 "try %{ evaluate-commands -buffer " (substring uri 7)
+                 " %{ set-option buffer lsp_diag_ranges "
+                 (if (integer? version) (number->string version) "%val{timestamp}")
+                 specs " } }")))))
+
 ;; ---- diagnostics ---------------------------------------------------------
 (define (kak-lsp-diagnostics ft)
   "(kak-lsp-diagnostics ft) stored diagnostics for the current buffer: list of (line col severity message), 0-based"
@@ -207,6 +259,14 @@
                            (kmacs--lsp-get d "severity")
                            (kmacs--lsp-get d "message")))
                    (vector->list diags)))))))
+
+(define (kak-lsp-line-diags ft)
+  "(kak-lsp-line-diags ft) diagnostic messages on the cursor's line, for the echo surface"
+  (let ((line (caddr (car (kak-selection-ranges)))))
+    (let loop ((ds (kak-lsp-diagnostics ft)) (acc ()))
+      (cond ((null? ds) (reverse acc))
+            ((equal? (caar ds) line) (loop (cdr ds) (cons (cadddr (car ds)) acc)))
+            (else (loop (cdr ds) acc))))))
 
 ;; ---- definition -----------------------------------------------------------
 (define (kmacs--lsp-location->list loc)   ; -> (path line col), 0-based
@@ -253,12 +313,15 @@
   '("ft" string "kakoune filetype"))
 (kak-defsig "kak-lsp-diagnostics" "stored diagnostics for the current buffer: (line col severity message) 0-based" 'list #f
   '("ft" string "kakoune filetype"))
+(kak-defsig "kak-lsp-line-diags" "diagnostic messages on the cursor's line" 'list #f
+  '("ft" string "kakoune filetype"))
 (kak-defsig "kak-lsp-definition" "definition at the cursor; the callback receives (path line col) or #f" 'boolean #t
   '("ft" string "kakoune filetype")
   '("k" procedure "(k location)"))
 (for-each kmacs--wrap-contract!
           '("kak-lsp-register-filetype" "kak-lsp-ready" "kak-lsp-stop"
-            "kak-lsp-open" "kak-lsp-sync" "kak-lsp-diagnostics"))
+            "kak-lsp-open" "kak-lsp-sync" "kak-lsp-diagnostics"
+            "kak-lsp-line-diags"))
 
 ;; ---- commands --------------------------------------------------------------
 ;; :lsp-start — start the registered server for the current buffer's filetype;
@@ -293,6 +356,15 @@
                             diags)))))
       (kak-exec "edit -scratch *diagnostics*")
       (kak-replace-selections (list text)))))
+
+;; :lsp-diag-info — echo the diagnostics on the cursor's line
+(kak-define-command "lsp-diag-info"
+  (lambda ()
+    (let ((msgs (kak-lsp-line-diags (kak-option "filetype"))))
+      (kak-exec (string-append "echo " (kak-quote
+        (if (null? msgs) "no diagnostics on this line"
+            (apply string-append (cons (car msgs)
+              (map (lambda (m) (string-append " | " m)) (cdr msgs)))))))))))
 
 ;; :lsp-definition — jump to the definition of the symbol at the cursor
 (kak-define-command "lsp-definition"

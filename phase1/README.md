@@ -474,14 +474,28 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   ring primitives are signed and granted to the `editor` profile — an agent
   can consume the same content-carrying delta stream (§8.5 log-shipping).
 
+- **In-buffer diagnostics** (`lsp.scm` only — pure policy, zero core
+  changes): `publishDiagnostics` now paints each buffer's `range-specs`
+  option and the stock `ranges` highlighter renders it, severities mapped to
+  `LspError`/`LspWarning`/`LspInfo` faces. The version-stamp convergence
+  pays a third time: the server's `publishDiagnostics.version` is a kakoune
+  timestamp (because didChange versions are `kak-buffer-version`), so
+  kakoune's own range forward-mapping keeps lagged diagnostics glued to the
+  right text while the user keeps typing — the §8.1 coordinate transform
+  reused for free, no new machinery. `kak-lsp-line-diags` +
+  `:lsp-diag-info` echo the cursor line's messages. Verified (test 34c):
+  the painted option carries `1.1,1.3|LspError` stamped with the server
+  version, and the cursor-line echo surfaces the live message.
+
 ## Next
 
-The LSP arc is open with incremental sync landed. Next layers: UTF-16
-position conversion for non-ASCII lines (LSP 3.17 `positionEncoding`
-negotiation first, conversion for legacy servers after), in-buffer
-diagnostic rendering (wants §4.4 overlays or a range-specs bridge),
+The LSP arc is open with incremental sync and in-buffer diagnostics landed.
+Next layers: UTF-16 position conversion for non-ASCII lines (LSP 3.17
+`positionEncoding` negotiation first, conversion for legacy servers after),
 references through the picker, and completion. From §9.3: per-agent disk
 attribution ("disk/agent-X") and reload-as-rebase against unsaved edits.
+§4.4 overlays (ghost text, inlay hints) remain the next core-side render
+feature.
 
 One micro-optimization stays open by choice: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

@@ -768,8 +768,19 @@ reconstruction is byte-identical to the buffer through a multi-line insert,
 an interactive multicursor edit, and a cross-line replace (phase1 test 34b).
 Scope honesty: positions are byte offsets (right for ASCII and for a
 `positionEncoding: utf-8` negotiation; UTF-16 conversion for legacy servers
-is the next layer), along with overlays for in-buffer diagnostics and
-completion.
+is the next layer), along with completion.
+
+*Also delivered: in-buffer diagnostics, riding stock machinery.* No overlay
+system was needed for this layer: `publishDiagnostics` paints a
+`range-specs` option and the stock `ranges` highlighter renders it with
+severity faces (`LspError`/`LspWarning`/`LspInfo`). The convergence pays
+again: because this client stamps `didChange` with `kak-buffer-version`
+(== the buffer timestamp), a server's `publishDiagnostics.version` **is** a
+kakoune timestamp — so kakoune's own range forward-mapping keeps lagged
+diagnostics glued to the text they were computed against while the human
+keeps typing, the §8.1 transform reused for free. `:lsp-diag-info` echoes
+the cursor line's messages. (§4.4 overlays remain future work for what
+ranges can't express — ghost text, inlay hints.)
 
 ### 6.3 Designed with agents in mind
 

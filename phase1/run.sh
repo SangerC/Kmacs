@@ -888,7 +888,10 @@ printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
   (kak-lsp-definition \"c\" (lambda (loc)
     (call-with-output-file \"$tmp/lsp-def\" (lambda (p) (write loc p))))))} }" | "$kak" -p "$S"
 sleep 1.2
-printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(call-with-output-file \"$tmp/lsp-d2\" (lambda (p) (write (kak-lsp-diagnostics \"c\") p)))} }" | "$kak" -p "$S"
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
+  (call-with-output-file \"$tmp/lsp-d2\" (lambda (p) (write (kak-lsp-diagnostics \"c\") p)))
+  (call-with-output-file \"$tmp/lsp-ranges\" (lambda (p) (display (kak-option \"lsp_diag_ranges\") p)))
+  (call-with-output-file \"$tmp/lsp-line\" (lambda (p) (write (kak-lsp-line-diags \"c\") p))))} }" | "$kak" -p "$S"
 sleep 0.5
 assert_eq "lsp handshake completed (initialize/initialized)" "#t" "$(cat "$tmp/lsp-ready" 2>/dev/null)"
 assert_eq "didOpen pushed diagnostics back through the event loop" \
@@ -899,6 +902,16 @@ assert_eq "didChange incremental, stamped with the live buffer version" \
     '((0 0 1 "isynced v3 len35"))' "$(cat "$tmp/lsp-d2" 2>/dev/null)"
 assert_eq "definition round-trips via request/response correlation" \
     '("/DEF/target.c" 41 2)' "$(cat "$tmp/lsp-def" 2>/dev/null)"
+# 34c. in-buffer rendering: publishDiagnostics painted the buffer's
+# range-specs option — stamped with the SERVER-reported version, which is a
+# kakoune timestamp because didChange versions are kak-buffer-version, so
+# kakoune forward-maps lagged diagnostics correctly. Faces map severity.
+case "$(cat "$tmp/lsp-ranges" 2>/dev/null)" in
+  *"1.1,1.3|LspError"*) echo "  ok: diagnostics painted as range-specs with severity face";;
+  *) echo "  FAIL: lsp_diag_ranges: $(cat "$tmp/lsp-ranges" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+assert_eq "cursor-line diagnostic messages surface for the echo layer" \
+    '("isynced v3 len35")' "$(cat "$tmp/lsp-line" 2>/dev/null)"
 # 34b. incremental sync, the hard cases: a multi-line insert, an interactive
 # multicursor edit, and a cross-line replace, all sent as ring events — then
 # the server's RECONSTRUCTED document (it applies the events to its own
