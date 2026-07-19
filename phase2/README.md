@@ -127,13 +127,24 @@ code delivers byte chunks and final status to Scheme's `job-output`, where
 `jobs.scm` accumulates ordered output and runs the late-bound `job-output` hook.
 `job-state` returns `(output done? status)`.
 
+`spawn-line-job` is the Scheme continuation layer over those raw chunks. It
+retains an incomplete tail per job, emits each newline-terminated record once,
+and flushes a final unterminated line at completion. Handlers are ordinary
+late-bound Scheme procedures retained by the job registry. Their errors are
+contained and surfaced as editor messages rather than unwinding through the C
+event loop. Chunk framing and continuation policy therefore remain outside the
+native process mechanism.
+
 Process creation is native resource authority and remains trusted-only. Both
 signed procedures are Tier A, so they are absent from MCP tool schemas, and
 the capability complement sweep denies them to readonly and editor profiles.
 The async test starts a command that outputs, sleeps, and outputs again; a
 second client evaluates `42` before completion, then the test observes the
-ordered `firstsecond` result and exit status zero. The confinement test proves
-a readonly attempt cannot spawn a filesystem side effect.
+ordered result and exit status zero. It deliberately divides `partial` across
+two native reads, verifies `first`, `partial`, and the unterminated `last` are
+delivered exactly once, then proves a failing line handler is contained and a
+later client still receives a response. The confinement test proves a readonly
+attempt cannot spawn a filesystem side effect.
 
 This is a local transport bootstrap, not the final remote protocol. Capability
 confinement is present, but OS peer authentication and encrypted remote

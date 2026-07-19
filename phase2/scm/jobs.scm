@@ -1,6 +1,7 @@
 ;;; Asynchronous process policy over the native event-loop pipe mechanism.
 
 (define *jobs* '())
+(define *line-jobs* '())
 
 (define (spawn-job command)
   (let ((id (core-spawn-job command)))
@@ -10,9 +11,47 @@
 (define (job-state id)
   (or (get-entry id *jobs*) (error 'unknown-job "unknown asynchronous job")))
 
+(define (split-job-lines text)
+  (let loop ((characters (string->list text)) (current '()) (lines '()))
+    (cond ((null? characters)
+           (list (reverse lines) (list->string (reverse current))))
+          ((char=? (car characters) #\newline)
+           (loop (cdr characters) '()
+                 (cons (list->string (reverse current)) lines)))
+          (else (loop (cdr characters) (cons (car characters) current) lines)))))
+
+(define (deliver-job-line handler line)
+  (catch #t
+    (lambda () (handler line))
+    (lambda failure
+      (message "job line handler error")
+      'job-handler-error)))
+
+(define (dispatch-job-lines id chunk done status)
+  (let ((line-state (get-entry id *line-jobs*)))
+    (when line-state
+      (let* ((handler (car line-state))
+             (split (split-job-lines (string-append (cadr line-state) chunk)))
+             (lines (car split))
+             (pending (cadr split)))
+        (for-each (lambda (line) (deliver-job-line handler line)) lines)
+        (when (and done (not (string=? pending "")))
+          (deliver-job-line handler pending))
+        (if done
+            (set! *line-jobs* (remove-key id *line-jobs*))
+            (set! *line-jobs* (put-entry id (list handler pending) *line-jobs*)))))))
+
+(define (spawn-line-job command handler)
+  (unless (procedure? handler) (error 'wrong-type-arg "line handler must be a procedure"))
+  (let ((id (spawn-job command)))
+    (set! *line-jobs* (put-entry id (list handler "") *line-jobs*))
+    id))
+
 (define (job-output id chunk done status)
   (let* ((state (or (get-entry id *jobs*) (list "" #f #f)))
          (next (list (string-append (car state) chunk) done status)))
     (set! *jobs* (put-entry id next *jobs*))
     (run-hook "job-output" id chunk done status)
     next))
+
+(add-hook "job-output" dispatch-job-lines)

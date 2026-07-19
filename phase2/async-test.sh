@@ -27,7 +27,12 @@ done
 test -S "$socket_path"
 
 job_id=$(./kmacs-client.py --client runner "$socket_path" \
-    '(spawn-job "printf first; sleep 0.25; printf second")')
+    '(begin
+       (set-register "test-lines" (list))
+       (spawn-line-job
+         "printf '\''first\\npar'\''; sleep 0.25; printf '\''tial\\nlast'\''"
+         (lambda (line)
+           (set-register "test-lines" (append (register "test-lines") (list line))))))')
 test "$job_id" -gt 0
 
 assertion=$(./kmacs-client.py --client responsive "$socket_path" '(+ 20 22)')
@@ -36,14 +41,31 @@ test "$assertion" = 42
 attempt=0
 state=
 while [ "$attempt" -lt 100 ]; do
-    state=$(./kmacs-client.py --client observer "$socket_path" "(job-state $job_id)")
+    state=$(./kmacs-client.py --client observer "$socket_path" \
+        "(let ((state (job-state $job_id)))
+           (list (cadr state) (caddr state) (register \"test-lines\")))")
     case "$state" in
-        '("firstsecond" #t 0)') break ;;
+        '(#t 0 ("first" "partial" "last"))') break ;;
     esac
     sleep 0.02
     attempt=$((attempt + 1))
 done
-test "$state" = '("firstsecond" #t 0)'
+test "$state" = '(#t 0 ("first" "partial" "last"))'
+
+failing_job=$(./kmacs-client.py --client failure-source "$socket_path" \
+    '(begin (clear-messages)
+            (spawn-line-job "printf boom" (lambda (line) (error '\''test-error "boom"))))')
+attempt=0
+failure_state=
+while [ "$attempt" -lt 100 ]; do
+    failure_state=$(./kmacs-client.py --client failure-observer "$socket_path" \
+        "(list (cadr (job-state $failing_job)) (messages))")
+    [ "$failure_state" != '(#t ("job line handler error"))' ] || break
+    sleep 0.02
+    attempt=$((attempt + 1))
+done
+test "$failure_state" = '(#t ("job line handler error"))'
+test "$(./kmacs-client.py --client still-responsive "$socket_path" '(+ 1 2)')" = 3
 
 ./kmacs-client.py --client stopper "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"

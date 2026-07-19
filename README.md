@@ -44,7 +44,8 @@ editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state
 model, subscribing to server-pushed version events for external edits.
 Subprocess output now runs through that same nonblocking event loop into
-Scheme-owned job state and hooks, with process creation kept trusted-only.
+Scheme-owned job state, hooks, and line-stream continuations, with process
+creation kept trusted-only and callback failures contained.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor
