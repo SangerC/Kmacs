@@ -575,6 +575,15 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   one lands its edit via the changeset path. `command`-form actions
   (executeCommand) are v1-noted, not run.
 
+- **Per-agent disk attribution** (`scheme.cc`, §9.3): `kak-disk-attribute
+  path author` tags a file so its next external reload logs as
+  `disk/<agent>` rather than anonymous `disk` — a writing agent names itself,
+  and the transaction log shows which agent's disk write landed. One-shot;
+  an unused tag expires. Verified (test 33b): a tagged write reloads as
+  author `disk/agent-42`. Reload-as-rebase (merging an external change
+  against unsaved edits) is the last open §9.3 piece; its substrates
+  (attribution + rebase) are now both in place.
+
 ## Phase-1 status: the thesis is demonstrated
 
 Every architectural claim phase 1 set out to prove is now built and
@@ -619,8 +628,8 @@ Phase 1's remaining work is small and incremental, not architectural:
 - **Proposals:** simultaneous ghosts (per-spec version stamps); the
   persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
   deviation).
-- **§9.3:** per-agent disk attribution ("disk/agent-X") and reload-as-rebase
-  against unsaved edits (killing the "file changed on disk" modal).
+- **§9.3:** reload-as-rebase against unsaved edits (killing the "file
+  changed on disk" modal); per-agent disk attribution is done.
 
 One micro-optimization stays open **by choice**: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

@@ -1359,10 +1359,17 @@ authored transaction log as author **"disk"**, always on: an agent reading
 `kak-transactions` sees the external change attributed as such, not blurred
 into "interactive", and `kak-author-stats` counts disk as an author. The
 §7.5 WAL re-baselines across the reload (a fresh snapshot record), so crash
-recovery stays byte-identical even after external content arrived. The
-further §9.3 promises — per-agent disk attribution ("disk/agent-X" via
-workspace metadata) and reload-as-rebase against unsaved edits (killing the
-modal) — remain open; they build on this attribution substrate.
+recovery stays byte-identical even after external content arrived.
+
+*Also delivered: per-agent disk attribution.* `kak-disk-attribute path
+author` lets a writer name itself: the next external reload of that file is
+logged as **"disk/<agent>"** instead of anonymous "disk" (one-shot; an
+unused tag simply expires). So when an agent writes a file the editor has
+open, the transaction log shows *which* agent's disk write it was — the
+§9.3 "disk/agent-X" promise. The last open §9.3 piece is reload-as-rebase:
+merging an external change against the buffer's unsaved edits instead of the
+"file changed on disk — reload?" modal; the attribution and rebase (§8.1)
+substrates it needs are both in place.
 
 ### 9.4 Workspace providers, not workspace management
 

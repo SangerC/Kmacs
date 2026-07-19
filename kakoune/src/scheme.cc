@@ -712,15 +712,25 @@ void edit_notify(Buffer& buffer, EditNotify ev, BufferCoord begin,
     track_notify(buffer, ev, begin, end, content);
 }
 
+// pending per-agent disk attributions (§9.3): an agent that wrote a file
+// tags it, so the NEXT reload attributes the external change to
+// "disk/<agent>" instead of anonymous "disk". Consumed once, then cleared.
+std::map<std::string, String>& disk_attributions()
+{
+    static auto* m = new std::map<std::string, String>;
+    return *m;
+}
+
 // the g_reload_notify observer (§9.3, disk is just another author): reload()
 // is the one path where content enters a buffer from OUTSIDE the editor — a
 // git checkout, a build step, another process writing the file. Its diff
 // lands in the native change stream like any edit, so attributing the span
-// is one log entry: author "disk". Always on (installed at scheme init, not
-// gated on journaling) — an agent reading kak-transactions sees external
-// changes attributed as such, not blurred into "interactive". Also
-// re-baselines the WAL when journaling: reload rewrote lines outside the
-// do_* funnel, so the journal needs a fresh snapshot to stay replayable.
+// is one log entry: author "disk", or "disk/<agent>" when a writer tagged
+// it (kak-disk-attribute). Always on (installed at scheme init, not gated on
+// journaling) — an agent reading kak-transactions sees external changes
+// attributed as such, not blurred into "interactive". Also re-baselines the
+// WAL when journaling: reload rewrote lines outside the do_* funnel, so the
+// journal needs a fresh snapshot to stay replayable.
 void reload_notify(Buffer& buffer, size_t before)
 {
     if (journal_replaying()) // recovery replays S records via reload()
@@ -729,8 +739,16 @@ void reload_notify(Buffer& buffer, size_t before)
         return;
     try
     {
+        std::string key{buffer.name().c_str()};
+        String author = "disk";
+        auto attr = disk_attributions().find(key);
+        if (attr != disk_attributions().end())
+        {
+            author = format("disk/{}", attr->second); // a known writer
+            disk_attributions().erase(attr);          // consumed once
+        }
         if (buffer.timestamp() > before) // a forced reload may change nothing
-            log_tx(buffer, before, "disk", "");
+            log_tx(buffer, before, author, "");
         auto tracked = edit_tracks().find(std::string{buffer.name().c_str()});
         if (tracked != edit_tracks().end()) // content bypassed the ring: gap
         {
@@ -748,6 +766,23 @@ void reload_notify(Buffer& buffer, size_t before)
         }
     }
     catch (...) {} // observation must never break the reload
+}
+
+// (kak-disk-attribute path author) -> #t. Tag the next external reload of a
+// file so its change is attributed to "disk/<author>" (§9.3): an agent that
+// writes a file names itself, and when the editor reloads that file the
+// transaction log shows WHICH agent's disk write it was, not just "disk".
+// One-shot; if no reload follows, the tag simply expires unused.
+s7_pointer kak_disk_attribute(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-disk-attribute", 1, s7_car(args), "a string");
+    if (not s7_is_string(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-disk-attribute", 2, s7_cadr(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        disk_attributions()[std::string{s7_string(s7_car(args))}] = String{s7_string(s7_cadr(args))};
+        return s7_t(sc);
+    KAK_PRIMITIVE_END
 }
 
 // (kak-track-edits) -> the current buffer version. Starts (or restarts) the
@@ -2876,6 +2911,9 @@ constexpr const char* bootstrap = R"scm(
   '("buffer-name" string "buffer name (the file path for file buffers)"))
 (kak-defsig "kak-journal-recover" "replay a write-ahead file and return the recovered buffer content, byte-identical to the buffer at crash time; works from any session" 'string #t
   '("wal-path" string "path to the journal file"))
+(kak-defsig "kak-disk-attribute" "attribute the next external reload of a file to disk/author, so the transaction log names which agent's disk write it was (§9.3); one-shot" 'boolean #f
+  '("path" string "the file's buffer name (absolute path)")
+  '("author" string "the writing agent's identity"))
 (kak-defsig "kak-track-edits" "start (or restart) the content-carrying edit ring for the current buffer; returns the buffer version it anchors to" 'integer #f)
 (kak-defsig "kak-edits-since" "content-carrying edits for the current buffer since a version, oldest first: (insert line col text) / (erase sl sc el ec) in apply-order coordinates (LSP incremental semantics); the symbol gap means continuity cannot be vouched for — do a full resync" 'list #f
   '("version" integer "the version last synced"))
@@ -3016,7 +3054,7 @@ constexpr const char* bootstrap = R"scm(
     "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
     "kak-buffer-version" "kak-transactions" "kak-author-stats" "kak-apply-transaction"
     "kak-rebase-transaction" "kak-apply-changeset"
-    "kak-track-edits" "kak-edits-since"
+    "kak-track-edits" "kak-edits-since" "kak-disk-attribute"
     "kak-propose" "kak-proposal" "kak-proposal-accept" "kak-proposal-reject"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
@@ -3083,6 +3121,8 @@ s7_scheme* scheme_instance()
                "(kak-journal-path buffer-name) the WAL path for a buffer");
         define("kak-journal-recover", kak_journal_recover, 1, 0,
                "(kak-journal-recover wal-path) replay a WAL; returns the recovered buffer content");
+        define("kak-disk-attribute", kak_disk_attribute, 2, 0,
+               "(kak-disk-attribute path author) attribute the next external reload of a file to disk/author (§9.3)");
         define("kak-track-edits", kak_track_edits, 0, 0,
                "(kak-track-edits) start the content-carrying edit ring for the current buffer; returns its version");
         define("kak-edits-since", kak_edits_since, 1, 0,

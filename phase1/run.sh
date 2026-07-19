@@ -878,6 +878,23 @@ if cmp -s "$tmp/dk-expected" "$tmp/dk-recovered"; then
     echo "  ok: WAL re-baselined across the reload; recovery still byte-identical"
 else echo "  FAIL: post-reload recovery mismatch"; fails=$((fails + 1)); fi
 
+# 33b. per-agent disk attribution (§9.3): an agent that writes a file tags
+# it, so the next external reload is attributed to disk/<agent>, not just
+# "disk" — the log names which agent's disk write it was.
+printf 'x\n' > "$tmp/da.txt"
+printf '%s\n' "edit $tmp/da.txt
+s7 %{(kak-disk-attribute \"$tmp/da.txt\" \"agent-42\")}" | "$kak" -p "$S"
+sleep 0.3
+printf 'x changed by agent\n' > "$tmp/da.txt"   # the agent's disk write
+printf '%s\n' "evaluate-commands -buffer $tmp/da.txt %{ edit!; s7 %{(begin
+  (call-with-output-file \"$tmp/da-log\" (lambda (p)
+    (write (map car (kak-transactions 0)) p))))} }" | "$kak" -p "$S"
+sleep 0.4
+case "$(cat "$tmp/da-log" 2>/dev/null)" in
+  *'"disk/agent-42"'*) echo "  ok: tagged disk write attributed to disk/agent-42";;
+  *) echo "  FAIL: disk attribution: $(cat "$tmp/da-log" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+
 # 34. the LSP client spine (§6): a language server as a persistent coprocess
 # on the editor's event loop. Core owns the transport (spawn, Content-Length
 # framing, JSON<->scheme); scm/lsp.scm owns the protocol. Against a real
