@@ -7,21 +7,28 @@ socket_path=$test_tmp/session.sock
 capability_map=$test_tmp/capabilities
 server_log=$test_tmp/server.log
 server_pid=
+watcher_pid=
 
 cleanup() {
     if [ -n "$server_pid" ] && kill -0 "$server_pid" 2>/dev/null; then
         kill "$server_pid" 2>/dev/null || true
         wait "$server_pid" 2>/dev/null || true
     fi
+    if [ -n "$watcher_pid" ] && kill -0 "$watcher_pid" 2>/dev/null; then
+        kill "$watcher_pid" 2>/dev/null || true
+        wait "$watcher_pid" 2>/dev/null || true
+    fi
     for path in "$socket_path" "$capability_map" "$server_log" \
-                "$test_tmp/editor.json" "$test_tmp/observer.json"; do
+                "$test_tmp/editor.json" "$test_tmp/observer.json" \
+                "$test_tmp/watcher.out"; do
         [ ! -e "$path" ] || rm "$path"
     done
     rmdir "$test_tmp" 2>/dev/null || true
 }
 trap cleanup EXIT HUP INT TERM
 
-printf '%s\n' 'viewer editor' 'observer readonly' 'stop editor' >"$capability_map"
+printf '%s\n' 'viewer editor' 'observer readonly' 'watcher readonly' \
+    'external editor' 'stop editor' >"$capability_map"
 bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
 server_pid=$!
@@ -53,6 +60,35 @@ assert observer["text"] == "Hi"
 assert observer["version"] == 2
 assert observer["client"] == "observer"
 assert observer["profile"] == "readonly"
+PY
+
+./kmacs-view.py --client watcher --watch-once "$socket_path" \
+    >"$test_tmp/watcher.out" &
+watcher_pid=$!
+attempt=0
+while ! grep -q '^READY$' "$test_tmp/watcher.out" 2>/dev/null && \
+      [ "$attempt" -lt 100 ]; do
+    sleep 0.01
+    attempt=$((attempt + 1))
+done
+grep -q '^READY$' "$test_tmp/watcher.out"
+./kmacs-client.py --client external "$socket_path" \
+    '(begin (set-selections (list (list 2 2))) (insert-text "!") (core-buffer-text))' \
+    >/dev/null
+wait "$watcher_pid"
+watcher_pid=
+
+python3 - "$test_tmp/watcher.out" <<'PY'
+import json
+import sys
+
+lines = open(sys.argv[1]).read().splitlines()
+assert lines[0] == "READY"
+state = json.loads(lines[1])
+assert state["text"] == "Hi!"
+assert state["version"] == 3
+assert state["client"] == "watcher"
+assert state["profile"] == "readonly"
 PY
 
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null

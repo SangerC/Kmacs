@@ -30,7 +30,8 @@ contracts, live documentation, and an authority-filtered agent tool schema from
 one declaration. A thin MCP stdio adapter serves and invokes that live schema
 without handwritten editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state
-model. [kakoune/](kakoune/)
+model, subscribing to server-pushed version events for external edits.
+[kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by

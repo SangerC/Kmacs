@@ -556,7 +556,8 @@ typedef struct {
     size_t length;
     size_t capacity;
     size_t expected;
-    enum { FRAME_NONE, FRAME_HELLO, FRAME_EVAL } frame;
+    bool watching;
+    enum { FRAME_NONE, FRAME_HELLO, FRAME_EVAL, FRAME_WATCH } frame;
 } SessionClient;
 
 static bool write_all(int fd, const char *data, size_t length)
@@ -672,14 +673,18 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
             char extra = '\0';
             int eval_fields = sscanf(header, "EVAL %zu%c", &expected, &extra);
             int hello_fields = sscanf(header, "HELLO %zu%c", &expected, &extra);
+            int watch_fields = sscanf(header, "WATCH %zu%c", &expected, &extra);
             if (eval_fields == 1)
                 client->frame = FRAME_EVAL;
             else if (hello_fields == 1)
                 client->frame = FRAME_HELLO;
+            else if (watch_fields == 1)
+                client->frame = FRAME_WATCH;
             else
                 return false;
             if (expected == 0 || expected > MAX_FRAME_SIZE ||
                 (client->frame == FRAME_EVAL && !client->name) ||
+                (client->frame == FRAME_WATCH && !client->name) ||
                 (client->frame == FRAME_HELLO && client->name))
                 return false;
             client->expected = expected;
@@ -709,6 +714,14 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
             client->profile = copy_c_string(profile);
             notify_client_connected(sc, client->name, client->profile);
             sent = send_result(client->fd, "OK", "#t");
+        } else if (client->frame == FRAME_WATCH) {
+            if (strcmp(payload, "version") != 0) {
+                free(payload);
+                return false;
+            }
+            free(payload);
+            client->watching = true;
+            sent = send_result(client->fd, "OK", "#t");
         } else {
             current_client_name = client->name;
             current_client_profile = client->profile;
@@ -724,6 +737,13 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
         if (!sent)
             return false;
     }
+}
+
+static bool send_version_event(SessionClient *client)
+{
+    char version[64];
+    int length = snprintf(version, sizeof(version), "%lld", (long long)buffer_version);
+    return length > 0 && send_result(client->fd, "EVENT", version);
 }
 
 static void close_client(SessionClient *client, s7_scheme *sc)
@@ -832,8 +852,16 @@ static int run_server(const char *image, const char *initial_text, const char *s
             }
             memcpy(clients[i].input + clients[i].length, chunk, (size_t)count);
             clients[i].length = needed;
+            s7_int version_before = buffer_version;
             if (!process_client(&clients[i], sc))
                 close_client(&clients[i], sc);
+            if (buffer_version != version_before) {
+                for (size_t watcher = 0; watcher < MAX_CLIENTS; ++watcher) {
+                    if (clients[watcher].fd >= 0 && clients[watcher].watching &&
+                        !send_version_event(&clients[watcher]))
+                        close_client(&clients[watcher], sc);
+                }
+            }
         }
     }
 

@@ -38,7 +38,8 @@ it there.
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection.
 4. **Viewer (in progress):** terminal input, Scheme-rendered state, selection
-   painting, and full redraw are present; incremental grid damage remains.
+   painting, server-pushed external-edit redraw, and full redraw are present;
+   incremental grid damage remains.
 5. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
 
@@ -72,9 +73,9 @@ This is not yet an interactive terminal editor. The batch host is retained as
 a deterministic image harness while command semantics grow. Character, line,
 and next-word motion plus operator composition are now present, and the session
 event loop keeps the image live across identity-bound clients. Next comes
-the generated tool projection and richer server supervision; the persistent
-rope can replace snapshot copying behind the already-tested transaction API
-when workload demands it.
+richer server supervision and incremental rendering; the persistent rope can
+replace snapshot copying behind the already-tested transaction API when
+workload demands it.
 
 ## Session protocol
 
@@ -103,6 +104,11 @@ loop and live image. The end-to-end test rejects evaluation before identity,
 rejects duplicate identity, defines a command through one connection, invokes
 it through another, edits with the bound identity as author, and observes the
 authored transaction through the first.
+
+An identified client may opt into `WATCH <byte-length>\nversion`. After a
+transaction advances the buffer version, the event loop broadcasts
+`EVENT <byte-length>\n<version>` to every subscriber. Events are opt-in, so MCP
+and simple request/response clients never receive unsolicited frames.
 
 This is a local transport bootstrap, not the final remote protocol. Capability
 confinement is present, but OS peer authentication and encrypted remote
@@ -207,9 +213,12 @@ normal mode, and validate the resulting selection/version. A second readonly
 viewer then observes the same state, proving the display is a client of the
 shared session rather than a private editor copy.
 
-This first viewer redraws the full model after local input. The next rendering
-step is server-pushed version notifications and row/cell damage so external
-edits appear immediately and large buffers do not require full repaint.
+The viewer multiplexes terminal input and subscribed session events. It redraws
+after local input and immediately after another client advances the buffer
+version. `--watch-once` is the deterministic headless form used to prove a
+readonly viewer wakes and observes an external editor's commit. Rendering still
+rebuilds the full model; the next step is row/cell damage so large buffers do
+not require full repaint.
 
 ## Bootstrap
 

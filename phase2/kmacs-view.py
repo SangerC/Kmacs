@@ -5,6 +5,7 @@ import argparse
 import ast
 import json
 import os
+import select
 import socket
 import sys
 import termios
@@ -33,14 +34,24 @@ class Session:
     def request(self, kind, text):
         payload = text.encode()
         self.socket.sendall(f"{kind} {len(payload)}\n".encode() + payload)
+        while True:
+            response, result = self.read_frame()
+            if response == "EVENT":
+                continue
+            if response != "OK":
+                raise RuntimeError(result)
+            return result
+
+    def read_frame(self):
         header = bytearray()
         while not header.endswith(b"\n"):
             header.extend(self.read_exact(1))
         response, length = header[:-1].decode().split(" ", 1)
         result = self.read_exact(int(length)).decode()
-        if response != "OK":
-            raise RuntimeError(result)
-        return result
+        return response, result
+
+    def watch_versions(self):
+        return self.request("WATCH", "version")
 
     def evaluate(self, expression):
         return self.request("EVAL", expression)
@@ -80,8 +91,15 @@ def interactive(session):
     decoder = ""
     try:
         tty.setraw(descriptor)
+        session.watch_versions()
         paint(state(session))
         while True:
+            readable, _, _ = select.select([descriptor, session.socket], [], [])
+            if session.socket in readable:
+                response, _version = session.read_frame()
+                if response == "EVENT":
+                    paint(state(session))
+                continue
             data = os.read(descriptor, 8)
             if not data:
                 break
@@ -103,10 +121,20 @@ def main():
     parser.add_argument("socket")
     parser.add_argument("--client", default=f"view-{os.getpid()}")
     parser.add_argument("--keys-json", help="headless JSON key array")
+    parser.add_argument("--watch-once", action="store_true",
+                        help="announce readiness, print state after one external edit")
     arguments = parser.parse_args()
     session = Session(arguments.socket, arguments.client)
     try:
-        if arguments.keys_json is not None:
+        if arguments.watch_once:
+            session.watch_versions()
+            print("READY", flush=True)
+            while True:
+                response, _version = session.read_frame()
+                if response == "EVENT":
+                    print(json.dumps(state(session), ensure_ascii=False))
+                    break
+        elif arguments.keys_json is not None:
             for key in json.loads(arguments.keys_json):
                 send_key(session, key)
             print(json.dumps(state(session), ensure_ascii=False))
