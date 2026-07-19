@@ -558,6 +558,7 @@ assert "client_activity" in readonly_names
 assert "set_selections" not in readonly_names
 assert "open_file" not in readonly_names
 assert "reload_buffer" not in readonly_names
+assert "merge_disk_buffer" not in readonly_names
 assert "propose_edits" in readonly_names
 assert "accept_proposal" not in readonly_names
 reader.sendall(frame("EVAL", '(invoke-tool "core_changes_since" (list 0))'))
@@ -575,6 +576,9 @@ assert kind == "ERR" and "capability-denied" in error, error
 reader.sendall(frame("EVAL", '(reject-proposal "readonly-preview")'))
 assert receive(reader) == '"readonly-preview"'
 reader.sendall(frame("EVAL", '(open-file "/tmp/denied")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+reader.sendall(frame("EVAL", '(merge-disk-buffer)'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
 denied_job_side_effect = denied_side_effect + "-job"

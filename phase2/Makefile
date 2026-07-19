@@ -25,6 +25,7 @@ test: $(BIN)
 	./async-test.sh
 	./journal-test.sh
 	./disk-test.sh
+	./merge-test.sh
 
 clean:
 	rm -rf bin

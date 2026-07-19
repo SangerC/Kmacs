@@ -41,8 +41,10 @@ and selections. File paths now open as shared named buffers, with native dirty
 tracking, atomic saves, and clean-buffer disk reloads exposed only to
 editor-capability clients. Reload enters the same history as author `disk` and
 refuses to overwrite unsaved local edits. The native event loop detects external
-replacement automatically: clean buffers reload, while dirty buffers stay
-byte-identical and notify their viewers. Named
+replacement automatically: clean buffers reload; dirty buffers warn by default
+or use the Scheme-owned `autoreload=merge` diff3 policy to preserve disjoint
+local work and mark conflicts in-buffer. Merge results use the same authored
+history and journal path as every other edit. Named
 buffers can also fork an immutable rope root in O(1), providing the
 copy-on-write branch mechanism for Scheme-owned proposal workflows. Readonly
 agents can create or withdraw inert branches; accepting one requires editor

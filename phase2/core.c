@@ -72,6 +72,7 @@ typedef struct {
     bool disk_state_valid;
     bool disk_missing;
     Snapshot *snapshot;
+    Snapshot *saved_snapshot;
     Snapshot **undos;
     size_t undo_length;
     size_t undo_space;
@@ -425,6 +426,7 @@ static void stack_clear(Snapshot **stack, size_t *count);
 static void destroy_buffer(EditorBuffer *buffer)
 {
     snapshot_free(buffer->snapshot);
+    snapshot_free(buffer->saved_snapshot);
     stack_clear(buffer->undos, &buffer->undo_length);
     stack_clear(buffer->redos, &buffer->redo_length);
     free(buffer->undos);
@@ -608,6 +610,31 @@ static s7_pointer core_buffer_modified(s7_scheme *sc, s7_pointer args)
     return s7_make_boolean(sc, active_buffer->modified);
 }
 
+static bool read_file_bytes(const char *path, char **bytes, size_t *length);
+
+static s7_pointer core_buffer_saved_text(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!active_buffer->saved_snapshot)
+        return s7_f(sc);
+    return s7_make_string_with_length(sc, snapshot_text(active_buffer->saved_snapshot),
+                                      (s7_int)active_buffer->saved_snapshot->length);
+}
+
+static s7_pointer core_buffer_disk_text(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!active_buffer->path)
+        return core_error(sc, "no-file", "buffer is not backed by a file");
+    char *bytes = NULL;
+    size_t length = 0;
+    if (!read_file_bytes(active_buffer->path, &bytes, &length))
+        return core_error(sc, "file-error", strerror(errno));
+    s7_pointer result = s7_make_string_with_length(sc, bytes, (s7_int)length);
+    free(bytes);
+    return result;
+}
+
 static bool read_file_bytes(const char *path, char **bytes, size_t *length)
 {
     FILE *file = fopen(path, "rb");
@@ -655,6 +682,7 @@ static s7_pointer core_buffer_open(s7_scheme *sc, s7_pointer args)
     EditorBuffer *buffer = create_buffer(file_path, bytes, length);
     free(bytes);
     buffer->path = copy_c_string(file_path);
+    buffer->saved_snapshot = snapshot_from_rope(rope_retain(buffer->snapshot->root));
     record_disk_state(buffer);
     select_buffer(buffer);
     return s7_make_string(sc, buffer->name);
@@ -702,6 +730,8 @@ static s7_pointer core_buffer_save(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "file-error", strerror(saved));
     }
     free(temporary);
+    snapshot_free(active_buffer->saved_snapshot);
+    active_buffer->saved_snapshot = snapshot_from_rope(rope_retain(current->root));
     active_buffer->modified = false;
     record_disk_state(active_buffer);
     return s7_make_string(sc, active_buffer->path);
@@ -1023,6 +1053,8 @@ static s7_pointer core_buffer_reload(s7_scheme *sc, s7_pointer args)
     if (length == current->length &&
         (!length || memcmp(bytes, snapshot_text(current), length) == 0)) {
         free(bytes);
+        snapshot_free(active_buffer->saved_snapshot);
+        active_buffer->saved_snapshot = snapshot_from_rope(rope_retain(current->root));
         record_disk_state(active_buffer);
         return s7_make_integer(sc, buffer_version);
     }
@@ -1030,7 +1062,56 @@ static s7_pointer core_buffer_reload(s7_scheme *sc, s7_pointer args)
     edits[0] = (Edit){0, current->length, bytes, length};
     s7_pointer result = commit_edits_as(sc, "disk", "reload", edits, 1);
     free(bytes);
+    snapshot_free(active_buffer->saved_snapshot);
+    active_buffer->saved_snapshot = snapshot_from_rope(rope_retain(current->root));
     active_buffer->modified = false;
+    record_disk_state(active_buffer);
+    return result;
+}
+
+static s7_pointer core_buffer_merge_commit(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer merged_value = s7_car(args);
+    s7_pointer disk_value = s7_cadr(args);
+    s7_pointer advance_value = s7_caddr(args);
+    if (!s7_is_string(merged_value))
+        return s7_wrong_type_arg_error(sc, "core-buffer-merge-commit", 1, merged_value,
+                                       "a string");
+    if (!s7_is_string(disk_value))
+        return s7_wrong_type_arg_error(sc, "core-buffer-merge-commit", 2, disk_value,
+                                       "a string");
+    if (!s7_is_boolean(advance_value))
+        return s7_wrong_type_arg_error(sc, "core-buffer-merge-commit", 3, advance_value,
+                                       "a boolean");
+    if (!active_buffer->path || !active_buffer->saved_snapshot)
+        return core_error(sc, "no-file", "buffer has no saved disk baseline");
+    char *actual = NULL;
+    size_t actual_length = 0;
+    if (!read_file_bytes(active_buffer->path, &actual, &actual_length))
+        return core_error(sc, "file-error", strerror(errno));
+    size_t disk_length = (size_t)s7_string_length(disk_value);
+    if (actual_length != disk_length ||
+        (disk_length && memcmp(actual, s7_string(disk_value), disk_length) != 0)) {
+        free(actual);
+        return core_error(sc, "stale-disk", "disk changed while the merge was computed");
+    }
+    free(actual);
+    size_t merged_length = (size_t)s7_string_length(merged_value);
+    s7_pointer result = s7_make_integer(sc, buffer_version);
+    if (merged_length != current->length ||
+        (merged_length && memcmp(s7_string(merged_value), snapshot_text(current),
+                                 merged_length) != 0)) {
+        Edit *edit = checked_realloc(NULL, sizeof(*edit));
+        edit[0] = (Edit){0, current->length, s7_string(merged_value), merged_length};
+        result = commit_edits_as(sc, "disk", "merge", edit, 1);
+    }
+    if (s7_boolean(sc, advance_value)) {
+        snapshot_free(active_buffer->saved_snapshot);
+        active_buffer->saved_snapshot = snapshot_new(s7_string(disk_value), disk_length);
+    }
+    active_buffer->modified = current->length != disk_length ||
+                              (disk_length && memcmp(snapshot_text(current),
+                                                     s7_string(disk_value), disk_length) != 0);
     record_disk_state(active_buffer);
     return result;
 }
@@ -1490,6 +1571,10 @@ static void define_primitives(s7_scheme *sc)
                        "Return the current buffer's backing path or false.");
     s7_define_function(sc, "core-buffer-modified?", core_buffer_modified, 0, 0, false,
                        "Return whether the current buffer has unsaved edits.");
+    s7_define_function(sc, "core-buffer-saved-text", core_buffer_saved_text, 0, 0, false,
+                       "Return the current file buffer's last-saved baseline or false.");
+    s7_define_function(sc, "core-buffer-disk-text", core_buffer_disk_text, 0, 0, false,
+                       "Read the current file buffer's bytes from disk.");
     s7_define_function(sc, "core-buffer-create", core_buffer_create, 2, 0, false,
                        "Create a named buffer without switching clients.");
     s7_define_function(sc, "core-buffer-switch", core_buffer_switch, 1, 0, false,
@@ -1504,6 +1589,8 @@ static void define_primitives(s7_scheme *sc)
                        "Atomically save the current file-backed buffer.");
     s7_define_function(sc, "core-buffer-reload", core_buffer_reload, 0, 0, false,
                        "Reload a clean file-backed buffer as a disk transaction.");
+    s7_define_function(sc, "core-buffer-merge-commit", core_buffer_merge_commit, 3, 0, false,
+                       "Atomically commit a checked disk merge and update its baseline.");
     s7_define_function(sc, "core-storage-stats", core_storage_stats, 0, 0, false,
                        "Return live rope nodes, leaves, leaf bytes, and snapshots.");
     s7_define_function(sc, "core-byte-length", core_byte_length, 1, 0, false,

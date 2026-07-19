@@ -45,7 +45,13 @@
       (cond ((not exists)
              (message (string-append "file disappeared on disk: " name)))
             (modified
-             (message (string-append "file changed on disk with unsaved edits: " name)))
+             (if (string=? (option "autoreload") "merge")
+                 (let ((result (merge-disk-buffer)))
+                   (when (and (pair? result) (eq? (car result) 'conflict))
+                     (message (string-append (number->string (cdr result))
+                                             " disk merge conflict(s): " name)))
+                   result)
+                 (message (string-append "file changed on disk with unsaved edits: " name))))
             (else (core-buffer-reload))))
     (lambda failure
       (message (string-append "file reload failed: " name)))))
