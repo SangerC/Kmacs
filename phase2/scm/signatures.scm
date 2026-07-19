@@ -1,0 +1,168 @@
+;;; One declaration projects to runtime contracts, live documentation, and
+;;; agent-facing JSON tool schemas.
+
+(define *signatures* '())
+
+(define (signature-type-valid? type value)
+  (case type
+    ((string) (string? value))
+    ((integer) (integer? value))
+    ((boolean) (boolean? value))
+    ((list) (list? value))
+    ((list-of-string) (and (list? value) (all? string? value)))
+    (else #t)))
+
+(define (check-signature-arguments name parameters arguments)
+  (unless (= (length parameters) (length arguments))
+    (error 'contract-violation
+           (format #f "~A expected ~D argument(s), got ~D"
+                   name (length parameters) (length arguments))))
+  (let loop ((remaining-parameters parameters) (remaining-arguments arguments))
+    (unless (null? remaining-parameters)
+      (let ((parameter (car remaining-parameters))
+            (argument (car remaining-arguments)))
+        (unless (signature-type-valid? (cadr parameter) argument)
+          (error 'contract-violation
+                 (format #f "~A expected ~A for ~A, got ~A"
+                         name (cadr parameter) (car parameter)
+                         (object->string argument))))
+        (loop (cdr remaining-parameters) (cdr remaining-arguments))))))
+
+(define (define-signature name documentation return-type tier-a-only authority . parameters)
+  (let* ((canonical (canonical-name name))
+         (symbol (string->symbol canonical))
+         (implementation (symbol->value symbol (rootlet)))
+         (entry (list documentation return-type tier-a-only parameters implementation authority)))
+    (unless (procedure? implementation)
+      (error 'signature-error (string-append canonical " is not callable")))
+    (set! *signatures* (put-entry canonical entry *signatures*))
+    (let ((wrapper (lambda arguments
+                     (check-signature-arguments canonical parameters arguments)
+                     (apply implementation arguments))))
+      (eval (list 'set! symbol wrapper) (rootlet)))
+    canonical))
+
+(define (signature name)
+  (get-entry (canonical-name name) *signatures*))
+
+(define (signature-names) (reverse (map car *signatures*)))
+
+(define (signature-documentation name)
+  (let* ((canonical (canonical-name name))
+         (entry (signature canonical)))
+    (unless entry (error 'unknown-signature "unknown signed procedure"))
+    (let ((documentation (car entry))
+          (return-type (cadr entry))
+          (parameters (cadddr entry)))
+      (string-append
+        "(" canonical
+        (apply string-append
+               (map (lambda (parameter)
+                      (string-append " " (canonical-name (car parameter))))
+                    parameters))
+        ") -> " (symbol->string return-type) "\n  " documentation
+        (apply string-append
+               (map (lambda (parameter)
+                      (string-append "\n  " (canonical-name (car parameter)) ": "
+                                     (symbol->string (cadr parameter)) " -- "
+                                     (caddr parameter)))
+                    parameters))))))
+
+(define (join strings separator)
+  (if (null? strings) ""
+      (let loop ((result (car strings)) (remaining (cdr strings)))
+        (if (null? remaining) result
+            (loop (string-append result separator (car remaining))
+                  (cdr remaining))))))
+
+(define (json-escape string-value)
+  (apply string-append
+         (map (lambda (character)
+                (cond ((char=? character #\") "\\\"")
+                      ((char=? character #\\) "\\\\")
+                      ((char=? character #\newline) "\\n")
+                      ((char=? character #\tab) "\\t")
+                      (else (string character))))
+              (string->list string-value))))
+
+(define (tool-name name)
+  (list->string
+    (map (lambda (character) (if (char=? character #\-) #\_ character))
+         (string->list name))))
+
+(define (json-parameter-type type)
+  (case type
+    ((string) "\"type\":\"string\"")
+    ((integer) "\"type\":\"integer\"")
+    ((boolean) "\"type\":\"boolean\"")
+    ((list-of-string) "\"type\":\"array\",\"items\":{\"type\":\"string\"}")
+    ((list) "\"type\":\"array\"")
+    (else "\"type\":\"string\"")))
+
+(define (signature-tool-json name entry)
+  (let ((documentation (car entry)) (parameters (cadddr entry)))
+    (string-append
+      "{\"name\":\"" (tool-name name) "\",\"description\":\""
+      (json-escape documentation)
+      "\",\"inputSchema\":{\"type\":\"object\",\"properties\":{"
+      (join
+        (map (lambda (parameter)
+               (string-append "\"" (canonical-name (car parameter)) "\":{" 
+                              (json-parameter-type (cadr parameter))
+                              ",\"description\":\"" (json-escape (caddr parameter)) "\"}"))
+             parameters)
+        ",")
+      "},\"required\":["
+      (join (map (lambda (parameter) (string-append "\"" (canonical-name (car parameter)) "\""))
+                 parameters) ",")
+      "]}}")))
+
+(define (signature-authorized? entry)
+  (let ((required (list-ref entry 5))
+        (profile (or (core-current-profile) "trusted")))
+    (or (string=? profile "trusted")
+        (and (string=? profile "editor") (member required '(read edit)))
+        (and (string=? profile "readonly") (eq? required 'read)))))
+
+(define (tool-schemas)
+  (string-append
+    "["
+    (join
+      (let loop ((entries (reverse *signatures*)) (result '()))
+        (if (null? entries) (reverse result)
+            (let ((name (caar entries)) (entry (cdar entries)))
+              (loop (cdr entries)
+                    (if (or (caddr entry) (not (signature-authorized? entry))) result
+                        (cons (signature-tool-json name entry) result))))))
+      ",")
+    "]"))
+
+(define (find-signature-by-tool-name requested)
+  (let loop ((entries *signatures*))
+    (cond ((null? entries) #f)
+          ((string=? requested (tool-name (caar entries))) (car entries))
+          (else (loop (cdr entries))))))
+
+(define (invoke-tool requested arguments)
+  (let ((binding (find-signature-by-tool-name requested)))
+    (unless binding (error 'unknown-tool "unknown tool"))
+    (let* ((name (car binding)) (entry (cdr binding))
+           (parameters (cadddr entry)) (implementation (list-ref entry 4)))
+      (unless (signature-authorized? entry)
+        (error 'capability-denied "tool is not granted to this profile"))
+      (check-signature-arguments name parameters arguments)
+      (apply implementation arguments))))
+
+(define-signature "core-buffer-text" "Return the current buffer text." 'string #f 'read)
+(define-signature "core-buffer-version" "Return the current monotonic version." 'integer #f 'read)
+(define-signature "core-buffer-slice" "Return a half-open byte range." 'string #f 'read
+  '(start integer "Start byte offset.") '(end integer "Exclusive end byte offset."))
+(define-signature "core-current-client" "Return the bound request identity." 'string #f 'read)
+(define-signature "core-current-profile" "Return the bound capability profile." 'string #f 'read)
+(define-signature "clients" "Return identities currently attached to the session." 'list-of-string #f 'read)
+(define-signature "selections" "Return the current oriented byte selections." 'list #f 'read)
+(define-signature "selected-texts" "Return one string per selection." 'list-of-string #f 'read)
+(define-signature "set-selections" "Replace the selection list." 'list #f 'edit
+  '(ranges list "List of (anchor cursor) byte offsets."))
+(define-signature "select-next-word" "Select the next word at every cursor." 'list #f 'edit)
+(define-signature "core-stop" "Stop the session event loop." 'boolean #t 'trusted)

@@ -167,6 +167,30 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+assert_eq "signed invocation uses the registered implementation" '"abc"' \
+    "$(run abc '(invoke-tool "core_buffer_text" (list))')"
+
+assert_eq "direct signed calls enforce runtime contracts" '"rejected"' \
+    "$(run abc \
+        '(catch #t (lambda () (core-buffer-slice "bad" 2) "applied")
+                   (lambda error "rejected"))')"
+
+schema_value=$(run '' '(tool-schemas)')
+python3 - "$schema_value" <<'PY'
+import ast
+import json
+import sys
+
+schemas = json.loads(ast.literal_eval(sys.argv[1]))
+by_name = {schema["name"]: schema for schema in schemas}
+assert "core_buffer_text" in by_name
+assert "set_selections" in by_name
+assert "core_stop" not in by_name
+slice_schema = by_name["core_buffer_slice"]["inputSchema"]
+assert slice_schema["required"] == ["start", "end"]
+assert slice_schema["properties"]["start"]["type"] == "integer"
+PY
+
 session_tmp=$(mktemp -d)
 session_socket=$session_tmp/kmacs.sock
 session_log=$session_tmp/server.log
@@ -206,6 +230,8 @@ assert_eq "session client helper binds an explicit identity" '"helper"' \
     "$(./kmacs-client.py --client helper "$session_socket" '(core-current-client)')"
 
 python3 - "$session_socket" "$denied_side_effect" <<'PY'
+import ast
+import json
 import os
 import socket
 import sys
@@ -277,6 +303,17 @@ assert receive(reader) == '#t'
 reader.sendall(frame("EVAL", '(list (core-current-client) (core-current-profile) '
                               '(core-buffer-text))'))
 assert receive(reader) == '("reader" "readonly" "abc")'
+reader.sendall(frame("EVAL", '(invoke-tool "core_buffer_text" (list))'))
+assert receive(reader) == '"abc"'
+reader.sendall(frame("EVAL", '(invoke-tool "set_selections" '
+                              '(list (list (list 0 1))))'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+reader.sendall(frame("EVAL", '(tool-schemas)'))
+readonly_schemas = json.loads(ast.literal_eval(receive(reader)))
+readonly_names = {schema["name"] for schema in readonly_schemas}
+assert "core_buffer_text" in readonly_names
+assert "set_selections" not in readonly_names
 reader.sendall(frame("EVAL", '(core-apply-transaction "reader" 0 '
                               '(list (list 0 1 "X")))'))
 kind, error = receive_frame(reader)

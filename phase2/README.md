@@ -34,9 +34,9 @@ it there.
 2. **Editing kernel (in progress):** selections, atomic transactions,
    undo/redo, and authorship are present; persistent rope and stale-edit rebase
    remain.
-3. **Server (in progress):** one event loop, session socket, and multiple
-   identity-bound, capability-confined clients are present; the generated API
-   projection remains.
+3. **Server (done, first form):** one event loop, session socket, multiple
+   identity-bound and capability-confined clients, contained error frames, and
+   a generated agent API projection.
 4. **Viewer:** terminal input and incremental grid rendering.
 5. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
@@ -53,7 +53,9 @@ relocatable bootstrap for modules in `scm/`:
   insertion, and the Scheme-facing undo/redo policy;
 - `movement.scm` owns character, line, and word movement over decoded Unicode
   records, including oriented extension selections;
-- `stock.scm` defines the initial normal/insert mode commands and mappings.
+- `stock.scm` defines the initial normal/insert mode commands and mappings;
+- `capabilities.scm` builds injected worlds for server-bound profiles;
+- `signatures.scm` is the single registry for contracts, docs, and tool schemas.
 
 The behavioral test drives the whole intended route—key input to a Scheme
 mode/keymap, through a re-definable Scheme command and editing operator, into
@@ -136,6 +138,29 @@ denied in depth. This closes the extension confused-deputy hole: adding a new
 root-level extension procedure does not silently grant it to existing profiles.
 The end-to-end test proves both direct edit denial and ambient `system` denial,
 including that the denied filesystem side effect never occurs.
+
+## Signed API projection
+
+`define-signature` declares a callable once: documentation, return type,
+Tier-A visibility, required authority (`read`, `edit`, or `trusted`), and typed
+parameters. Registration installs a runtime contract wrapper around the live
+procedure. `signature-documentation` renders the same declaration for humans;
+`tool-schemas` emits MCP-shaped JSON; and `invoke-tool` resolves and calls the
+captured implementation through the same contract.
+
+Schemas are filtered for the current connection profile. A readonly client
+does not even see edit-authority tools, and the generic invoker independently
+checks authority so a guessed hidden tool name is still denied. Closure-taking
+or host-lifecycle primitives can be marked Tier-A-only and never project. The
+test parses the emitted JSON independently, checks required parameter types,
+asserts direct-call contract failures, and proves a readonly client cannot use
+`invoke-tool` as a confused deputy for `set-selections`.
+
+The initial signed surface covers buffer reads, byte slices, presence,
+selections, selection mutation, word selection, and lifecycle control. Growing
+the surface is now declarative; the next bridge step maps MCP `tools/list` to
+`tool-schemas` and `tools/call` to `invoke-tool` over the existing framed
+session.
 
 ## Bootstrap
 

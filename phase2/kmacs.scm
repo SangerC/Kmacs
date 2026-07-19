@@ -10,3 +10,4 @@
 (kmacs-load "movement")
 (kmacs-load "stock")
 (kmacs-load "capabilities")
+(kmacs-load "signatures")

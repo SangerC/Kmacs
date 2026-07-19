@@ -67,7 +67,8 @@
   '(core-buffer-text core-buffer-version core-buffer-slice
     core-buffer-codepoints core-current-client core-current-profile
     clients client-profile selections selection-ranges selected-texts
-    mode option register messages command-names command-documentation))
+    mode option register messages command-names command-documentation
+    signature-names signature-documentation tool-schemas invoke-tool))
 
 (define-capability-profile
   "editor"
@@ -80,7 +81,8 @@
     move-characters move-line-boundary select-next-word
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
-    map-key key-binding handle-key add-hook run-hook))
+    map-key key-binding handle-key add-hook run-hook
+    signature-names signature-documentation tool-schemas invoke-tool))
 
 (define (session-evaluate expression)
   (catch #t
