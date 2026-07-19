@@ -80,7 +80,8 @@ def paint(model):
         pieces.append("\x1b[7m" + encoded[start:end].decode(errors="replace") + "\x1b[0m")
         offset = end
     pieces.append(encoded[offset:].decode(errors="replace"))
-    status = (f"[{model['mode']}] {model['buffer']} v{model['version']} "
+    marker = " [+]" if model.get("modified") else ""
+    status = (f"[{model['mode']}] {model['buffer']}{marker} v{model['version']} "
               f"{model['client']} ({model['profile']})")
     sys.stdout.write("\x1b[2J\x1b[H" + "".join(pieces) + "\n\x1b[7m" + status + "\x1b[0m")
     sys.stdout.flush()

@@ -9,6 +9,9 @@
   (string-append
     "{\"text\":\"" (json-escape (core-buffer-text)) "\","
     "\"buffer\":\"" (json-escape (core-buffer-name)) "\","
+    "\"path\":" (if (core-buffer-path)
+                       (string-append "\"" (json-escape (core-buffer-path)) "\"") "null") ","
+    "\"modified\":" (if (core-buffer-modified?) "true" "false") ","
     "\"version\":" (number->string (core-buffer-version)) ","
     "\"mode\":\"" (json-escape (mode)) "\","
     "\"client\":\"" (json-escape (or (core-current-client) "")) "\","

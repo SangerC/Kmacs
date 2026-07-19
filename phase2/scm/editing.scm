@@ -21,6 +21,15 @@
   (restore-selection-context)
   name)
 
+(define (open-file path)
+  (save-selection-context)
+  (let ((name (core-buffer-open path)))
+    (restore-selection-context)
+    name))
+
+(define (save-buffer)
+  (core-buffer-save))
+
 (define (normalize-range range)
   (unless (and (list? range) (= (length range) 2)
                (integer? (car range)) (integer? (cadr range))

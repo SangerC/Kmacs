@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -6,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -53,6 +55,8 @@ typedef struct {
 
 typedef struct {
     char *name;
+    char *path;
+    bool modified;
     Snapshot *snapshot;
     Snapshot **undos;
     size_t undo_length;
@@ -361,6 +365,7 @@ static void destroy_buffer(EditorBuffer *buffer)
         free(buffer->history[i].deltas);
     }
     free(buffer->history);
+    free(buffer->path);
     free(buffer->name);
     free(buffer);
 }
@@ -435,6 +440,119 @@ static s7_pointer core_buffer_names(s7_scheme *sc, s7_pointer args)
     for (size_t i = buffer_count; i > 0; --i)
         result = s7_cons(sc, s7_make_string(sc, buffers[i - 1]->name), result);
     return result;
+}
+
+static s7_pointer core_buffer_path(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return active_buffer->path ? s7_make_string(sc, active_buffer->path) : s7_f(sc);
+}
+
+static s7_pointer core_buffer_modified(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return s7_make_boolean(sc, active_buffer->modified);
+}
+
+static bool read_file_bytes(const char *path, char **bytes, size_t *length)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return false;
+    size_t used = 0, space = 4096;
+    char *result = checked_realloc(NULL, space);
+    while (!feof(file)) {
+        if (used == space) {
+            space *= 2;
+            result = checked_realloc(result, space);
+        }
+        used += fread(result + used, 1, space - used, file);
+        if (ferror(file)) {
+            int saved = errno;
+            fclose(file);
+            free(result);
+            errno = saved;
+            return false;
+        }
+    }
+    fclose(file);
+    *bytes = result;
+    *length = used;
+    return true;
+}
+
+static s7_pointer core_buffer_open(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer path = s7_car(args);
+    if (!s7_is_string(path))
+        return s7_wrong_type_arg_error(sc, "core-buffer-open", 1, path, "a string");
+    const char *file_path = s7_string(path);
+    if (!*file_path)
+        return core_error(sc, "invalid-path", "file path must not be empty");
+    EditorBuffer *existing = find_buffer(file_path);
+    if (existing) {
+        active_buffer = existing;
+        if (active_client_buffer_slot)
+            *active_client_buffer_slot = existing;
+        return s7_make_string(sc, existing->name);
+    }
+    char *bytes = NULL;
+    size_t length = 0;
+    if (!read_file_bytes(file_path, &bytes, &length))
+        return core_error(sc, "file-error", strerror(errno));
+    EditorBuffer *buffer = create_buffer(file_path, bytes, length);
+    free(bytes);
+    buffer->path = copy_c_string(file_path);
+    active_buffer = buffer;
+    if (active_client_buffer_slot)
+        *active_client_buffer_slot = buffer;
+    return s7_make_string(sc, buffer->name);
+}
+
+static s7_pointer core_buffer_save(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!active_buffer->path)
+        return core_error(sc, "no-file", "buffer is not backed by a file");
+    size_t path_length = strlen(active_buffer->path);
+    char *temporary = checked_realloc(NULL, path_length + 32);
+    snprintf(temporary, path_length + 32, "%s.kmacs-save-XXXXXX", active_buffer->path);
+    int descriptor = mkstemp(temporary);
+    if (descriptor < 0) {
+        free(temporary);
+        return core_error(sc, "file-error", strerror(errno));
+    }
+    struct stat metadata;
+    if (stat(active_buffer->path, &metadata) == 0)
+        (void)fchmod(descriptor, metadata.st_mode & 07777);
+    const char *text = snapshot_text(current);
+    size_t written = 0;
+    bool failed = false;
+    while (written < current->length) {
+        ssize_t count = write(descriptor, text + written, current->length - written);
+        if (count < 0) {
+            if (errno == EINTR)
+                continue;
+            failed = true;
+            break;
+        }
+        written += (size_t)count;
+    }
+    if (!failed && fsync(descriptor) < 0)
+        failed = true;
+    if (close(descriptor) < 0)
+        failed = true;
+    if (!failed && rename(temporary, active_buffer->path) < 0)
+        failed = true;
+    if (failed) {
+        int saved = errno;
+        unlink(temporary);
+        free(temporary);
+        return core_error(sc, "file-error", strerror(saved));
+    }
+    free(temporary);
+    active_buffer->modified = false;
+    return s7_make_string(sc, active_buffer->path);
 }
 
 static s7_pointer core_buffer_create(s7_scheme *sc, s7_pointer args)
@@ -665,6 +783,7 @@ static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
     stack_clear(redo_stack, &redo_count);
     current = next;
     buffer_version++;
+    active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
     log_change(author, "edit", deltas, count);
@@ -779,6 +898,7 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
     size_t old_length = current->length;
     current = undo_stack[--undo_count];
     buffer_version++;
+    active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
     Delta delta = {0, old_length, current->length};
@@ -797,6 +917,7 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
     size_t old_length = current->length;
     current = redo_stack[--redo_count];
     buffer_version++;
+    active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
     Delta delta = {0, old_length, current->length};
@@ -847,10 +968,18 @@ static void define_primitives(s7_scheme *sc)
                        "Return the current client's buffer name.");
     s7_define_function(sc, "core-buffer-names", core_buffer_names, 0, 0, false,
                        "Return all named buffers in creation order.");
+    s7_define_function(sc, "core-buffer-path", core_buffer_path, 0, 0, false,
+                       "Return the current buffer's backing path or false.");
+    s7_define_function(sc, "core-buffer-modified?", core_buffer_modified, 0, 0, false,
+                       "Return whether the current buffer has unsaved edits.");
     s7_define_function(sc, "core-buffer-create", core_buffer_create, 2, 0, false,
                        "Create a named buffer without switching clients.");
     s7_define_function(sc, "core-buffer-switch", core_buffer_switch, 1, 0, false,
                        "Switch the requesting client to a named buffer.");
+    s7_define_function(sc, "core-buffer-open", core_buffer_open, 1, 0, false,
+                       "Open a file into a named buffer and switch the requesting client.");
+    s7_define_function(sc, "core-buffer-save", core_buffer_save, 0, 0, false,
+                       "Atomically save the current file-backed buffer.");
     s7_define_function(sc, "core-storage-stats", core_storage_stats, 0, 0, false,
                        "Return live rope nodes, leaves, leaf bytes, and snapshots.");
     s7_define_function(sc, "core-byte-length", core_byte_length, 1, 0, false,

@@ -157,10 +157,15 @@
 (define-signature "core-buffer-version" "Return the current monotonic version." 'integer #f 'read)
 (define-signature "core-buffer-name" "Return the requesting client's buffer name." 'string #f 'read)
 (define-signature "core-buffer-names" "Return all named buffers." 'list-of-string #f 'read)
+(define-signature "core-buffer-path" "Return the current buffer backing path, or false." 'any #f 'read)
+(define-signature "core-buffer-modified?" "Report whether the current buffer has unsaved edits." 'boolean #f 'read)
 (define-signature "core-buffer-create" "Create a named buffer without switching clients." 'string #f 'edit
   '(name string "Unique buffer name.") '(text string "Initial buffer contents."))
 (define-signature "switch-buffer" "Switch the requesting client to a named buffer." 'string #f 'edit
   '(name string "Existing buffer name."))
+(define-signature "open-file" "Open a file as a named buffer and switch to it." 'string #f 'edit
+  '(path string "File path to open."))
+(define-signature "save-buffer" "Atomically save the current file-backed buffer." 'string #f 'edit)
 (define-signature "core-storage-stats"
   "Return live rope nodes, leaves, leaf bytes, and retained snapshots." 'list #f 'read)
 (define-signature "core-buffer-slice" "Return a half-open byte range." 'string #f 'read

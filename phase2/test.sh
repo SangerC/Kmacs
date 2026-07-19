@@ -129,6 +129,24 @@ assert_eq "named buffers keep independent text versions and history" \
              (list (core-buffer-names) root-text root-version
                    (core-buffer-text) (core-buffer-version))))')"
 
+file_buffer_test=$(mktemp)
+printf 'alpha\nbeta\n' > "$file_buffer_test"
+assert_eq "file buffers open once, track edits, and save atomically" \
+    "(\"$file_buffer_test\" \"$file_buffer_test\" #f #t \"$file_buffer_test\" #f (\"*scratch*\" \"$file_buffer_test\"))" \
+    "$(run '' \
+        "(begin
+           (open-file \"$file_buffer_test\")
+           (let ((name (core-buffer-name)) (path (core-buffer-path))
+                 (clean (core-buffer-modified?)))
+             (replace-selection 0 5 \"ALPHA\")
+             (let ((dirty (core-buffer-modified?)) (saved (save-buffer)))
+               (open-file \"$file_buffer_test\")
+               (list name path clean dirty saved (core-buffer-modified?)
+                     (core-buffer-names)))))")"
+assert_eq "saved file contains edited bytes" 'ALPHA
+beta' "$(sed -n '1,2p' "$file_buffer_test")"
+rm -f "$file_buffer_test"
+
 assert_eq "undo and redo restore snapshots but advance versions" \
     '("aXc" 3 ((1 "agent" "edit") (2 "human" "undo") (3 "human" "redo")))' \
     "$(run abc \
@@ -396,6 +414,10 @@ readonly_schemas = json.loads(ast.literal_eval(receive(reader)))
 readonly_names = {schema["name"] for schema in readonly_schemas}
 assert "core_buffer_text" in readonly_names
 assert "set_selections" not in readonly_names
+assert "open_file" not in readonly_names
+reader.sendall(frame("EVAL", '(open-file "/tmp/denied")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
 reader.sendall(frame("EVAL", '(core-apply-transaction "reader" 0 '
                               '(list (list 0 1 "X")))'))
 kind, error = receive_frame(reader)

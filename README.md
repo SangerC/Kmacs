@@ -31,7 +31,8 @@ one declaration. Versioned transactions now reject stale writes or forward-map
 non-conflicting stale edits through the complete delta history; immutable rope
 snapshots structurally share unchanged text across edits and undo. Named
 buffers carry independent histories while connections retain per-buffer views
-and selections. A thin MCP
+and selections. File paths now open as shared named buffers, with native dirty
+tracking and atomic saves exposed only to editor-capability clients. A thin MCP
 stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state

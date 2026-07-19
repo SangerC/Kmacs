@@ -66,6 +66,7 @@
   "readonly"
   '(core-buffer-text core-buffer-version core-buffer-slice
     core-buffer-codepoints core-buffer-name core-buffer-names
+    core-buffer-path core-buffer-modified?
     core-current-client core-current-profile
     core-storage-stats
     clients client-profile selections selection-ranges selected-texts
@@ -77,12 +78,14 @@
   "editor"
   '(core-buffer-text core-buffer-version core-buffer-slice
     core-buffer-codepoints core-buffer-name core-buffer-names core-buffer-create
+    core-buffer-path core-buffer-modified?
     core-current-client core-current-profile
     core-storage-stats
     core-apply-transaction core-rebase-transaction
     core-undo core-redo core-transactions core-stop
     clients client-profile selections selection-ranges selected-texts
     set-selections replace-selections insert-text replace-selection switch-buffer
+    open-file save-buffer
     yank-selections delete-selections paste-register undo redo
     move-characters move-line-boundary select-next-word
     mode set-mode option set-option register set-register messages

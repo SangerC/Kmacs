@@ -14,6 +14,7 @@ that states which Phase 1 invariant it preserves.
 Native code owns:
 
 - persistent buffer storage, byte coordinates, versions, and atomic edits;
+- file-backed named buffers with dirty tracking and atomic saves;
 - the event loop, process and socket I/O, terminal transport, and rendering;
 - capability-enforced handles to those resources.
 
@@ -258,6 +259,24 @@ the buffer that changed.
 Tests create and edit an independent `notes` buffer, prove the scratch buffer's
 text/version/history remain untouched, show switching one connection does not
 move another, then demonstrate shared text with client-local selections.
+
+### File-backed buffers
+
+`open-file` loads exact file bytes into a named buffer whose name and backing
+path are the requested path. Reopening that path switches to the existing
+shared buffer instead of discarding its in-memory state. Edits, undo, and redo
+mark the buffer modified; `save-buffer` writes the current immutable snapshot
+to a sibling temporary file, flushes it, preserves the target's mode, and
+renames it over the destination. A successful save clears the modified marker.
+
+File I/O remains a narrow native authority. The `editor` profile receives the
+signed `open-file` and `save-buffer` procedures, while readonly clients can
+inspect the backing path and modified flag but cannot open or write files.
+General Scheme filesystem procedures remain denied. `render-view` exports path
+and modified state, and the terminal status line shows `[+]` for unsaved work.
+
+The batch test opens a temporary file, edits and saves it, verifies exact bytes
+on disk, and proves a second open reuses the same clean named buffer.
 
 ### Optimistic concurrency and rebase
 
