@@ -29,9 +29,9 @@ it there.
 
 ## Milestones
 
-1. **Bootstrap:** a native host loads the Scheme image; versioned buffer
-   primitives support the first Scheme-defined editing command.
-2. **Editing kernel:** persistent rope, selections, atomic transactions,
+1. **Bootstrap (done):** a native host loads the Scheme image; versioned
+   buffer primitives support the first Scheme-defined editing command.
+2. **Editing kernel (in progress):** persistent rope, selections, atomic transactions,
    undo/redo, authorship, and conflict/rebase semantics.
 3. **Server:** one event loop, session socket, multiple clients, and the
    generated API projection.
@@ -42,13 +42,18 @@ it there.
 ## Bootstrap
 
 The initial executable is deliberately a batch harness, not a pretend editor.
-It proves the ownership split with three native primitives:
-`core-buffer-text`, `core-buffer-version`, and `core-replace`. The Scheme image
-implements `replace-selection` on top.
+It now has immutable buffer snapshots, exact-version atomic transactions,
+authorship, undo/redo, and a queryable transaction log in the native layer.
+The Scheme image owns selection normalization and multicursor replacement.
+Undo and redo restore old snapshots but allocate new public versions, preserving
+the rule that a stale reader can never become current again by coincidence.
+
+Snapshots currently copy their text on commit. Replacing that representation
+with a structurally shared rope is the next editing-kernel step; the public
+transaction and selection semantics do not depend on the representation.
 
 ```sh
 make phase2-test
 phase2/bin/kmacs-core phase2/kmacs.scm "hello" \
   '(begin (replace-selection 1 4 "i") (core-buffer-text))'
 ```
-

@@ -18,5 +18,6 @@ phase0-test:
 clean:
 	$(MAKE) -C kakoune/src clean
 	$(MAKE) -C phase0 clean
+	$(MAKE) -C phase2 clean
 
 .PHONY: all build test phase0-test phase2-test clean
