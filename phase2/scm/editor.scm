@@ -1,0 +1,119 @@
+;;; Live editor substrate: commands, hooks, options, registers, and keymaps.
+;;; All registries are ordinary Scheme data and all dispatch is late-bound.
+
+(define *commands* '())
+(define *hooks* '())
+(define *options* '())
+(define *registers* '())
+(define *keymaps* '())
+(define *mode* "normal")
+(define *messages* '())
+
+(define (message text)
+  (set! *messages* (cons text *messages*))
+  text)
+
+(define (messages) (reverse *messages*))
+(define (clear-messages) (set! *messages* '()))
+
+(define (define-command name procedure . rest)
+  (unless (procedure? procedure)
+    (error 'wrong-type-arg "command implementation must be a procedure"))
+  (let ((key (canonical-name name))
+        (documentation (if (null? rest) "" (car rest))))
+    (set! *commands* (put-entry key (list procedure documentation) *commands*))
+    key))
+
+(define (command? name)
+  (if (get-entry (canonical-name name) *commands*) #t #f))
+
+(define (command-documentation name)
+  (let ((entry (get-entry (canonical-name name) *commands*)))
+    (if entry (cadr entry) #f)))
+
+(define (command-names) (map car *commands*))
+
+(define (execute-command name . arguments)
+  (let* ((key (canonical-name name))
+         (entry (get-entry key *commands*)))
+    (unless entry (error 'unknown-command (string-append "unknown command: " key)))
+    (apply (car entry) arguments)))
+
+(define (add-hook event procedure)
+  (unless (procedure? procedure)
+    (error 'wrong-type-arg "hook must be a procedure"))
+  (let* ((key (canonical-name event))
+         (current (or (get-entry key *hooks*) '())))
+    (set! *hooks* (put-entry key (append current (list procedure)) *hooks*))
+    key))
+
+(define (run-hook event . arguments)
+  (let loop ((handlers (or (get-entry (canonical-name event) *hooks*) '()))
+             (results '()))
+    (if (null? handlers)
+        (reverse results)
+        (let ((result (catch #t
+                        (lambda () (apply (car handlers) arguments))
+                        (lambda error
+                          (message (string-append "hook error: " (canonical-name event)))
+                          'hook-error))))
+          (loop (cdr handlers) (cons result results))))))
+
+(define (define-option name default . rest)
+  (let ((validator (if (null? rest) (lambda (value) #t) (car rest))))
+  (unless (procedure? validator)
+    (error 'wrong-type-arg "option validator must be a procedure"))
+  (let ((key (canonical-name name)))
+    (set! *options* (put-entry key (list default validator) *options*))
+    key)))
+
+(define (option name)
+  (let ((entry (get-entry (canonical-name name) *options*)))
+    (if entry (car entry) (error 'unknown-option "unknown option"))))
+
+(define (set-option name value)
+  (let* ((key (canonical-name name))
+         (entry (get-entry key *options*)))
+    (unless entry (error 'unknown-option "unknown option"))
+    (unless ((cadr entry) value) (error 'invalid-option "option value rejected"))
+    (let ((old (car entry)))
+      (set! *options* (put-entry key (list value (cadr entry)) *options*))
+      (run-hook "option-set" key old value)
+      value)))
+
+(define (set-register name values)
+  (let ((key (canonical-name name))
+        (items (if (string? values) (list values) values)))
+    (unless (and (list? items) (all? string? items))
+      (error 'wrong-type-arg "register value must be a string list"))
+    (set! *registers* (put-entry key items *registers*))
+    items))
+
+(define (register name)
+  (or (get-entry (canonical-name name) *registers*) '()))
+
+(define (set-mode mode)
+  (let ((old *mode*))
+    (set! *mode* (canonical-name mode))
+    (run-hook "mode-set" old *mode*)
+    *mode*))
+
+(define (mode) *mode*)
+
+(define (map-key mode key command)
+  (let* ((mode-name (canonical-name mode))
+         (bindings (or (get-entry mode-name *keymaps*) '())))
+    (set! *keymaps*
+          (put-entry mode-name
+                     (put-entry key (canonical-name command) bindings)
+                     *keymaps*))
+    command))
+
+(define (key-binding mode key)
+  (get-entry key (or (get-entry (canonical-name mode) *keymaps*) '())))
+
+(define (handle-key key)
+  (let ((command (key-binding *mode* key)))
+    (cond (command (execute-command command))
+          ((equal? *mode* "insert") (execute-command "self-insert" key))
+          (else (message (string-append "unbound key: " key))))))

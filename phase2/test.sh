@@ -89,4 +89,52 @@ assert_eq "coordinates and selection updates are byte based" '("aEz" ((1 2)))' \
                 (replace-selections "E")
                 (list (core-buffer-text) (selections)))')"
 
-printf 'phase2 editing kernel: ok\n'
+assert_eq "keymaps resolve redefined commands late" '("first" "second")' \
+    "$(run '' \
+        '(begin (define-command "demo" (lambda () "first") "live command")
+                (map-key "normal" "q" "demo")
+                (let ((before (handle-key "q")))
+                  (define-command "demo" (lambda () "second") "redefined")
+                  (list before (handle-key "q"))))')"
+
+assert_eq "insert mode dispatches unbound keys through Scheme self-insert" \
+    '("éx" ((3 3)) "normal" 2)' \
+    "$(run '' \
+        '(begin (handle-key "i") (handle-key "é") (handle-key "x")
+                (handle-key "escape")
+                (list (core-buffer-text) (selections) (mode) (core-buffer-version)))')"
+
+assert_eq "stock yank delete and paste use Scheme registers" \
+    '("abc" ("b") ((1 2)))' \
+    "$(run abc \
+        '(begin (set-selections (list (list 0 1))) (handle-key "y")
+                (set-selections (list (list 1 2))) (handle-key "d")
+                (handle-key "p")
+                (list (core-buffer-text) (register "\"") (selections)))')"
+
+assert_eq "hook failures are contained and later hooks still run" \
+    '(8 ("first:tab-width" "last:8") ("hook error: option-set"))' \
+    "$(run '' \
+        '(begin
+           (define events (list))
+           (define-option "tab-width" 4 (lambda (value) (and (integer? value) (> value 0))))
+           (add-hook "option-set" (lambda (name old new)
+                                     (set! events (append events (list (string-append "first:" name))))))
+           (add-hook "option-set" (lambda args (error (quote broken-hook) "boom")))
+           (add-hook "option-set" (lambda (name old new)
+                                     (set! events (append events (list (string-append "last:" (number->string new)))))))
+           (list (set-option "tab-width" 8) events (messages)))')"
+
+assert_eq "option validation rejects without changing state" '(4 "rejected")' \
+    "$(run '' \
+        '(begin
+           (define-option "tab-width" 4 (lambda (value) (and (integer? value) (> value 0))))
+           (let ((result (catch #t (lambda () (set-option "tab-width" 0) "applied")
+                                (lambda args "rejected"))))
+             (list (option "tab-width") result)))')"
+
+assert_eq "image loading is runtime-relative" '"ok"' \
+    "$(cd .. && phase2/bin/kmacs-core phase2/kmacs.scm '' \
+        '(begin (define-command "cwd-proof" (lambda () "ok")) (execute-command "cwd-proof"))')"
+
+printf 'phase2 scheme editor: ok\n'

@@ -7,6 +7,7 @@ test: build
 	cd kakoune/test && LC_ALL=C.UTF-8 ./run
 	phase1/run.sh
 	bridge/test.sh
+	$(MAKE) -C phase2 test
 
 phase2-test:
 	$(MAKE) -C phase2 test

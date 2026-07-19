@@ -39,6 +39,29 @@ it there.
 5. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
 
+## Scheme editor image
+
+The rewrite has begun above the transaction boundary. `kmacs.scm` is a small,
+relocatable bootstrap for modules in `scm/`:
+
+- `runtime.scm` contains pure data helpers;
+- `editor.scm` owns the live command registry, late-bound dispatch, hooks,
+  validated options, multi-value registers, modes, and keymaps;
+- `editing.scm` owns selections, multicursor transforms, yank/delete/paste,
+  insertion, and the Scheme-facing undo/redo policy;
+- `stock.scm` defines the initial normal/insert mode commands and mappings.
+
+The behavioral test drives the whole intended route—key input to a Scheme
+mode/keymap, through a re-definable Scheme command and editing operator, into
+one native transaction. Redefining a mapped command changes the next keypress
+without remapping it. Hook failures are contained so later hooks still run.
+
+This is not yet an interactive terminal editor. The batch host is retained as
+a deterministic image harness while command semantics grow. Next comes richer
+selection movement and operator composition, followed by the session event
+loop and client protocol; the persistent rope can replace snapshot copying
+behind the already-tested transaction API when workload demands it.
+
 ## Bootstrap
 
 The initial executable is deliberately a batch harness, not a pretend editor.

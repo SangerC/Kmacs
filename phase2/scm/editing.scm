@@ -1,0 +1,103 @@
+;;; Selection policy and editing operators over native atomic transactions.
+
+(define *selections* '((0 0)))
+
+(define (normalize-range range)
+  (unless (and (list? range) (= (length range) 2)
+               (integer? (car range)) (integer? (cadr range))
+               (>= (car range) 0) (>= (cadr range) 0))
+    (error 'invalid-selection "a selection must be two non-negative byte offsets"))
+  (if (<= (car range) (cadr range)) range (list (cadr range) (car range))))
+
+(define (insert-range range ranges)
+  (cond ((null? ranges) (list range))
+        ((<= (car range) (caar ranges)) (cons range ranges))
+        (else (cons (car ranges) (insert-range range (cdr ranges))))))
+
+(define (sort-ranges ranges)
+  (if (null? ranges) '()
+      (insert-range (normalize-range (car ranges)) (sort-ranges (cdr ranges)))))
+
+(define (merge-ranges ranges)
+  (if (null? ranges) '()
+      (let loop ((current (car ranges)) (rest (cdr ranges)) (result '()))
+        (cond ((null? rest) (reverse (cons current result)))
+              ((<= (caar rest) (cadr current))
+               (loop (list (car current) (max (cadr current) (cadar rest)))
+                     (cdr rest) result))
+              (else (loop (car rest) (cdr rest) (cons current result)))))))
+
+(define (set-selections ranges)
+  (unless (and (list? ranges) (not (null? ranges)))
+    (error 'invalid-selection "the selection list must not be empty"))
+  (set! *selections* (merge-ranges (sort-ranges ranges)))
+  *selections*)
+
+(define (selections) *selections*)
+
+(define (replacement-list replacements)
+  (let ((values (if (string? replacements)
+                    (repeat replacements (length *selections*)) replacements)))
+    (unless (and (list? values) (= (length values) (length *selections*))
+                 (all? string? values))
+      (error 'invalid-replacements "expected one string or one per selection"))
+    values))
+
+(define (selection-edits ranges values)
+  (if (null? ranges) '()
+      (cons (list (caar ranges) (cadar ranges) (car values))
+            (selection-edits (cdr ranges) (cdr values)))))
+
+(define (ranges-after-replace ranges values collapse?)
+  (let loop ((remaining ranges) (texts values) (delta 0) (result '()))
+    (if (null? remaining) (reverse result)
+        (let* ((range (car remaining)) (text (car texts))
+               (start (+ (car range) delta))
+               (size (core-byte-length text))
+               (end (+ start size))
+               (next (if collapse? (list end end) (list start end))))
+          (loop (cdr remaining) (cdr texts)
+                (+ delta (- size (- (cadr range) (car range))))
+                (cons next result))))))
+
+(define (apply-to-selections replacements author collapse?)
+  (let* ((values (replacement-list replacements))
+         (ranges *selections*)
+         (next (ranges-after-replace ranges values collapse?)))
+    (core-apply-transaction author (core-buffer-version)
+                            (selection-edits ranges values))
+    (set! *selections* next)
+    *selections*))
+
+(define (replace-selections replacements . rest)
+  (apply-to-selections replacements
+                       (if (null? rest) "interactive" (car rest)) #f))
+
+(define (insert-text text . rest)
+  (apply-to-selections text (if (null? rest) "interactive" (car rest)) #t))
+
+(define (replace-selection start end replacement . rest)
+  (set-selections (list (list start end)))
+  (replace-selections replacement (if (null? rest) "interactive" (car rest)))
+  (core-buffer-version))
+
+(define (selected-texts)
+  (map (lambda (range) (core-buffer-slice (car range) (cadr range))) *selections*))
+
+(define (yank-selections)
+  (set-register "\"" (selected-texts)))
+
+(define (delete-selections)
+  (yank-selections)
+  (apply-to-selections "" "interactive" #t))
+
+(define (paste-register . rest)
+  (let* ((name (if (null? rest) "\"" (car rest)))
+         (values (register name)))
+    (when (null? values) (error 'empty-register "register is empty"))
+    (apply-to-selections (if (= (length values) 1) (car values) values)
+                         "interactive" #f)))
+
+(define (undo . rest) (core-undo (if (null? rest) "interactive" (car rest))))
+(define (redo . rest) (core-redo (if (null? rest) "interactive" (car rest))))
+

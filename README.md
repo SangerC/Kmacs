@@ -17,9 +17,13 @@ architectural commitments behind all of this are in **[DESIGN.md](DESIGN.md)**
 extension language is **s7 Scheme**, chosen over Janet by a working-code
 bake-off ([phase0/](phase0/)).
 
-## Status: phase 1 (the in-process embedding) is substantially built
+## Status: phase 2 is underway; phase 1 is complete
 
-[kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
+[phase2/](phase2/) is now the active from-scratch thin core. Its first Scheme
+editor image owns commands, late-bound keymaps, modes, hooks, options,
+registers, selections, and editing operators over a small native versioned
+transaction substrate. [kakoune/](kakoune/) remains the completed Phase 1
+reference implementation, with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
 regressions**, the phase-1 suite asserts 123 behaviors, and the MCP bridge

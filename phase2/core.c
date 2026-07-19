@@ -129,6 +129,21 @@ static s7_pointer core_byte_length(s7_scheme *sc, s7_pointer args)
     return s7_make_integer(sc, s7_string_length(value));
 }
 
+static s7_pointer core_buffer_slice(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer start_value = s7_car(args);
+    s7_pointer end_value = s7_cadr(args);
+    if (!s7_is_integer(start_value))
+        return s7_wrong_type_arg_error(sc, "core-buffer-slice", 1, start_value, "an integer");
+    if (!s7_is_integer(end_value))
+        return s7_wrong_type_arg_error(sc, "core-buffer-slice", 2, end_value, "an integer");
+    s7_int start = s7_integer(start_value);
+    s7_int end = s7_integer(end_value);
+    if (start < 0 || end < start || (size_t)end > current->length)
+        return core_error(sc, "invalid-range", "slice byte range is outside the buffer");
+    return s7_make_string_with_length(sc, current->text + start, end - start);
+}
+
 static int compare_edits(const void *left, const void *right)
 {
     const Edit *a = left;
@@ -298,6 +313,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return the monotonically increasing buffer version.");
     s7_define_function(sc, "core-byte-length", core_byte_length, 1, 0, false,
                        "Return a string's byte length.");
+    s7_define_function(sc, "core-buffer-slice", core_buffer_slice, 2, 0, false,
+                       "Return the text in a half-open byte range.");
     s7_define_function(sc, "core-apply-transaction", core_apply_transaction, 3, 0, false,
                        "Atomically apply (start end text) edits at an exact base version.");
     s7_define_function(sc, "core-undo", core_undo, 1, 0, false,
@@ -332,6 +349,14 @@ int main(int argc, char **argv)
     current = snapshot_new(argv[2], strlen(argv[2]));
     s7_scheme *sc = s7_init();
     define_primitives(sc);
+    const char *slash = strrchr(argv[1], '/');
+    size_t runtime_length = slash ? (size_t)(slash - argv[1]) : 1;
+    const char *runtime_source = slash ? argv[1] : ".";
+    char *runtime = checked_realloc(NULL, runtime_length + 1);
+    memcpy(runtime, runtime_source, runtime_length);
+    runtime[runtime_length] = '\0';
+    s7_define_variable(sc, "*kmacs-runtime*", s7_make_string(sc, runtime));
+    free(runtime);
     if (!s7_load(sc, argv[1])) {
         fprintf(stderr, "kmacs-core: cannot load %s\n", argv[1]);
         cleanup();
