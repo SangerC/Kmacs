@@ -155,6 +155,8 @@
 
 (define-signature "core-buffer-text" "Return the current buffer text." 'string #f 'read)
 (define-signature "core-buffer-version" "Return the current monotonic version." 'integer #f 'read)
+(define-signature "core-storage-stats"
+  "Return live rope nodes, leaves, leaf bytes, and retained snapshots." 'list #f 'read)
 (define-signature "core-buffer-slice" "Return a half-open byte range." 'string #f 'read
   '(start integer "Start byte offset.") '(end integer "Exclusive end byte offset."))
 (define-signature "core-current-client" "Return the bound request identity." 'string #f 'read)

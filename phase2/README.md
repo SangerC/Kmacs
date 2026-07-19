@@ -31,9 +31,9 @@ it there.
 
 1. **Bootstrap (done):** a native host loads the Scheme image; versioned
    buffer primitives support the first Scheme-defined editing command.
-2. **Editing kernel (in progress):** selections, atomic transactions,
+2. **Editing kernel (done, first form):** selections, atomic transactions,
    undo/redo, authorship, exact-version rejection, and conflict-detecting stale
-   rebase are present; persistent rope remains.
+   rebase run over persistent rope snapshots.
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection.
@@ -223,15 +223,21 @@ not require full repaint.
 ## Bootstrap
 
 The initial executable is deliberately a batch harness, not a pretend editor.
-It now has immutable buffer snapshots, exact-version atomic transactions,
+It now has immutable persistent-rope snapshots, exact-version atomic transactions,
 authorship, undo/redo, and a queryable transaction log in the native layer.
 The Scheme image owns selection normalization and multicursor replacement.
 Undo and redo restore old snapshots but allocate new public versions, preserving
 the rule that a stale reader can never become current again by coincidence.
 
-Snapshots currently copy their text on commit. Replacing that representation
-with a structurally shared rope is the next editing-kernel step; the public
-transaction and selection semantics do not depend on the representation.
+The rope uses immutable reference-counted leaf and concat nodes. Initial text is
+split into 256-byte leaves and assembled as a balanced tree. Transactions build
+new roots from retained unchanged slices plus new replacement leaves; undo/redo
+move between snapshot roots without copying text. Contiguous text is flattened
+and cached only when a consumer requests it, never as the edit representation.
+`core-storage-stats` exposes live nodes, leaves, leaf bytes, and retained
+snapshots. The test inserts one byte into a 4 KiB buffer and proves both undo
+snapshots together retain only 4,097 leaf bytes, then verifies undo/redo return
+the edited bytes exactly.
 
 ### Optimistic concurrency and rebase
 

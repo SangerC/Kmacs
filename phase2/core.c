@@ -11,8 +11,21 @@
 
 #include "s7.h"
 
+typedef struct Rope Rope;
+
+struct Rope {
+    size_t references;
+    size_t length;
+    enum { ROPE_LEAF, ROPE_CONCAT } kind;
+    union {
+        struct { char *bytes; } leaf;
+        struct { Rope *left; Rope *right; } concat;
+    } as;
+};
+
 typedef struct {
-    char *text;
+    Rope *root;
+    char *flattened;
     size_t length;
 } Snapshot;
 
@@ -63,6 +76,9 @@ static CapabilityBinding *capability_bindings;
 static size_t capability_binding_count;
 static char *default_profile;
 static bool capability_map_active;
+static size_t rope_nodes_live;
+static size_t rope_leaves_live;
+static size_t rope_leaf_bytes_live;
 
 static void *checked_realloc(void *ptr, size_t size)
 {
@@ -149,29 +165,143 @@ static void cleanup_capability_map(void)
     capability_map_active = false;
 }
 
-static Snapshot *snapshot_new(const char *text, size_t length)
+static Rope *rope_leaf(const char *text, size_t length)
+{
+    if (!length)
+        return NULL;
+    Rope *rope = checked_realloc(NULL, sizeof(*rope));
+    rope->references = 1;
+    rope->length = length;
+    rope->kind = ROPE_LEAF;
+    rope->as.leaf.bytes = checked_realloc(NULL, length);
+    memcpy(rope->as.leaf.bytes, text, length);
+    rope_nodes_live++;
+    rope_leaves_live++;
+    rope_leaf_bytes_live += length;
+    return rope;
+}
+
+static Rope *rope_retain(Rope *rope)
+{
+    if (rope)
+        rope->references++;
+    return rope;
+}
+
+static void rope_release(Rope *rope)
+{
+    if (!rope || --rope->references)
+        return;
+    if (rope->kind == ROPE_LEAF) {
+        rope_leaves_live--;
+        rope_leaf_bytes_live -= rope->length;
+        free(rope->as.leaf.bytes);
+    } else {
+        rope_release(rope->as.concat.left);
+        rope_release(rope->as.concat.right);
+    }
+    rope_nodes_live--;
+    free(rope);
+}
+
+static Rope *rope_concat(Rope *left, Rope *right)
+{
+    if (!left)
+        return right;
+    if (!right)
+        return left;
+    Rope *rope = checked_realloc(NULL, sizeof(*rope));
+    rope->references = 1;
+    rope->length = left->length + right->length;
+    rope->kind = ROPE_CONCAT;
+    rope->as.concat.left = left;
+    rope->as.concat.right = right;
+    rope_nodes_live++;
+    return rope;
+}
+
+static Rope *rope_from_text(const char *text, size_t length)
+{
+    const size_t chunk_size = 256;
+    size_t count = (length + chunk_size - 1) / chunk_size;
+    if (!count)
+        return NULL;
+    Rope **nodes = checked_realloc(NULL, count * sizeof(*nodes));
+    size_t index = 0;
+    for (size_t offset = 0; offset < length; offset += chunk_size) {
+        size_t size = length - offset < chunk_size ? length - offset : chunk_size;
+        nodes[index++] = rope_leaf(text + offset, size);
+    }
+    while (count > 1) {
+        size_t output = 0;
+        for (size_t input = 0; input < count; input += 2)
+            nodes[output++] = input + 1 < count
+                                  ? rope_concat(nodes[input], nodes[input + 1])
+                                  : nodes[input];
+        count = output;
+    }
+    Rope *result = nodes[0];
+    free(nodes);
+    return result;
+}
+
+static Rope *rope_slice(Rope *rope, size_t start, size_t end)
+{
+    if (!rope || start == end)
+        return NULL;
+    if (start == 0 && end == rope->length)
+        return rope_retain(rope);
+    if (rope->kind == ROPE_LEAF)
+        return rope_leaf(rope->as.leaf.bytes + start, end - start);
+    size_t left_length = rope->as.concat.left->length;
+    if (end <= left_length)
+        return rope_slice(rope->as.concat.left, start, end);
+    if (start >= left_length)
+        return rope_slice(rope->as.concat.right, start - left_length, end - left_length);
+    return rope_concat(rope_slice(rope->as.concat.left, start, left_length),
+                       rope_slice(rope->as.concat.right, 0, end - left_length));
+}
+
+static size_t rope_flatten(Rope *rope, char *destination)
+{
+    if (!rope)
+        return 0;
+    if (rope->kind == ROPE_LEAF) {
+        memcpy(destination, rope->as.leaf.bytes, rope->length);
+        return rope->length;
+    }
+    size_t left = rope_flatten(rope->as.concat.left, destination);
+    return left + rope_flatten(rope->as.concat.right, destination + left);
+}
+
+static Snapshot *snapshot_from_rope(Rope *root)
 {
     Snapshot *snapshot = checked_realloc(NULL, sizeof(*snapshot));
-    snapshot->text = checked_realloc(NULL, length + 1);
-    memcpy(snapshot->text, text, length);
-    snapshot->text[length] = '\0';
-    snapshot->length = length;
+    *snapshot = (Snapshot){root, NULL, root ? root->length : 0};
     return snapshot;
 }
 
-static Snapshot *snapshot_alloc(size_t length)
+static Snapshot *snapshot_new(const char *text, size_t length)
 {
-    Snapshot *snapshot = checked_realloc(NULL, sizeof(*snapshot));
-    snapshot->text = checked_realloc(NULL, length + 1);
-    snapshot->length = length;
-    return snapshot;
+    return snapshot_from_rope(rope_from_text(text, length));
+}
+
+static const char *snapshot_text(Snapshot *snapshot)
+{
+    if (!snapshot->flattened) {
+        snapshot->flattened = checked_realloc(NULL, snapshot->length + 1);
+        rope_flatten(snapshot->root, snapshot->flattened);
+        snapshot->flattened[snapshot->length] = '\0';
+    }
+    return snapshot->flattened;
 }
 
 static void snapshot_free(Snapshot *snapshot)
 {
     if (!snapshot)
         return;
-    free(snapshot->text);
+    rope_release(snapshot->root);
+    free(snapshot->flattened);
     free(snapshot);
 }
 
@@ -214,13 +344,22 @@ static s7_pointer core_error(s7_scheme *sc, const char *type, const char *messag
 static s7_pointer core_buffer_text(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
-    return s7_make_string_with_length(sc, current->text, (s7_int)current->length);
+    return s7_make_string_with_length(sc, snapshot_text(current), (s7_int)current->length);
 }
 
 static s7_pointer core_buffer_version(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
     return s7_make_integer(sc, buffer_version);
+}
+
+static s7_pointer core_storage_stats(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return s7_list(sc, 4, s7_make_integer(sc, (s7_int)rope_nodes_live),
+                   s7_make_integer(sc, (s7_int)rope_leaves_live),
+                   s7_make_integer(sc, (s7_int)rope_leaf_bytes_live),
+                   s7_make_integer(sc, (s7_int)(undo_count + redo_count + 1)));
 }
 
 static s7_pointer core_byte_length(s7_scheme *sc, s7_pointer args)
@@ -243,7 +382,7 @@ static s7_pointer core_buffer_slice(s7_scheme *sc, s7_pointer args)
     s7_int end = s7_integer(end_value);
     if (start < 0 || end < start || (size_t)end > current->length)
         return core_error(sc, "invalid-range", "slice byte range is outside the buffer");
-    return s7_make_string_with_length(sc, current->text + start, end - start);
+    return s7_make_string_with_length(sc, snapshot_text(current) + start, end - start);
 }
 
 static uint32_t decode_utf8(const unsigned char *text, size_t remaining, size_t *width)
@@ -281,9 +420,10 @@ static s7_pointer core_buffer_codepoints(s7_scheme *sc, s7_pointer args)
     (void)args;
     s7_pointer result = s7_nil(sc);
     size_t offset = 0;
+    const char *text = snapshot_text(current);
     while (offset < current->length) {
         size_t width = 0;
-        uint32_t codepoint = decode_utf8((const unsigned char *)current->text + offset,
+        uint32_t codepoint = decode_utf8((const unsigned char *)text + offset,
                                          current->length - offset, &width);
         result = s7_cons(sc,
                          s7_list(sc, 3, s7_make_integer(sc, codepoint),
@@ -380,19 +520,19 @@ static Snapshot *apply_edits(Edit *edits, size_t count)
         }
         new_length = new_length - removed + edits[i].length;
     }
-    Snapshot *next = snapshot_alloc(new_length);
+    Rope *root = NULL;
     size_t source = 0;
-    size_t destination = 0;
     for (size_t i = 0; i < count; ++i) {
-        size_t unchanged = edits[i].start - source;
-        memcpy(next->text + destination, current->text + source, unchanged);
-        destination += unchanged;
-        memcpy(next->text + destination, edits[i].text, edits[i].length);
-        destination += edits[i].length;
+        root = rope_concat(root, rope_slice(current->root, source, edits[i].start));
+        root = rope_concat(root, rope_from_text(edits[i].text, edits[i].length));
         source = edits[i].end;
     }
-    memcpy(next->text + destination, current->text + source, current->length - source);
-    next->text[new_length] = '\0';
+    root = rope_concat(root, rope_slice(current->root, source, current->length));
+    Snapshot *next = snapshot_from_rope(root);
+    if (next->length != new_length) {
+        fprintf(stderr, "kmacs-core: rope length mismatch\n");
+        exit(1);
+    }
     return next;
 }
 
@@ -582,6 +722,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return the current immutable buffer snapshot as text.");
     s7_define_function(sc, "core-buffer-version", core_buffer_version, 0, 0, false,
                        "Return the monotonically increasing buffer version.");
+    s7_define_function(sc, "core-storage-stats", core_storage_stats, 0, 0, false,
+                       "Return live rope nodes, leaves, leaf bytes, and snapshots.");
     s7_define_function(sc, "core-byte-length", core_byte_length, 1, 0, false,
                        "Return a string's byte length.");
     s7_define_function(sc, "core-buffer-slice", core_buffer_slice, 2, 0, false,

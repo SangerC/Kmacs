@@ -102,6 +102,20 @@ assert_eq "insertion inside a stale target is a conflict" \
                      (lambda error "rejected"))))
              (list (core-buffer-text) (core-buffer-version) result)))')"
 
+large_buffer=$(python3 -c 'print("a" * 4096, end="")')
+assert_eq "persistent rope structurally shares retained snapshots" \
+    '("aXa" #t 2 "aXa")' \
+    "$(run "$large_buffer" \
+        '(begin
+           (core-apply-transaction "agent" 0 (list (list 2048 2048 "X")))
+           (let* ((before-undo (core-buffer-slice 2047 2050))
+                  (statistics (core-storage-stats))
+                  (shared (< (caddr statistics) 5000))
+                  (snapshots (cadddr statistics)))
+             (undo) (redo)
+             (list before-undo shared snapshots
+                   (core-buffer-slice 2047 2050))))')"
+
 assert_eq "undo and redo restore snapshots but advance versions" \
     '("aXc" 3 ((1 "agent" "edit") (2 "human" "undo") (3 "human" "redo")))' \
     "$(run abc \
