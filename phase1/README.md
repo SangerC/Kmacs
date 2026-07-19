@@ -598,7 +598,7 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
 ## Phase-1 status: the thesis is demonstrated
 
 Every architectural claim phase 1 set out to prove is now built and
-end-to-end tested (upstream 533/0, this suite ~95 assertions, bridge 11/11):
+end-to-end tested (upstream 533/0, this suite ~105 assertions, bridge 11/11):
 
 - the in-process extension substrate — §1's four-point checklist, live and
   synchronous, errors contained both ways;
@@ -617,9 +617,11 @@ end-to-end tested (upstream 533/0, this suite ~95 assertions, bridge 11/11):
 - **structural syntax** (§7.1/§8.2) — in-process tree-sitter, N grammars,
   structural selections + text objects, incremental highlighting on the
   render path;
-- **language intelligence** (§6) — the eglot-split LSP client: incremental
-  sync from the change stream, in-buffer diagnostics, definition, references,
-  hover, completion;
+- **language intelligence** (§6) — the eglot-split LSP client: utf-8
+  positionEncoding negotiation, incremental sync from the change stream,
+  in-buffer diagnostics, definition, references, hover, completion, and
+  rename + code actions landing as authored cross-file changesets (server
+  applyEdit included);
 - **proposal states** (§4.4) — "agent proposes, human accepts" as ghost text
   + the transaction layer, proposing granted even to readonly.
 
