@@ -98,6 +98,18 @@ while True:
               "result": [{"uri": "file:///DEF/target.c",
                           "range": {"start": {"line": 41, "character": 2},
                                     "end": {"line": 41, "character": 5}}}]})
+    elif method == "textDocument/references":
+        send({"jsonrpc": "2.0", "id": msg["id"],
+              "result": [{"uri": "file:///REF/a.c",
+                          "range": {"start": {"line": 4, "character": 1},
+                                    "end": {"line": 4, "character": 5}}},
+                         {"uri": "file:///REF/b.c",
+                          "range": {"start": {"line": 9, "character": 3},
+                                    "end": {"line": 9, "character": 7}}}]})
+    elif method == "textDocument/hover":
+        send({"jsonrpc": "2.0", "id": msg["id"],
+              "result": {"contents": {"kind": "markdown",
+                                      "value": "fake hover: TODO is doomed"}}})
     elif method == "shutdown":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
     elif method == "exit":

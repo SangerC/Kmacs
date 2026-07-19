@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts 79 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 81 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -106,7 +106,8 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   (`kak-lsp-spawn` runs the server as a persistent coprocess; JSON-RPC framed
   on the editor's own event loop; JSON ↔ scheme data directly), while the
   whole protocol lives in [lsp.scm](kakoune/scm/lsp.scm), redefinable live:
-  handshake, request correlation, per-buffer diagnostics, definition jumps.
+  handshake, request correlation, per-buffer diagnostics, definition jumps,
+  references in the picker, hover.
   `didOpen`/`didChange` are stamped with the same buffer version the
   transaction layer uses — one version-stamp story across editing and
   language intelligence. Sync is **incremental**: `didChange` events come

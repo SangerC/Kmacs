@@ -487,15 +487,25 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   the painted option carries `1.1,1.3|LspError` stamped with the server
   version, and the cursor-line echo surfaces the live message.
 
+- **References through the picker + hover** (`lsp.scm`): §6.2's fourth
+  bullet — "the picker interface (§5) for references" — cashed literally.
+  `:lsp-references` normalizes the server's locations to `(path line col)`
+  and presents them in the same `kak-picker` the workspace switcher uses;
+  selecting jumps via `kak-show-location`. `:lsp-hover` shows hover text in
+  an info box, contents normalized across the string / `{kind,value}` /
+  array shapes the spec allows. Both reuse `kmacs--lsp-cursor-params` (one
+  place computes textDocument+position) and the request/correlate/surface
+  pattern. Verified (test 34d): references normalize to picker-ready
+  locations; hover contents normalize to text.
+
 ## Next
 
-The LSP arc is open with incremental sync and in-buffer diagnostics landed.
-Next layers: UTF-16 position conversion for non-ASCII lines (LSP 3.17
-`positionEncoding` negotiation first, conversion for legacy servers after),
-references through the picker, and completion. From §9.3: per-agent disk
-attribution ("disk/agent-X") and reload-as-rebase against unsaved edits.
-§4.4 overlays (ghost text, inlay hints) remain the next core-side render
-feature.
+The LSP arc: completion (kakoune's option-based completer feed) and UTF-16
+position conversion for non-ASCII lines (LSP 3.17 `positionEncoding`
+negotiation first, conversion for legacy servers after). From §9.3:
+per-agent disk attribution ("disk/agent-X") and reload-as-rebase against
+unsaved edits. §4.4 overlays (ghost text, inlay hints) remain the next
+core-side render feature.
 
 One micro-optimization stays open by choice: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

@@ -278,21 +278,64 @@
                (kmacs--lsp-ref loc "range" "start" "line")
                (kmacs--lsp-ref loc "range" "start" "character")))))
 
+(define (kmacs--lsp-cursor-params)   ; textDocument + position at the cursor
+  (let ((pos (car (kak-selection-ranges))))
+    (list (cons "textDocument" (list (cons "uri" (kmacs--lsp-uri))))
+          (cons "position" (list (cons "line" (caddr pos))
+                                 (cons "character" (cadddr pos)))))))
+
 (define (kak-lsp-definition ft k)
   "(kak-lsp-definition ft k) request the definition at the cursor; k gets (path line col) 0-based, or #f"
-  (let ((id (hash-table-ref kmacs--lsp-by-ft ft))
-        (pos (car (kak-selection-ranges))))
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
     (and id
          (begin
            (kmacs--lsp-request id "textDocument/definition"
-             (list (cons "textDocument" (list (cons "uri" (kmacs--lsp-uri))))
-                   (cons "position" (list (cons "line" (caddr pos))
-                                          (cons "character" (cadddr pos)))))
+             (kmacs--lsp-cursor-params)
              (lambda (result)
                (k (cond ((and (vector? result) (> (vector-length result) 0))
                          (kmacs--lsp-location->list (vector-ref result 0)))
                         ((pair? result) (kmacs--lsp-location->list result))
                         (else #f)))))
+           #t))))
+
+;; ---- references -----------------------------------------------------------
+(define (kmacs--lsp-locations->list result)
+  (cond ((vector? result) (map kmacs--lsp-location->list (vector->list result)))
+        ((pair? result) (list (kmacs--lsp-location->list result)))
+        (else ())))
+
+(define (kak-lsp-references ft k)
+  "(kak-lsp-references ft k) references to the symbol at the cursor; k gets a list of (path line col), 0-based"
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+    (and id
+         (begin
+           (kmacs--lsp-request id "textDocument/references"
+             (append (kmacs--lsp-cursor-params)
+                     (list (cons "context" (list (cons "includeDeclaration" #t)))))
+             (lambda (result) (k (kmacs--lsp-locations->list result))))
+           #t))))
+
+;; ---- hover ------------------------------------------------------------------
+(define (kmacs--lsp-hover-text contents)  ; string | {kind,value} | array of those
+  (cond ((string? contents) contents)
+        ((vector? contents)
+         (apply string-append
+                (map (lambda (c) (string-append (kmacs--lsp-hover-text c) "\n"))
+                     (vector->list contents))))
+        ((pair? contents) (or (kmacs--lsp-get contents "value") ""))
+        (else "")))
+
+(define (kak-lsp-hover ft k)
+  "(kak-lsp-hover ft k) hover text at the cursor; k gets a string, or #f when the server has nothing"
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+    (and id
+         (begin
+           (kmacs--lsp-request id "textDocument/hover"
+             (kmacs--lsp-cursor-params)
+             (lambda (result)
+               (k (and (pair? result)
+                       (let ((text (kmacs--lsp-hover-text (kmacs--lsp-get result "contents"))))
+                         (and (> (length text) 0) text))))))
            #t))))
 
 ;; ---- signatures (contracts + docs; MCP projection for the read surface) --
@@ -318,6 +361,12 @@
 (kak-defsig "kak-lsp-definition" "definition at the cursor; the callback receives (path line col) or #f" 'boolean #t
   '("ft" string "kakoune filetype")
   '("k" procedure "(k location)"))
+(kak-defsig "kak-lsp-references" "references to the symbol at the cursor; the callback receives a list of (path line col)" 'boolean #t
+  '("ft" string "kakoune filetype")
+  '("k" procedure "(k locations)"))
+(kak-defsig "kak-lsp-hover" "hover text at the cursor; the callback receives a string or #f" 'boolean #t
+  '("ft" string "kakoune filetype")
+  '("k" procedure "(k text)"))
 (for-each kmacs--wrap-contract!
           '("kak-lsp-register-filetype" "kak-lsp-ready" "kak-lsp-stop"
             "kak-lsp-open" "kak-lsp-sync" "kak-lsp-diagnostics"
@@ -374,3 +423,29 @@
         (lambda (loc)
           (when (and loc (not (equal? client "")))
             (kak-show-location client (car loc) (+ 1 (cadr loc)))))))))
+
+;; :lsp-references — every reference to the symbol at the cursor, in the §5
+;; picker; selecting one jumps there. The §6.2 prediction, cashed: references
+;; reduce to the same picker primitive Magit-class UIs use.
+(kak-define-command "lsp-references"
+  (lambda ()
+    (let ((client (kak-current-client)))
+      (kak-lsp-references (kak-option "filetype")
+        (lambda (locs)
+          (unless (or (null? locs) (equal? client ""))
+            (kak-picker client
+              (map (lambda (loc)
+                     (list (string-append (car loc) ":" (number->string (+ 1 (cadr loc))))
+                           (let ((l loc) (c client))
+                             (lambda () (kak-show-location c (car l) (+ 1 (cadr l)))))))
+                   locs))))))))
+
+;; :lsp-hover — the server's hover text in an info box
+(kak-define-command "lsp-hover"
+  (lambda ()
+    (let ((client (kak-current-client)))
+      (kak-lsp-hover (kak-option "filetype")
+        (lambda (text)
+          (when (and text (not (equal? client "")))
+            (kak-exec (string-append "evaluate-commands -client " client
+                                     " %{ info " (kak-quote text) " }"))))))))

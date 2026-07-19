@@ -782,6 +782,16 @@ keeps typing, the §8.1 transform reused for free. `:lsp-diag-info` echoes
 the cursor line's messages. (§4.4 overlays remain future work for what
 ranges can't express — ghost text, inlay hints.)
 
+*Also delivered: references through the picker, and hover.* The fourth
+bullet above ("the picker interface (§5) for references"), cashed:
+`:lsp-references` normalizes the server's locations and presents them in
+the same picker primitive the workspace switcher and Magit-class UIs use —
+select to jump. `:lsp-hover` shows the server's hover text in an info box
+(contents normalized across the string / `{kind,value}` / array shapes the
+spec allows). Both are the established request/correlate/surface pattern in
+scheme; still open in the arc: completion, and UTF-16 positions for legacy
+servers.
+
 ### 6.3 Designed with agents in mind
 
 The headless test says agents emphatically need LSP — and today's editors

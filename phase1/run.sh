@@ -912,6 +912,20 @@ case "$(cat "$tmp/lsp-ranges" 2>/dev/null)" in
 esac
 assert_eq "cursor-line diagnostic messages surface for the echo layer" \
     '("isynced v3 len35")' "$(cat "$tmp/lsp-line" 2>/dev/null)"
+# 34d. references + hover: the same request/correlate/surface shape.
+# References normalize to (path line col) lists — the picker items §6.2
+# promised; hover normalizes string / {kind,value} / array contents.
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
+  (kak-lsp-references \"c\" (lambda (locs)
+    (call-with-output-file \"$tmp/lsp-refs\" (lambda (p) (write locs p)))))
+  (kak-lsp-hover \"c\" (lambda (text)
+    (call-with-output-file \"$tmp/lsp-hover\" (lambda (p) (write text p))))))} }" | "$kak" -p "$S"
+sleep 1.0
+assert_eq "references normalize to picker-ready locations" \
+    '(("/REF/a.c" 4 1) ("/REF/b.c" 9 3))' "$(cat "$tmp/lsp-refs" 2>/dev/null)"
+assert_eq "hover contents normalize to text" \
+    '"fake hover: TODO is doomed"' "$(cat "$tmp/lsp-hover" 2>/dev/null)"
+
 # 34b. incremental sync, the hard cases: a multi-line insert, an interactive
 # multicursor edit, and a cross-line replace, all sent as ring events — then
 # the server's RECONSTRUCTED document (it applies the events to its own
