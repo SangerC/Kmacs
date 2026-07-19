@@ -1234,6 +1234,20 @@ authored transactions ("disk/agent-X") through the same §8.1 rebase
 machinery as any concurrent author: attributable, reviewable, mergeable
 with unsaved local edits. The modal dies.
 
+*Delivered, first form (phase 1): attribution.* `reload()` is the one path
+where content enters a buffer from outside the editor — a git checkout, a
+build step, another process writing the file — and its diff lands in the
+native change stream like any edit. A session-lifetime observer
+(`g_reload_notify`, carrying the pre-reload version) logs the span into the
+authored transaction log as author **"disk"**, always on: an agent reading
+`kak-transactions` sees the external change attributed as such, not blurred
+into "interactive", and `kak-author-stats` counts disk as an author. The
+§7.5 WAL re-baselines across the reload (a fresh snapshot record), so crash
+recovery stays byte-identical even after external content arrived. The
+further §9.3 promises — per-agent disk attribution ("disk/agent-X" via
+workspace metadata) and reload-as-rebase against unsaved edits (killing the
+modal) — remain open; they build on this attribution substrate.
+
 ### 9.4 Workspace providers, not workspace management
 
 Viewer-not-host: the editor never reimplements workspace or worktree

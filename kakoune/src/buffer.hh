@@ -314,12 +314,18 @@ private:
 // buffer mutation funnels through do_insert/do_erase — insert, erase,
 // replace, undo, redo, history moves — so a hook there sees every edit
 // whatever its source, with the inserted content in hand, BEFORE the buffer
-// changes (so an observer can snapshot pre-change state lazily). reload()
-// rewrites lines outside that funnel and reports Reload (post-swap) so
-// observers can re-baseline. Null (zero overhead) unless a journal is on.
-enum class EditNotify { Insert, Erase, Reload };
+// changes (so an observer can snapshot pre-change state lazily). Null (zero
+// overhead) unless a journal is on.
+enum class EditNotify { Insert, Erase };
 extern void (*g_edit_notify)(Buffer&, EditNotify, BufferCoord begin,
                              BufferCoord end, StringView content);
+
+// kmacs (§7.5/§9.3): reload() is the one content path outside the do_*
+// funnel — external file changes entering the buffer wholesale. Fired after
+// the swap with the pre-reload timestamp, so an observer can both attribute
+// the change span to its true author ("disk", §9.3) and re-baseline any
+// journal. Installed for the life of the session.
+extern void (*g_reload_notify)(Buffer&, size_t before_timestamp);
 
 }
 

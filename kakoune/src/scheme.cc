@@ -637,8 +637,6 @@ void journal_notify(Buffer& buffer, EditNotify ev, BufferCoord begin,
         auto it = files.find(key);
         if (it == files.end())
         {
-            if (ev == EditNotify::Reload)
-                return; // not yet journaled; first edit snapshots post-reload
             FILE* fp = fopen(journal_path_for(buffer.name()).c_str(), "wb");
             if (not fp)
                 return; // journaling must never break editing
@@ -646,29 +644,56 @@ void journal_notify(Buffer& buffer, EditNotify ev, BufferCoord begin,
             journal_write_blob(fp, 'S', buffer_full_text(buffer)); // pre-change base
         }
         FILE* fp = it->second.fp;
-        if (ev == EditNotify::Reload) // content rewritten wholesale: re-baseline
-            journal_write_blob(fp, 'S', buffer_full_text(buffer));
-        else
+        if (journal_author() != it->second.author)
         {
-            if (journal_author() != it->second.author)
-            {
-                it->second.author = journal_author();
-                journal_write_blob(fp, 'A', it->second.author);
-            }
-            if (ev == EditNotify::Insert)
-            {
-                fprintf(fp, "I %d %d %d\n", (int)begin.line, (int)begin.column,
-                        (int)content.length());
-                fwrite(content.data(), 1, (size_t)(int)content.length(), fp);
-                fputc('\n', fp);
-            }
-            else
-                fprintf(fp, "E %d %d %d %d\n", (int)begin.line, (int)begin.column,
-                        (int)end.line, (int)end.column);
+            it->second.author = journal_author();
+            journal_write_blob(fp, 'A', it->second.author);
         }
+        if (ev == EditNotify::Insert)
+        {
+            fprintf(fp, "I %d %d %d\n", (int)begin.line, (int)begin.column,
+                    (int)content.length());
+            fwrite(content.data(), 1, (size_t)(int)content.length(), fp);
+            fputc('\n', fp);
+        }
+        else
+            fprintf(fp, "E %d %d %d %d\n", (int)begin.line, (int)begin.column,
+                    (int)end.line, (int)end.column);
         fflush(fp);
     }
     catch (...) {} // journaling must never break editing
+}
+
+// the g_reload_notify observer (§9.3, disk is just another author): reload()
+// is the one path where content enters a buffer from OUTSIDE the editor — a
+// git checkout, a build step, another process writing the file. Its diff
+// lands in the native change stream like any edit, so attributing the span
+// is one log entry: author "disk". Always on (installed at scheme init, not
+// gated on journaling) — an agent reading kak-transactions sees external
+// changes attributed as such, not blurred into "interactive". Also
+// re-baselines the WAL when journaling: reload rewrote lines outside the
+// do_* funnel, so the journal needs a fresh snapshot to stay replayable.
+void reload_notify(Buffer& buffer, size_t before)
+{
+    if (journal_replaying()) // recovery replays S records via reload()
+        return;
+    if (not (buffer.flags() & Buffer::Flags::File))
+        return;
+    try
+    {
+        if (buffer.timestamp() > before) // a forced reload may change nothing
+            log_tx(buffer, before, "disk", "");
+        if (not journal_dir().empty())
+        {
+            auto it = journal_files().find(std::string{buffer.name().c_str()});
+            if (it != journal_files().end()) // journaled: re-baseline
+            {
+                journal_write_blob(it->second.fp, 'S', buffer_full_text(buffer));
+                fflush(it->second.fp);
+            }
+        }
+    }
+    catch (...) {} // observation must never break the reload
 }
 
 // (kak-journal-enable [dir]) -> the journal directory. Installs the edit
@@ -2367,6 +2392,7 @@ s7_scheme* scheme_instance()
     if (not g_scheme)
     {
         g_scheme = s7_init();
+        g_reload_notify = &reload_notify; // §9.3: disk authorship is always on
         auto define = [](const char* name, s7_function fn, s7_int req, s7_int opt, const char* doc) {
             s7_define_function(g_scheme, name, fn, req, opt, false, doc);
         };

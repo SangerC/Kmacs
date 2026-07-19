@@ -195,6 +195,7 @@ Buffer::Modification Buffer::Modification::inverse() const
 void Buffer::reload(BufferLines lines, ByteOrderMark bom, EolFormat eolformat, FsStatus fs_status)
 {
     const bool record_undo = not (m_flags & Flags::NoUndo);
+    const size_t ts_before = timestamp(); // kmacs §9.3: the pre-reload version
 
     commit_undo_group();
 
@@ -264,8 +265,8 @@ void Buffer::reload(BufferLines lines, ByteOrderMark bom, EolFormat eolformat, F
     m_last_save_history_id = m_history_id;
     m_fs_status = fs_status;
 
-    if (g_edit_notify) // kmacs §7.5: lines rewritten outside do_*; re-baseline
-        g_edit_notify(*this, EditNotify::Reload, {}, {}, {});
+    if (g_reload_notify) // kmacs §7.5/§9.3: content arrived outside do_*
+        g_reload_notify(*this, ts_before);
 }
 
 void Buffer::commit_undo_group()
@@ -396,8 +397,9 @@ void Buffer::check_invariant() const
 #endif
 }
 
-// kmacs (§7.5): the edit-journal observation hook; see buffer.hh
+// kmacs (§7.5/§9.3): the edit-journal / reload observation hooks; see buffer.hh
 void (*g_edit_notify)(Buffer&, EditNotify, BufferCoord, BufferCoord, StringView) = nullptr;
+void (*g_reload_notify)(Buffer&, size_t) = nullptr;
 
 BufferRange Buffer::do_insert(BufferCoord pos, StringView content)
 {

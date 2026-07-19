@@ -421,6 +421,24 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   per-keystroke fsync fails the §8.4 budget. Off by default; `:journal-enable`
   opts a session in.
 
+- **Disk is just another author** (`buffer.{hh,cc}`, `scheme.cc`, DESIGN
+  §9.3): external file changes are now attributed, not anonymous. `reload()`
+  is the one path where content enters a buffer from outside the editor (git
+  checkout, build step, another process); its diff already lands in the
+  native change stream, so a session-lifetime observer — `g_reload_notify`,
+  fired with the pre-reload version — logs the span into the authored
+  transaction log as author **"disk"**. Always on, no opt-in: an agent
+  reading `kak-transactions` sees `("claude" …) ("disk" …) ("interactive" …)`
+  gaplessly, and `kak-author-stats` counts disk as an author. The §7.5 WAL
+  re-baselines across the reload with a fresh snapshot record, so crash
+  recovery stays byte-identical even after external content arrived. Zero
+  new API — pure semantics on the existing log. Verified (phase1 test 33):
+  an external write + `edit!` shows up as a "disk" transaction between an
+  authored and an interactive one, and post-reload recovery is
+  byte-identical. Refactoring note: the journal's overloaded Reload edit
+  event became this dedicated hook — reload attribution needed the
+  pre-reload version stamp, which the edit-record shape couldn't carry.
+
 ## Next
 
 The transaction/journal and presence stories are complete. One documented

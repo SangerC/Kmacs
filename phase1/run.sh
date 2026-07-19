@@ -836,6 +836,37 @@ case "$(cat "$tmp/j-cmd" 2>/dev/null)" in
   *) echo "  FAIL: :journal-recover scratch: $(cat "$tmp/j-cmd" 2>/dev/null)"; fails=$((fails + 1));;
 esac
 
+# 33. disk is just another author (§9.3): reload() is the one path where
+# content enters a buffer from outside the editor. Its span lands in the
+# authored log as author "disk" — an agent reading the didChange stream sees
+# a git checkout attributed as such, not blurred into "interactive" — and
+# blame stats count it. The WAL re-baselines across the reload, so crash
+# recovery stays byte-identical even after external content arrived.
+printf 'alpha\nbeta\n' > "$tmp/dk.txt"
+printf '%s\n' "s7 %{(kak-journal-enable)}
+edit $tmp/dk.txt
+s7 %{(begin
+  (define dk-base (kak-buffer-version))
+  (kak-apply-transaction \"claude\" dk-base (list (list 0 0 0 5 \"ALPHA\"))))}" | "$kak" -p "$S"
+sleep 0.4
+printf 'ALPHA\nbeta\ngamma-from-disk\n' > "$tmp/dk.txt"   # changed OUTSIDE the editor
+printf '%s\n' "evaluate-commands -buffer $tmp/dk.txt %{ edit!; s7 %{(begin
+  (kak-replace-selections (list \"Z\"))
+  (call-with-output-file \"$tmp/dk-log\" (lambda (p)
+    (write (map car (kak-transactions dk-base)) p)))
+  (call-with-output-file \"$tmp/dk-expected\" (lambda (p) (display (kak-buffer-text) p)))
+  (call-with-output-file \"$tmp/dk-jpath\" (lambda (p) (display (kak-journal-path \"$tmp/dk.txt\") p)))
+  (kak-journal-disable))} }" | "$kak" -p "$S"
+sleep 0.5
+assert_eq "external reload attributed to author disk in the log" \
+    '("claude" "disk" "interactive")' "$(cat "$tmp/dk-log" 2>/dev/null)"
+printf '%s\n' "s7 %{(call-with-output-file \"$tmp/dk-recovered\" (lambda (p)
+  (display (kak-journal-recover \"$(cat "$tmp/dk-jpath" 2>/dev/null)\") p)))}" | "$kak" -p "$S"
+sleep 0.4
+if cmp -s "$tmp/dk-expected" "$tmp/dk-recovered"; then
+    echo "  ok: WAL re-baselined across the reload; recovery still byte-identical"
+else echo "  FAIL: post-reload recovery mismatch"; fails=$((fails + 1)); fi
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null
@@ -843,8 +874,9 @@ wait "$kakpid" 2>/dev/null
 rm -rf "$tmp"
 # registry files outlive their sessions (stale-reaping is future work)
 rm -f "${XDG_RUNTIME_DIR:-/tmp}"/kakoune*/"$S.kmacs" /tmp/kakoune-*/"$S.kmacs" 2>/dev/null
-# the killed journal-test session's WAL directory
+# the journal-test sessions' WAL directories
 rm -rf "${XDG_RUNTIME_DIR:-/tmp}"/kakoune*/"$JS.journal" /tmp/kakoune-*/"$JS.journal" 2>/dev/null
+rm -rf "${XDG_RUNTIME_DIR:-/tmp}"/kakoune*/"$S.journal" /tmp/kakoune-*/"$S.journal" 2>/dev/null
 
 echo
 if [ "$fails" -eq 0 ]; then echo "all tests passed"; else echo "$fails test(s) FAILED"; exit 1; fi
