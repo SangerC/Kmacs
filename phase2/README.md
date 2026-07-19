@@ -69,7 +69,7 @@ This is not yet an interactive terminal editor. The batch host is retained as
 a deterministic image harness while command semantics grow. Character, line,
 and next-word motion plus operator composition are now present, and the session
 event loop keeps the image live across identity-bound clients. Next comes
-capability binding and explicit protocol errors; the persistent rope can
+capability binding and the generated tool projection; the persistent rope can
 replace snapshot copying behind the already-tested transaction API when
 workload demands it.
 
@@ -86,9 +86,12 @@ phase2/kmacs-client.py /tmp/kmacs.sock '(core-stop)'
 
 Every connection must first send `HELLO <byte-length>\n<client-name>`; only
 then may it send `EVAL <byte-length>\n<payload>`. Replies are
-`OK <byte-length>\n<payload>`, with a 16 MiB request ceiling. Framing is byte
-based, accepts fragmented socket reads, and does not confuse newlines inside a
-Scheme expression with message boundaries. Client names are validated, unique
+`OK <byte-length>\n<payload>` on success or
+`ERR <byte-length>\n<payload>` when Scheme evaluation raises, with a 16 MiB
+request ceiling. The error boundary is implemented in the live Scheme image;
+an uncaught request error is contained and the session continues serving later
+requests. Framing is byte based, accepts fragmented socket reads, and does not
+confuse newlines inside a Scheme expression with message boundaries. Client names are validated, unique
 among live connections, and immutable for the connection lifetime. Scheme sees
 the request identity through `core-current-client`, maintains the live roster,
 and receives connect/disconnect hooks. Up to 32 clients share the same event
@@ -98,9 +101,9 @@ it through another, edits with the bound identity as author, and observes the
 authored transaction through the first.
 
 This is the transport bootstrap, not the final public protocol. Before remote
-or untrusted clients use it, replies need explicit error frames and each bound
-identity needs a capability profile. The typed tool-schema projection proven
-in Phase 1 then sits above this framing.
+or untrusted clients use it, each bound identity needs a capability profile.
+The typed tool-schema projection proven in Phase 1 then sits above this
+framing.
 
 ## Bootstrap
 

@@ -208,7 +208,7 @@ def frame(kind, payload_text):
     payload = payload_text.encode()
     return f"{kind} {len(payload)}\n".encode() + payload
 
-def receive(client):
+def receive_frame(client):
     header = bytearray()
     while not header.endswith(b"\n"):
         chunk = client.recv(1)
@@ -216,7 +216,6 @@ def receive(client):
             raise AssertionError("server closed before response header")
         header.extend(chunk)
     kind, raw_length = header[:-1].decode().split(" ", 1)
-    assert kind == "OK", header
     remaining = int(raw_length)
     payload = bytearray()
     while len(payload) < remaining:
@@ -224,7 +223,12 @@ def receive(client):
         if not chunk:
             raise AssertionError("server closed during response payload")
         payload.extend(chunk)
-    return payload.decode()
+    return kind, payload.decode()
+
+def receive(client):
+    kind, payload = receive_frame(client)
+    assert kind == "OK", (kind, payload)
+    return payload
 
 first = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -250,6 +254,13 @@ duplicate.connect(path)
 duplicate.sendall(frame("HELLO", "first"))
 assert duplicate.recv(1) == b""
 duplicate.close()
+
+first.sendall(frame("EVAL", '(definitely-not-defined)'))
+kind, error = receive_frame(first)
+assert kind == "ERR", (kind, error)
+assert error
+first.sendall(frame("EVAL", '(+ 20 22)'))
+assert receive(first) == '42'
 
 first.sendall(frame("EVAL", '(define-command "shared" (lambda () "from-first"))'))
 assert receive(first) == '"shared"'

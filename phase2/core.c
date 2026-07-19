@@ -485,13 +485,31 @@ static bool write_all(int fd, const char *data, size_t length)
     return true;
 }
 
-static bool send_result(int fd, const char *result)
+static bool send_result(int fd, const char *kind, const char *result)
 {
     size_t length = strlen(result);
     char header[64];
-    int header_length = snprintf(header, sizeof(header), "OK %zu\n", length);
+    int header_length = snprintf(header, sizeof(header), "%s %zu\n", kind, length);
     return header_length > 0 && write_all(fd, header, (size_t)header_length) &&
            write_all(fd, result, length);
+}
+
+static char *evaluate_session(s7_scheme *sc, const char *expression, bool *success)
+{
+    s7_pointer procedure = s7_name_to_value(sc, "session-evaluate");
+    if (procedure == s7_undefined(sc) || !s7_is_procedure(procedure)) {
+        *success = true;
+        return evaluate(sc, expression);
+    }
+    s7_pointer wrapped = s7_call(sc, procedure,
+                                 s7_list(sc, 1, s7_make_string(sc, expression)));
+    if (!s7_is_list(sc, wrapped) || s7_list_length(sc, wrapped) != 2 ||
+        !s7_is_boolean(s7_car(wrapped))) {
+        *success = false;
+        return copy_c_string("(invalid session-evaluate result)");
+    }
+    *success = s7_boolean(sc, s7_car(wrapped));
+    return s7_object_to_c_string(sc, s7_cadr(wrapped));
 }
 
 static void notify_client(s7_scheme *sc, const char *procedure_name, const char *name)
@@ -576,13 +594,14 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
             }
             client->name = payload;
             notify_client(sc, "client-connected", client->name);
-            sent = send_result(client->fd, "#t");
+            sent = send_result(client->fd, "OK", "#t");
         } else {
             current_client_name = client->name;
-            char *result = evaluate(sc, payload);
+            bool success = false;
+            char *result = evaluate_session(sc, payload, &success);
             current_client_name = NULL;
             free(payload);
-            sent = send_result(client->fd, result);
+            sent = send_result(client->fd, success ? "OK" : "ERR", result);
             free(result);
         }
         client->frame = FRAME_NONE;

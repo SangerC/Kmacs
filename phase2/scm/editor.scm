@@ -32,6 +32,11 @@
   (run-hook "client-disconnected" name)
   name)
 
+(define (session-evaluate expression)
+  (catch #t
+    (lambda () (list #t (eval-string expression)))
+    (lambda error (list #f error))))
+
 (define (define-command name procedure . rest)
   (unless (procedure? procedure)
     (error 'wrong-type-arg "command implementation must be a procedure"))

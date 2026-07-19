@@ -23,9 +23,12 @@ def request(connection: socket.socket, kind: str, payload: str) -> str:
     while not header.endswith(b"\n"):
         header.extend(read_exact(connection, 1))
     response_kind, raw_length = header[:-1].decode().split(" ", 1)
+    result = read_exact(connection, int(raw_length)).decode()
+    if response_kind == "ERR":
+        raise RuntimeError(f"session error: {result}")
     if response_kind != "OK":
         raise RuntimeError(f"unexpected response: {header!r}")
-    return read_exact(connection, int(raw_length)).decode()
+    return result
 
 
 def main() -> int:
