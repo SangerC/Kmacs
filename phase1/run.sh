@@ -1145,7 +1145,7 @@ esac
 # through the same authored-changeset path as rename.
 printf '%s\n' "evaluate-commands -buffer $tmp/rn-a.c %{ s7 %{(kak-lsp-code-actions \"c\" (lambda (actions)
   (call-with-output-file \"$tmp/ca-list\" (lambda (p) (write (map car actions) p)))
-  (kak-lsp-apply-action (cdr (car actions)))))} }" | "$kak" -p "$S"
+  (kak-lsp-apply-action \"c\" (cdr (car actions)))))} }" | "$kak" -p "$S"
 sleep 1.0
 printf '%s\n' "evaluate-commands -buffer $tmp/rn-a.c %{ s7 %{(call-with-output-file \"$tmp/ca-text\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$S"
 sleep 0.4
@@ -1156,6 +1156,28 @@ esac
 case "$(cat "$tmp/ca-text" 2>/dev/null)" in
   FIXED*) echo "  ok: applying a code action lands its edit via the changeset path";;
   *) echo "  FAIL: code action apply: $(cat "$tmp/ca-text" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+# 36c. command-form action -> workspace/executeCommand -> the server pushes a
+# workspace/applyEdit back, which the client applies as an authored changeset.
+# A fresh file so only this loop touches it.
+printf 'TODO cmd\n' > "$tmp/cmd.c"
+printf '%s\n' "edit $tmp/cmd.c
+s7 %{(kak-lsp-open \"c\")}" | "$kak" -p "$S"
+sleep 0.6
+printf '%s\n' "evaluate-commands -buffer $tmp/cmd.c %{ set-option buffer filetype c; s7 %{(kak-lsp-code-actions \"c\" (lambda (actions)
+  (kak-lsp-apply-action \"c\" (cdr (cadr actions)))))} }" | "$kak" -p "$S"
+sleep 1.2
+printf '%s\n' "evaluate-commands -buffer $tmp/cmd.c %{ s7 %{(begin
+  (call-with-output-file \"$tmp/cmd-text\" (lambda (p) (display (kak-buffer-text) p)))
+  (call-with-output-file \"$tmp/cmd-log\" (lambda (p) (write (map car (kak-transactions 0)) p))))} }" | "$kak" -p "$S"
+sleep 0.4
+case "$(cat "$tmp/cmd-text" 2>/dev/null)" in
+  CMDEDIT*) echo "  ok: command action -> executeCommand -> server applyEdit lands";;
+  *) echo "  FAIL: executeCommand applyEdit: $(cat "$tmp/cmd-text" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+case "$(cat "$tmp/cmd-log" 2>/dev/null)" in
+  *'"lsp-server"'*) echo "  ok: server-initiated edit authored 'lsp-server' in the log";;
+  *) echo "  FAIL: server edit authorship: $(cat "$tmp/cmd-log" 2>/dev/null)"; fails=$((fails + 1));;
 esac
 printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$S"
 sleep 0.3

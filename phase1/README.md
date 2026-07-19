@@ -571,9 +571,12 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   applies the selected one's `WorkspaceEdit` through the shared
   `kmacs--lsp-apply-workspace-edit` → `kak-apply-changeset` path authored
   `"code-action"`. Quickfixes/refactors are atomic, revertible edits like any
-  other. Verified (test 36b): the server's actions are listed and applying
-  one lands its edit via the changeset path. `command`-form actions
-  (executeCommand) are v1-noted, not run.
+  other. Command-form actions send `workspace/executeCommand`, and the
+  server's follow-up `workspace/applyEdit` request lands through the same
+  changeset path (authored `"lsp-server"`) and is acked — server-initiated
+  edits are reviewable transactions too. Verified (tests 36b/36c): the edit
+  action lands its WorkspaceEdit; the command action drives executeCommand →
+  applyEdit → a `"lsp-server"`-authored change in the log.
 
 - **Per-agent disk attribution** (`scheme.cc`, §9.3): `kak-disk-attribute
   path author` tags a file so its next external reload logs as
@@ -630,9 +633,8 @@ sync, diagnostic anchoring, completion staleness, and proposal rebase.
 Phase 1's remaining work is small and incremental, not architectural:
 
 - **LSP:** byte↔utf-16 column conversion for legacy servers that refuse the
-  negotiated utf-8 (negotiation is done); `executeCommand` for command-form
-  code actions; multi-instance rename/reference fan-out (single-instance is
-  done).
+  negotiated utf-8 (negotiation is done); multi-instance rename/reference
+  fan-out (single-instance is done).
 - **Proposals:** simultaneous ghosts (per-spec version stamps); the
   persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
   deviation).

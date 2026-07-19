@@ -86,7 +86,23 @@
               (diags (kmacs--lsp-get params "diagnostics")))
          (hash-table-set! (hash-table-ref st 'diags) uri diags)
          (kmacs--lsp-paint uri diags (kmacs--lsp-get params "version"))))
-      ;; server->client request -> answer empty (v1: no capability behind it)
+      ;; server-initiated edit (e.g. after executeCommand) -> apply it as one
+      ;; authored changeset and answer {applied}. The same changeset path as
+      ;; rename/code-action, so a server-driven refactor is a reviewable,
+      ;; revertible transaction like any other.
+      ((and (kmacs--lsp-get msg "id")
+            (equal? (kmacs--lsp-get msg "method") "workspace/applyEdit"))
+       (let ((applied (catch #t
+                        (lambda ()
+                          (kmacs--lsp-apply-workspace-edit "lsp-server"
+                            (kmacs--lsp-workspace-edit
+                             (kmacs--lsp-ref msg "params" "edit")))
+                          #t)
+                        (lambda (t i) #f))))
+         (kak-lsp-send id (list (cons "jsonrpc" "2.0")
+                                (cons "id" (kmacs--lsp-get msg "id"))
+                                (cons "result" (list (cons "applied" applied)))))))
+      ;; other server->client request -> answer empty (v1: no capability behind it)
       ((and (kmacs--lsp-get msg "id") (kmacs--lsp-get msg "method"))
        (kak-lsp-send id (list (cons "jsonrpc" "2.0")
                               (cons "id" (kmacs--lsp-get msg "id"))
@@ -438,16 +454,31 @@
                       ()))))
            #t))))
 
-;; apply a selected action: its `edit` (WorkspaceEdit) lands as a changeset.
-;; A pure-`command` action (server-side executeCommand) is v1-noted, not run.
-(define (kak-lsp-apply-action a)
-  "(kak-lsp-apply-action a) apply a code action's WorkspaceEdit as one authored changeset"
-  (let ((edit (kmacs--lsp-get a "edit")))
-    (if edit
-        (kmacs--lsp-apply-workspace-edit "code-action" (kmacs--lsp-workspace-edit edit))
-        (kak-exec (string-append "echo "
-          (kak-quote (string-append "code action '" (or (kmacs--lsp-get a "title") "?")
-                                    "' needs executeCommand (not in v1)")))))))
+;; apply a selected action: an `edit` (WorkspaceEdit) lands as a changeset; a
+;; `command` is sent as workspace/executeCommand (the server does the work and
+;; may send workspace/applyEdit back, which the handler applies). An action
+;; may carry both — edit first, then command, per spec.
+(define (kmacs--lsp-run-command id cmd)
+  (kmacs--lsp-request id "workspace/executeCommand"
+    (list (cons "command" (kmacs--lsp-get cmd "command"))
+          (cons "arguments" (or (kmacs--lsp-get cmd "arguments") (vector))))
+    (lambda (result) #t)))
+
+(define (kak-lsp-apply-action ft a)
+  "(kak-lsp-apply-action ft a) apply a code action: its WorkspaceEdit as a changeset and/or its command via executeCommand"
+  ;; ft is passed explicitly: this runs in the async callback's empty context,
+  ;; where (kak-option \"filetype\") would not see the originating buffer
+  (let ((edit (kmacs--lsp-get a "edit"))
+        (cmd (kmacs--lsp-get a "command")))
+    (when edit
+      (kmacs--lsp-apply-workspace-edit "code-action" (kmacs--lsp-workspace-edit edit)))
+    (when cmd
+      ;; `command` may be a Command object, or (in a Command action) the action
+      ;; itself carries command/arguments at top level
+      (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+        (when id
+          (kmacs--lsp-run-command id (if (string? cmd) a cmd)))))
+    #t))
 
 ;; ---- completion -------------------------------------------------------------
 ;; Kakoune's own insert-completion machinery does the heavy lifting: we
@@ -575,7 +606,8 @@
 (kak-defsig "kak-lsp-code-actions" "code actions over the cursor range; the callback receives a list of (title . action)" 'boolean #t
   '("ft" string "kakoune filetype")
   '("k" procedure "(k actions)"))
-(kak-defsig "kak-lsp-apply-action" "apply a code action's WorkspaceEdit as one authored changeset" 'integer #t
+(kak-defsig "kak-lsp-apply-action" "apply a code action: its WorkspaceEdit as a changeset and/or its command via executeCommand" 'boolean #t
+  '("ft" string "kakoune filetype")
   '("a" list "a code action object"))
 (kak-defsig "kak-lsp-complete" "request completion at the cursor; kakoune's insert menu shows the result when it arrives" 'boolean #f
   '("ft" string "kakoune filetype"))
@@ -669,8 +701,9 @@
 ;; picker; selecting one applies its edit as an authored changeset
 (kak-define-command "lsp-code-action"
   (lambda ()
-    (let ((client (kak-current-client)))
-      (kak-lsp-code-actions (kak-option "filetype")
+    (let ((client (kak-current-client))
+          (ft (kak-option "filetype")))
+      (kak-lsp-code-actions ft
         (lambda (actions)
           (cond
             ((equal? client "") #f)
@@ -679,7 +712,7 @@
              (kak-picker client
                (map (lambda (entry)
                       (list (car entry)
-                            (let ((a (cdr entry))) (lambda () (kak-lsp-apply-action a)))))
+                            (let ((a (cdr entry)) (f ft)) (lambda () (kak-lsp-apply-action f a)))))
                     actions)))))))))
 
 ;; :lsp-hover — the server's hover text in an info box

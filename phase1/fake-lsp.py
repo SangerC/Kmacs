@@ -139,7 +139,20 @@ while True:
                                        "end": {"line": 0, "character": 4}},
                              "newText": "FIXED"}]}]}},
             {"title": "Server-side command action",
-             "command": {"title": "run", "command": "fake.doThing"}}]})
+             "command": {"title": "run", "command": "fake.doThing",
+                         "arguments": [uri]}}]})
+    elif method == "workspace/executeCommand":
+        # do the work server-side, then push the result back as an applyEdit
+        # (a server->client request the client must apply and ack)
+        args = msg["params"].get("arguments", [])
+        if args:
+            send({"jsonrpc": "2.0", "id": 9001, "method": "workspace/applyEdit",
+                  "params": {"edit": {"documentChanges": [
+                      {"textDocument": {"uri": args[0], "version": None},
+                       "edits": [{"range": {"start": {"line": 0, "character": 0},
+                                            "end": {"line": 0, "character": 4}},
+                                  "newText": "CMDEDIT"}]}]}}})
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
     elif method == "textDocument/hover":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"contents": {"kind": "markdown",

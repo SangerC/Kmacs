@@ -836,8 +836,12 @@ offers the returned actions in the §5 picker, and — on select — lands the
 action's `WorkspaceEdit` through the very same `kak-apply-changeset` path as
 rename (authored `"code-action"`, atomic, revertible). Quickfixes and
 refactors are agent-and-human edits like any other. Verified against a real
-server (phase1 test 36b). Pure-`command` actions (server-side
-`executeCommand`) are noted, not yet run — v1 handles the `edit` form.
+server (phase1 test 36b). Command-form actions send `workspace/executeCommand`,
+and the server's follow-up **`workspace/applyEdit`** request is applied through
+the same changeset path (authored `"lsp-server"`) and acked `{applied}` —
+server-initiated edits are reviewable, revertible transactions too (phase1
+test 36c). §6.3.4's "code actions … through the same transactional path" now
+holds for both action encodings and for server-driven edits.
 
 *Also delivered: positionEncoding negotiation* (the "negotiation first" half
 of the UTF-16 story). Initialize offers `general.positionEncodings:
