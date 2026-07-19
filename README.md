@@ -150,6 +150,7 @@ registry makes workspaces discoverable; the switcher asks a window provider
 | [DESIGN.md](DESIGN.md) | the design constitution — decisions, roadmap, retrofit radar, the §-numbers referenced throughout |
 | [kakoune/](kakoune/) | the fork tree (Kakoune 2022.10.31 base); `src/scheme.cc` is the embedding + FFI, `scm/` the stock extensions, `src/tree-sitter/` the vendored grammars |
 | [phase1/](phase1/) | the in-process phase: progress log ([README](phase1/README.md)) and the e2e suite (`run.sh`) |
+| [phase2/](phase2/) | the from-scratch thin core: native mechanisms with editor policy in Scheme |
 | [bridge/](bridge/) | the MCP bridge and its client-driven test |
 | [phase0/](phase0/) | the original external-daemon bake-off (s7 vs Janet), kept as a comparison artifact |
 

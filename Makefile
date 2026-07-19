@@ -8,6 +8,9 @@ test: build
 	phase1/run.sh
 	bridge/test.sh
 
+phase2-test:
+	$(MAKE) -C phase2 test
+
 phase0-test:
 	$(MAKE) -C phase0
 	phase0/test/run.sh
@@ -16,4 +19,4 @@ clean:
 	$(MAKE) -C kakoune/src clean
 	$(MAKE) -C phase0 clean
 
-.PHONY: all build test phase0-test clean
+.PHONY: all build test phase0-test phase2-test clean
