@@ -36,7 +36,9 @@ records before mutation and recover exact text and history after `SIGKILL`,
 including edit, undo, and redo transactions. Named
 buffers carry independent histories while connections retain per-buffer views
 and selections. File paths now open as shared named buffers, with native dirty
-tracking and atomic saves exposed only to editor-capability clients. Named
+tracking, atomic saves, and clean-buffer disk reloads exposed only to
+editor-capability clients. Reload enters the same history as author `disk` and
+refuses to overwrite unsaved local edits. Named
 buffers can also fork an immutable rope root in O(1), providing the
 copy-on-write branch mechanism for Scheme-owned proposal workflows. Readonly
 agents can create or withdraw inert branches; accepting one requires editor

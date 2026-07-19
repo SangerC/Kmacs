@@ -89,7 +89,7 @@
     clients client-profile selections selection-ranges selected-texts
     proposal-names proposal propose-edits reject-proposal accept-proposal
     set-selections replace-selections insert-text replace-selection switch-buffer
-    open-file save-buffer fork-buffer
+    open-file save-buffer reload-buffer fork-buffer
     yank-selections delete-selections paste-register undo redo
     move-characters move-line-boundary select-next-word
     mode set-mode option set-option register set-register messages

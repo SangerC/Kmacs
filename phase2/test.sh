@@ -206,6 +206,32 @@ assert_eq "saved file contains edited bytes" 'ALPHA
 beta' "$(sed -n '1,2p' "$file_buffer_test")"
 rm -f "$file_buffer_test"
 
+reload_file_test=$(mktemp)
+reload_journal_test=$reload_file_test.wal
+printf 'alpha' > "$reload_file_test"
+assert_eq "disk reload is authored, journaled, and refuses dirty buffers" \
+    '("rejected" "BETA" 2 #t ((1 "disk" "reload" ((0 5 "beta"))) (2 "human" "edit" ((0 4 "BETA")))) "BETA" 2 ((1 "disk" "reload") (2 "human" "edit")))' \
+    "$(run '' \
+        "(begin
+           (open-file \"$reload_file_test\")
+           (journal-enable \"$reload_journal_test\")
+           (system \"printf beta > $reload_file_test\")
+           (reload-buffer)
+           (core-apply-transaction \"human\" 1 (list (list 0 4 \"BETA\")))
+           (system \"printf gamma > $reload_file_test\")
+           (let ((result (catch #t (lambda () (reload-buffer) \"reloaded\")
+                                      (lambda failure \"rejected\")))
+                 (text (core-buffer-text)) (version (core-buffer-version))
+                 (dirty (core-buffer-modified?)) (changes (core-changes-since 0)))
+             (journal-disable)
+             (switch-buffer \"*scratch*\")
+             (journal-recover \"$reload_journal_test\" \"recovered-reload\")
+             (list result text version dirty changes
+                   (core-buffer-text) (core-buffer-version)
+                   (map (lambda (entry) (list (car entry) (cadr entry) (caddr entry)))
+                        (core-changes-since 0)))))")"
+rm -f "$reload_file_test" "$reload_journal_test"
+
 assert_eq "undo and redo restore snapshots but advance versions" \
     '("aXc" 3 ((1 "agent" "edit") (2 "human" "undo") (3 "human" "redo")))' \
     "$(run abc \
@@ -509,6 +535,7 @@ assert "core_buffer_text" in readonly_names
 assert "core_changes_since" in readonly_names
 assert "set_selections" not in readonly_names
 assert "open_file" not in readonly_names
+assert "reload_buffer" not in readonly_names
 assert "propose_edits" in readonly_names
 assert "accept_proposal" not in readonly_names
 reader.sendall(frame("EVAL", '(invoke-tool "core_changes_since" (list 0))'))
@@ -536,6 +563,9 @@ reader.sendall(frame("EVAL", f'(journal-enable "{denied_journal}")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
 assert not os.path.exists(denied_journal)
+reader.sendall(frame("EVAL", '(reload-buffer)'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
 reader.sendall(frame("EVAL", '(core-apply-transaction "reader" 0 '
                               '(list (list 0 1 "X")))'))
 kind, error = receive_frame(reader)

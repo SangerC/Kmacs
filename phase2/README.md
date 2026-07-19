@@ -326,13 +326,28 @@ to a sibling temporary file, flushes it, preserves the target's mode, and
 renames it over the destination. A successful save clears the modified marker.
 
 File I/O remains a narrow native authority. The `editor` profile receives the
-signed `open-file` and `save-buffer` procedures, while readonly clients can
+signed `open-file`, `save-buffer`, and `reload-buffer` procedures, while readonly clients can
 inspect the backing path and modified flag but cannot open or write files.
 General Scheme filesystem procedures remain denied. `render-view` exports path
 and modified state, and the terminal status line shows `[+]` for unsaved work.
 
 The batch test opens a temporary file, edits and saves it, verifies exact bytes
 on disk, and proves a second open reuses the same clean named buffer.
+
+`reload-buffer` is the first external-change policy. It reads a file-backed
+buffer from disk only while the buffer is clean. Different bytes replace the
+buffer through the normal atomic transaction path with author `disk` and kind
+`reload`; identical bytes are a version-preserving no-op. The reload therefore
+appears in undo, the content-bearing change stream, pushed viewer updates, and
+an enabled WAL without a special bypass. A successful reload remains clean.
+
+If local edits are unsaved, reload rejects as `unsaved-changes` before replacing
+anything. Automatic detection and three-way merge are later policy layers; this
+checkpoint deliberately makes silent data loss impossible first. The test
+reloads an external write, verifies disk attribution, makes a local edit,
+proves a second external write cannot overwrite it, then recovers both the disk
+and human transactions from the journal. Reload requires editor authority and
+is absent and denied under readonly.
 
 ### Cheap buffer forks
 

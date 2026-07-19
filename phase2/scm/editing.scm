@@ -36,6 +36,9 @@
 (define (save-buffer)
   (core-buffer-save))
 
+(define (reload-buffer)
+  (core-buffer-reload))
+
 (define (normalize-range range)
   (unless (and (list? range) (= (length range) 2)
                (integer? (car range)) (integer? (cadr range))

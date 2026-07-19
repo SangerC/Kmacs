@@ -940,8 +940,8 @@ static Snapshot *apply_edits(Edit *edits, size_t count)
     return next;
 }
 
-static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
-                               size_t count)
+static s7_pointer commit_edits_as(s7_scheme *sc, const char *author, const char *kind,
+                                  Edit *edits, size_t count)
 {
     if (count == 0) {
         free(edits);
@@ -958,7 +958,7 @@ static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
             free_deltas(deltas, count);
         return core_error(sc, "allocation-error", "cannot construct transaction");
     }
-    if (!journal_write_transaction(active_buffer, author, "edit", deltas, count,
+    if (!journal_write_transaction(active_buffer, author, kind, deltas, count,
                                    next->length, buffer_version + 1)) {
         snapshot_free(next);
         free_deltas(deltas, count);
@@ -971,9 +971,39 @@ static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
     active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
-    log_change(author, "edit", deltas, count);
+    log_change(author, kind, deltas, count);
     free_deltas(deltas, count);
     return s7_make_integer(sc, buffer_version);
+}
+
+static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
+                               size_t count)
+{
+    return commit_edits_as(sc, author, "edit", edits, count);
+}
+
+static s7_pointer core_buffer_reload(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!active_buffer->path)
+        return core_error(sc, "no-file", "buffer is not backed by a file");
+    if (active_buffer->modified)
+        return core_error(sc, "unsaved-changes", "refusing to reload a modified buffer");
+    char *bytes = NULL;
+    size_t length = 0;
+    if (!read_file_bytes(active_buffer->path, &bytes, &length))
+        return core_error(sc, "file-error", strerror(errno));
+    if (length == current->length &&
+        (!length || memcmp(bytes, snapshot_text(current), length) == 0)) {
+        free(bytes);
+        return s7_make_integer(sc, buffer_version);
+    }
+    Edit *edits = checked_realloc(NULL, sizeof(*edits));
+    edits[0] = (Edit){0, current->length, bytes, length};
+    s7_pointer result = commit_edits_as(sc, "disk", "reload", edits, 1);
+    free(bytes);
+    active_buffer->modified = false;
+    return result;
 }
 
 static s7_pointer core_apply_transaction(s7_scheme *sc, s7_pointer args)
@@ -1435,6 +1465,8 @@ static void define_primitives(s7_scheme *sc)
                        "Open a file into a named buffer and switch the requesting client.");
     s7_define_function(sc, "core-buffer-save", core_buffer_save, 0, 0, false,
                        "Atomically save the current file-backed buffer.");
+    s7_define_function(sc, "core-buffer-reload", core_buffer_reload, 0, 0, false,
+                       "Reload a clean file-backed buffer as a disk transaction.");
     s7_define_function(sc, "core-storage-stats", core_storage_stats, 0, 0, false,
                        "Return live rope nodes, leaves, leaf bytes, and snapshots.");
     s7_define_function(sc, "core-byte-length", core_byte_length, 1, 0, false,
