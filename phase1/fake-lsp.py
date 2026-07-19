@@ -21,6 +21,7 @@ import sys
 
 DUMP = sys.argv[1] if len(sys.argv) > 1 else None
 FORCE_ENC = os.environ.get("KMACS_FAKE_ENC")  # e.g. "utf-16" to refuse utf-8
+TAG = os.environ.get("KMACS_FAKE_TAG", "")    # distinguishes multiple instances
 docs = {}
 
 
@@ -156,15 +157,24 @@ while True:
                                   "newText": "CMDEDIT"}]}]}}})
         send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
     elif method == "workspace/symbol":
-        send({"jsonrpc": "2.0", "id": msg["id"], "result": [
-            {"name": "main", "kind": 12,
-             "location": {"uri": "file:///SYM/a.c",
-                          "range": {"start": {"line": 2, "character": 0},
-                                    "end": {"line": 2, "character": 4}}}},
-            {"name": "helper", "kind": 12,
-             "location": {"uri": "file:///SYM/b.c",
-                          "range": {"start": {"line": 7, "character": 0},
-                                    "end": {"line": 7, "character": 6}}}}]})
+        # symbols are tagged per instance so a multi-instance fan-out shows a
+        # distinguishable merge; the untagged default keeps the single tests
+        if TAG:
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": [
+                {"name": "sym_" + TAG, "kind": 12,
+                 "location": {"uri": "file:///SYM/%s.c" % TAG,
+                              "range": {"start": {"line": 1, "character": 0},
+                                        "end": {"line": 1, "character": 3}}}}]})
+        else:
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": [
+                {"name": "main", "kind": 12,
+                 "location": {"uri": "file:///SYM/a.c",
+                              "range": {"start": {"line": 2, "character": 0},
+                                        "end": {"line": 2, "character": 4}}}},
+                {"name": "helper", "kind": 12,
+                 "location": {"uri": "file:///SYM/b.c",
+                              "range": {"start": {"line": 7, "character": 0},
+                                        "end": {"line": 7, "character": 6}}}}]})
     elif method == "textDocument/hover":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"contents": {"kind": "markdown",

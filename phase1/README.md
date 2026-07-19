@@ -501,6 +501,16 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   and the request/correlate/surface pattern. Verified (test 34d): references
   and workspace symbols normalize to picker-ready locations; hover to text.
 
+- **Multi-instance fan-out** (`lsp.scm`, §6.4 — "the session layer aggregates
+  what LSP can't federate"): a filetype can run several server instances (one
+  per workspace root); the client tracks them all (`kmacs--lsp-instances`) and
+  a workspace-wide `workspace/symbol` query scatters to every instance and
+  gathers into one merged, de-duplicated result (`kmacs--lsp-fanout`) — no
+  single server sees across another's repo, so the editor does the merge.
+  Verified (test 36e): two instances for one filetype, a symbol query returns
+  the union from both. File-specific requests use the primary instance;
+  per-root routing is the remaining refinement.
+
 - **Completion** (`lsp.scm` — again pure policy): kakoune's own
   insert-completion machinery is the mechanism, exactly as §6.2 assigned it
   ("completion candidate filtering" in core). The client declares a
@@ -674,8 +684,9 @@ sync, diagnostic anchoring, completion staleness, and proposal rebase.
 
 Phase 1's remaining work is small and incremental, not architectural:
 
-- **LSP:** multi-instance rename/reference fan-out across workspace roots
-  (single-instance is done).
+- **LSP:** per-file routing to the instance owning a file's root (fan-out for
+  workspace-wide queries is done); code-lens; inlay hints (now that ghost
+  text exists — see proposals).
 - **Proposals:** the persistent-rope buffer fork for whole-buffer proposals
   (§4.4's v2 deviation).
 

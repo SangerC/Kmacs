@@ -1243,6 +1243,24 @@ assert_eq "incoming edit utf-16 col 5 converts back to byte col 6" "6" "$(cat "$
 printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$U16"; sleep 0.2
 echo "kill!" | "$kak" -p "$U16"; sleep 0.2; kill "$u16pid" 2>/dev/null
 
+# 36e. multi-instance fan-out (§6.4): a workspace with two roots runs two
+# server instances for one filetype; workspace/symbol scatters to both and
+# the session merges the results. No single server answers across the other's
+# repo — the aggregation is the editor's job.
+printf '%s\n' "s7 %{(begin
+  (kak-lsp-start \"c\" \"KMACS_FAKE_TAG=rootA python3 $here/fake-lsp.py\" \"/wA\")
+  (kak-lsp-start \"c\" \"KMACS_FAKE_TAG=rootB python3 $here/fake-lsp.py\" \"/wB\"))}" | "$kak" -p "$S"
+sleep 1.4
+printf '%s\n' "s7 %{(begin
+  (call-with-output-file \"$tmp/fan-n\" (lambda (p) (write (length (kmacs--lsp-instances-of \"c\")) p)))
+  (kak-lsp-workspace-symbols \"c\" \"sym\" (lambda (syms)
+    (call-with-output-file \"$tmp/fan\" (lambda (p) (write (sort! (map car syms) string<?) p))))))}" | "$kak" -p "$S"
+sleep 1.2
+assert_eq "two server instances registered for the filetype" "2" "$(cat "$tmp/fan-n" 2>/dev/null)"
+assert_eq "workspace/symbol fans out to both instances and merges" \
+    '("sym_rootA" "sym_rootB")' "$(cat "$tmp/fan" 2>/dev/null)"
+printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$S"; sleep 0.3
+
 # 37. reload-as-rebase — the disk-change modal dies (§9.3): when a file
 # changes on disk while the buffer has unsaved edits, a 3-way merge (S=saved
 # base, C=buffer, D=disk) rebases your edits onto the disk change instead of

@@ -23,8 +23,11 @@
 ;; vectors, null is 'null.
 
 (define kmacs--lsp-state (make-hash-table))  ; conn id -> state hash-table
-(define kmacs--lsp-by-ft (make-hash-table))  ; filetype -> conn id
+(define kmacs--lsp-by-ft (make-hash-table))  ; filetype -> primary conn id
+(define kmacs--lsp-instances (make-hash-table)) ; filetype -> list of conn ids
 (define kmacs--lsp-servers (make-hash-table)) ; filetype -> server command
+
+(define (kmacs--lsp-instances-of ft) (or (hash-table-ref kmacs--lsp-instances ft) ()))
 
 ;; in-buffer rendering rides kakoune's own machinery: a range-specs option
 ;; painted per publishDiagnostics + the stock `ranges` highlighter. The
@@ -122,8 +125,11 @@
     (hash-table-set! st 'diags (make-hash-table))
     (hash-table-set! st 'synced (make-hash-table)) ; uri -> last synced version
     (hash-table-set! st 'ready #f)
+    (hash-table-set! st 'root root)
     (hash-table-set! kmacs--lsp-state id st)
-    (hash-table-set! kmacs--lsp-by-ft ft id)
+    (hash-table-set! kmacs--lsp-by-ft ft id)   ; primary (most recent) for file ops
+    (hash-table-set! kmacs--lsp-instances ft   ; all instances, for workspace-wide fan-out
+      (cons id (kmacs--lsp-instances-of ft)))
     (kak-lsp-on-message id (lambda (msg) (kmacs--lsp-handle id msg)))
     (kmacs--lsp-request id "initialize"
       (list (cons "processId" 'null)
@@ -159,15 +165,17 @@
               (and st (hash-table-ref st 'ready))))))
 
 (define (kak-lsp-stop ft)
-  "(kak-lsp-stop ft) polite shutdown: shutdown request, exit notification, transport teardown"
-  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
-    (and id
+  "(kak-lsp-stop ft) polite shutdown of every instance for a filetype (shutdown, exit, teardown)"
+  (let ((ids (kmacs--lsp-instances-of ft)))
+    (and (pair? ids)
          (begin
-           (kmacs--lsp-request id "shutdown" 'null
-             (lambda (result)
-               (kmacs--lsp-notify id "exit" 'null)
-               (kak-lsp-kill id)))
+           (for-each (lambda (id)
+             (kmacs--lsp-request id "shutdown" 'null
+               (lambda (result)
+                 (kmacs--lsp-notify id "exit" 'null)
+                 (kak-lsp-kill id)))) ids)
            (hash-table-set! kmacs--lsp-by-ft ft #f)
+           (hash-table-set! kmacs--lsp-instances ft ())
            #t))))
 
 ;; ---- buffer sync: incremental from the edit ring, full-text fallback ----
@@ -396,20 +404,44 @@
          (let ((pl (kmacs--lsp-location->list loc)))
            (and pl (cons (or (kmacs--lsp-get s "name") "?") pl))))) )
 
+;; fan-out (§6.4): no server answers across another server's repo, so a
+;; workspace-wide query is a session-level scatter-gather — send to every
+;; instance of the filetype, collect each response, and call k ONCE with the
+;; merged, de-duplicated result. Works for one instance (degenerate) and N.
+(define (kmacs--lsp-fanout ids method params extract k)
+  (if (null? ids)
+      (k ())
+      (let ((pending (length ids)) (acc ()))
+        (for-each
+          (lambda (id)
+            (kmacs--lsp-request id method params
+              (lambda (result)
+                (set! acc (append acc (extract result)))
+                (set! pending (- pending 1))
+                (when (= pending 0) (k (kmacs--lsp-dedup acc))))))
+          ids))))
+
+(define (kmacs--lsp-dedup lst)   ; stable de-dup by equal?
+  (let loop ((in lst) (seen ()) (out ()))
+    (cond ((null? in) (reverse out))
+          ((member (car in) seen) (loop (cdr in) seen out))
+          (else (loop (cdr in) (cons (car in) seen) (cons (car in) out))))))
+
+(define (kmacs--lsp-symbols-of result)   ; result -> list of (name path line col)
+  (if (vector? result)
+      (let loop ((in (vector->list result)) (out ()))
+        (if (null? in) (reverse out)
+            (let ((s (kmacs--lsp-symbol->list (car in))))
+              (loop (cdr in) (if s (cons s out) out)))))
+      ()))
+
 (define (kak-lsp-workspace-symbols ft query k)
-  "(kak-lsp-workspace-symbols ft query k) project-wide symbol search; k gets a list of (name path line col)"
-  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
-    (and id
+  "(kak-lsp-workspace-symbols ft query k) project-wide symbol search, fanned out across every instance of the filetype and merged; k gets a list of (name path line col)"
+  (let ((ids (kmacs--lsp-instances-of ft)))
+    (and (pair? ids)
          (begin
-           (kmacs--lsp-request id "workspace/symbol"
-             (list (cons "query" query))
-             (lambda (result)
-               (k (if (vector? result)
-                      (let loop ((in (vector->list result)) (out ()))
-                        (if (null? in) (reverse out)
-                            (let ((s (kmacs--lsp-symbol->list (car in))))
-                              (loop (cdr in) (if s (cons s out) out)))))
-                      ()))))
+           (kmacs--lsp-fanout ids "workspace/symbol" (list (cons "query" query))
+             kmacs--lsp-symbols-of k)
            #t))))
 
 ;; ---- hover ------------------------------------------------------------------

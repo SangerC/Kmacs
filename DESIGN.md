@@ -955,10 +955,21 @@ all-or-nothing unit sharing a single changeset id in the log — reviewable
 and revertible exactly like an agent's changeset, §6.3.4's "same
 transactional path" made literal. Verified against a real server process
 (phase1 test 36): a rename spanning two files lands atomically in both,
-recorded as one authored `cs-N` changeset. Single-instance today; the
-per-server fan-out-and-merge is the multi-root extension, and per-file
-staleness checks wait on `documentChanges` versions (v1 applies unchecked —
-atomicity and rollback still hold).
+recorded as one authored `cs-N` changeset. Per-file staleness checks wait on
+`documentChanges` versions (v1 applies unchecked — atomicity and rollback
+still hold).
+
+*Delivered, first form (phase 1): multi-instance fan-out* (§6.4 point 2, "the
+session layer aggregates what LSP can't federate"). A filetype can have
+several server instances (one per workspace root); the client tracks them all
+(`kmacs--lsp-instances`), and a workspace-wide query — `workspace/symbol` —
+**scatters to every instance and gathers into one merged, de-duplicated
+result** (`kmacs--lsp-fanout`), presented in a single picker. No server
+answers across another's repo, so the aggregation is the editor's job, done
+here. Verified (phase1 test 36e): two instances for one filetype, a symbol
+query merged from both. File-specific requests still use the primary instance;
+routing each to the instance owning its root is the remaining multi-root
+refinement.
 
 ---
 
