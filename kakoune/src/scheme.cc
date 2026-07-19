@@ -36,6 +36,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace Kakoune
 {
@@ -1493,6 +1494,42 @@ s7_pointer kak_workspace_sessions(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+// (kak-workspace-reap) -> count of stale registry files removed (§9.6). A
+// `.kmacs` file whose session socket is gone belongs to a dead session; the
+// listing already hides these (it iterates live sockets), so this is disk
+// hygiene, run opportunistically at announce time. Conservative by design:
+// only a MISSING socket condemns a registry file — a stale socket left by a
+// crash is kakoune's own concern, not ours, so we never reap on its account.
+s7_pointer kak_workspace_reap(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        std::set<std::string> sockets;
+        for (auto& name : list_files(session_directory()))
+        {
+            if (name.empty() or name.back() == '/')
+                continue;
+            if (name.length() > 6 and StringView{name}.substr(name.length() - 6) == ".kmacs")
+                continue;
+            sockets.insert(std::string{name.c_str()});
+        }
+        int reaped = 0;
+        for (auto& name : list_files(session_directory()))
+        {
+            if (name.length() <= 6 or StringView{name}.substr(name.length() - 6) != ".kmacs")
+                continue;
+            std::string base{name.c_str()};
+            base.resize(base.size() - 6); // strip ".kmacs"
+            if (sockets.find(base) == sockets.end())
+            {
+                String path = format("{}/{}", session_directory(), name);
+                if (::unlink(path.c_str()) == 0)
+                    ++reaped;
+            }
+        }
+        return s7_make_integer(sc, reaped);
+    KAK_PRIMITIVE_END
+}
+
 // general filesystem primitives: features like the shared register bank
 // are stock extensions composed from these, never core (DESIGN §5)
 s7_pointer kak_session_dir(s7_scheme* sc, s7_pointer args)
@@ -2869,12 +2906,14 @@ constexpr const char* bootstrap = R"scm(
   '("cmd" string "shell command")
   '("func" procedure "per-line closure"))
 (kak-defsig "kak-session" "this session's name" 'string #f)
+(kak-defsig "kak-workspace-reap" "remove registry files left by dead sessions (no live socket); returns the count reaped" 'integer #f)
 (kak-defsig "kak-workspace-announce" "advertise this session's workspace info to the registry" 'boolean #f
   '("info" string "workspace info payload (JSON recommended)"))
 (kak-defsig "kak-workspace-sessions" "list of (session-name info-or-#f) for live sessions" 'list #f)
 
 (define (kak-workspace-announce info)
   "(kak-workspace-announce info) advertise this session's workspace info to the registry"
+  (kak-workspace-reap) ; opportunistic disk hygiene: drop dead sessions' files
   (call-with-output-file (kmacs--session-file (kak-session))
     (lambda (p) (display info p)))
   #t)
@@ -3077,6 +3116,8 @@ s7_scheme* scheme_instance()
                "(kak-current-client) name of the client in the current context, or \"\"");
         define("kmacs--session-file", kmacs_session_file, 1, 0,
                "(kmacs--session-file name) internal: registry file path for a session");
+        define("kak-workspace-reap", kak_workspace_reap, 0, 0,
+               "(kak-workspace-reap) remove registry files of dead sessions; returns the count");
         define("kak-workspace-sessions", kak_workspace_sessions, 0, 0,
                "(kak-workspace-sessions) list of (session-name info-or-#f) for live sessions");
         define("kak-ts-languages", kak_ts_languages, 0, 0,

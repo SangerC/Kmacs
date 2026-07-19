@@ -1444,6 +1444,14 @@ dashboards, and orchestrators a discovery surface. §9.1's variant-aware
 buffer identity still permits a future spanning-session mode if one is
 ever wanted; nothing above depends on its absence.
 
+*Delivered (phase 1): the registry and its reaping.*
+`kak-workspace-announce` writes this session's identity/metadata beside its
+socket and `kak-workspace-sessions` lists every live session (iterating
+sockets, so a dead session's leftover file is already invisible);
+`kak-workspace-reap` — run opportunistically at announce — removes those
+leftovers, conservatively (only a *missing* socket condemns a registry
+file; a stale socket left by a crash is kakoune's concern, never ours).
+
 **The reference extension: the workspace switcher.** The supervision
 dashboard doubles as the design's proof piece — an in-editor scheme
 extension that enumerates servers via the session registry, shows each

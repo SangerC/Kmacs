@@ -129,6 +129,17 @@ case "$(cat "$tmp/reg" 2>/dev/null)" in
 esac
 echo "kill!" | "$kak" -p "$S2"; sleep 0.3; kill "$kakpid2" 2>/dev/null
 
+# 10b. stale registry reaping (§9.6): a .kmacs file with no live socket is a
+# dead session's leftover. kak-workspace-reap removes exactly those and keeps
+# live ones; announce runs it opportunistically.
+sdir=$(echo 's7 %{(call-with-output-file "'"$tmp"'/sd" (lambda (p) (display (kak-session-dir) p)))}' | "$kak" -p "$S"; sleep 0.3; cat "$tmp/sd")
+: > "$sdir/kmacs-ghost-$$.kmacs"   # a registry file for a session that never was
+echo 's7 %{(call-with-output-file "'"$tmp"'/reap" (lambda (p) (write (kak-workspace-reap) p)))}' | "$kak" -p "$S"
+sleep 0.4
+if [ ! -e "$sdir/kmacs-ghost-$$.kmacs" ] && [ -e "$sdir/$S.kmacs" ]; then
+    echo "  ok: reap removes the dead session's registry file, keeps the live one"
+else echo "  FAIL: reap: ghost=$([ -e "$sdir/kmacs-ghost-$$.kmacs" ] && echo present || echo gone) live=$([ -e "$sdir/$S.kmacs" ] && echo present || echo gone)"; fails=$((fails + 1)); fi
+
 # 11. shared register bank: multi-value register crosses sessions
 S3="kmacs-p1c-$$"
 "$kak" -d -s "$S3" & kakpid3=$!

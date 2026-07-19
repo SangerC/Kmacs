@@ -76,7 +76,9 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   writes this session's workspace identity/metadata beside its socket;
   `(kak-workspace-sessions)` lists every live session with its info —
   the discovery surface for workspace switchers, dashboards, and
-  orchestrators. Stale-file reaping is future work.
+  orchestrators. `kak-workspace-reap` (run opportunistically at announce)
+  removes registry files whose session socket is gone — conservative disk
+  hygiene: only a *missing* socket condemns a file, never a stale one.
 - **Wire schema fetch**: `echo "kmacs-tools <file>" | kak -p <session>`
   writes the MCP tool projection for external harnesses — and the
   command itself is scheme-defined in the bootstrap (self-hosting has
@@ -608,7 +610,6 @@ Phase 1's remaining work is small and incremental, not architectural:
   deviation).
 - **§9.3:** per-agent disk attribution ("disk/agent-X") and reload-as-rebase
   against unsaved edits (killing the "file changed on disk" modal).
-- **Housekeeping:** stale session-registry reaping (§9.6).
 
 One micro-optimization stays open **by choice**: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix
