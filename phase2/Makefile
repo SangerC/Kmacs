@@ -21,6 +21,7 @@ bin/s7.o: $(S7_DIR)/s7.c $(S7_DIR)/s7.h
 test: $(BIN)
 	./test.sh
 	./mcp-test.sh
+	./viewer-test.sh
 
 clean:
 	rm -rf bin

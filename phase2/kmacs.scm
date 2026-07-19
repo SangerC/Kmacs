@@ -11,3 +11,4 @@
 (kmacs-load "stock")
 (kmacs-load "capabilities")
 (kmacs-load "signatures")
+(kmacs-load "view")

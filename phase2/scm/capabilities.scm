@@ -68,7 +68,8 @@
     core-buffer-codepoints core-current-client core-current-profile
     clients client-profile selections selection-ranges selected-texts
     mode option register messages command-names command-documentation
-    signature-names signature-documentation tool-schemas invoke-tool))
+    signature-names signature-documentation tool-schemas invoke-tool
+    render-view))
 
 (define-capability-profile
   "editor"
@@ -82,7 +83,8 @@
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook
-    signature-names signature-documentation tool-schemas invoke-tool))
+    signature-names signature-documentation tool-schemas invoke-tool
+    render-view))
 
 (define (session-evaluate expression)
   (catch #t

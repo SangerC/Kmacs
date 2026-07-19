@@ -37,7 +37,8 @@ it there.
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection.
-4. **Viewer:** terminal input and incremental grid rendering.
+4. **Viewer (in progress):** terminal input, Scheme-rendered state, selection
+   painting, and full redraw are present; incremental grid damage remains.
 5. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
 
@@ -184,6 +185,31 @@ editor bridge receives that schema and successfully invokes it. This closes
 the Phase 2 version of Phase 1's “one API, two consumers” loop: the Scheme image
 and MCP agents execute the same signed procedures under the same connection
 authority.
+
+## Terminal viewer
+
+`kmacs-view.py` is the first interactive terminal client:
+
+```sh
+phase2/kmacs-view.py --client human /tmp/kmacs.sock
+```
+
+It enters raw terminal mode, translates input into calls to the Scheme
+`handle-key`, and repaints from the signed `render-view` JSON model. Scheme owns
+the buffer text, oriented selections, mode, messages, version, identity, and
+profile shown by that model; the viewer only applies terminal styling. Selected
+byte ranges render with reverse video and a status line shows live session
+state. Ctrl-C detaches the viewer without stopping the server.
+
+`--keys-json` provides a headless path through the identical key and rendering
+stack. `viewer-test.sh` uses it to enter insert mode, type `Hi`, return to
+normal mode, and validate the resulting selection/version. A second readonly
+viewer then observes the same state, proving the display is a client of the
+shared session rather than a private editor copy.
+
+This first viewer redraws the full model after local input. The next rendering
+step is server-pushed version notifications and row/cell damage so external
+edits appear immediately and large buffers do not require full repaint.
 
 ## Bootstrap
 
