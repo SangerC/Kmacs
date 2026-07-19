@@ -31,10 +31,12 @@ it there.
 
 1. **Bootstrap (done):** a native host loads the Scheme image; versioned
    buffer primitives support the first Scheme-defined editing command.
-2. **Editing kernel (in progress):** persistent rope, selections, atomic transactions,
-   undo/redo, authorship, and conflict/rebase semantics.
-3. **Server:** one event loop, session socket, multiple clients, and the
-   generated API projection.
+2. **Editing kernel (in progress):** selections, atomic transactions,
+   undo/redo, and authorship are present; persistent rope and stale-edit rebase
+   remain.
+3. **Server (in progress):** one event loop, session socket, and multiple
+   clients are present; client identity, generated API projection, and
+   capability binding remain.
 4. **Viewer:** terminal input and incremental grid rendering.
 5. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
@@ -65,10 +67,35 @@ line, word, movement, and extension policy.
 
 This is not yet an interactive terminal editor. The batch host is retained as
 a deterministic image harness while command semantics grow. Character, line,
-and next-word motion plus operator composition are now present. Next comes a
-session event loop and client protocol so this same image can serve more than a
-batch expression; the persistent rope can replace snapshot copying behind the
-already-tested transaction API when workload demands it.
+and next-word motion plus operator composition are now present, and the session
+event loop keeps the image live across clients. Next comes connection identity,
+capability binding, and explicit protocol errors; the persistent rope can
+replace snapshot copying behind the already-tested transaction API when
+workload demands it.
+
+## Session protocol
+
+The same executable can host one persistent Scheme image and buffer for several
+clients over a Unix socket:
+
+```sh
+phase2/bin/kmacs-core --server phase2/kmacs.scm "initial text" /tmp/kmacs.sock
+phase2/kmacs-client.py /tmp/kmacs.sock '(core-buffer-text)'
+phase2/kmacs-client.py /tmp/kmacs.sock '(core-stop)'
+```
+
+Requests are `EVAL <byte-length>\n<payload>` and replies are
+`OK <byte-length>\n<payload>`, with a 16 MiB request ceiling. Framing is byte
+based, accepts fragmented socket reads, and does not confuse newlines inside a
+Scheme expression with message boundaries. Up to 32 clients share the same
+event loop and live image. The end-to-end test defines a command through one
+connection, invokes it through another, edits through the second, and observes
+the authored transaction through the first.
+
+This is the transport bootstrap, not the final public protocol. Before remote
+or untrusted clients use it, replies need explicit error frames and each
+connection needs a native identity bound to a capability profile. The typed
+tool-schema projection proven in Phase 1 then sits above this framing.
 
 ## Bootstrap
 

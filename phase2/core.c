@@ -1,7 +1,12 @@
+#include <errno.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 #include "s7.h"
 
@@ -34,6 +39,7 @@ static LogEntry *log_entries;
 static size_t log_count;
 static size_t log_capacity;
 static s7_int buffer_version;
+static bool server_running = true;
 
 static void *checked_realloc(void *ptr, size_t size)
 {
@@ -354,6 +360,13 @@ static s7_pointer core_transactions(s7_scheme *sc, s7_pointer args)
     return result;
 }
 
+static s7_pointer core_stop(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    server_running = false;
+    return s7_t(sc);
+}
+
 static void define_primitives(s7_scheme *sc)
 {
     s7_define_function(sc, "core-buffer-text", core_buffer_text, 0, 0, false,
@@ -374,6 +387,8 @@ static void define_primitives(s7_scheme *sc)
                        "Restore the next immutable snapshot and advance the version.");
     s7_define_function(sc, "core-transactions", core_transactions, 0, 0, false,
                        "Return (version author kind) entries in commit order.");
+    s7_define_function(sc, "core-stop", core_stop, 0, 0, false,
+                       "Request a clean stop of the current session event loop.");
 }
 
 static void cleanup(void)
@@ -390,36 +405,242 @@ static void cleanup(void)
     free(log_entries);
 }
 
-int main(int argc, char **argv)
+static s7_scheme *load_image(const char *image, const char *initial_text)
 {
-    if (argc != 4) {
-        fprintf(stderr, "usage: %s <image.scm> <initial-text> <expression>\n", argv[0]);
-        return 2;
-    }
-
-    current = snapshot_new(argv[2], strlen(argv[2]));
+    current = snapshot_new(initial_text, strlen(initial_text));
     s7_scheme *sc = s7_init();
     define_primitives(sc);
-    const char *slash = strrchr(argv[1], '/');
-    size_t runtime_length = slash ? (size_t)(slash - argv[1]) : 1;
-    const char *runtime_source = slash ? argv[1] : ".";
+    const char *slash = strrchr(image, '/');
+    size_t runtime_length = slash ? (size_t)(slash - image) : 1;
+    const char *runtime_source = slash ? image : ".";
     char *runtime = checked_realloc(NULL, runtime_length + 1);
     memcpy(runtime, runtime_source, runtime_length);
     runtime[runtime_length] = '\0';
     s7_define_variable(sc, "*kmacs-runtime*", s7_make_string(sc, runtime));
     free(runtime);
-    if (!s7_load(sc, argv[1])) {
-        fprintf(stderr, "kmacs-core: cannot load %s\n", argv[1]);
+    if (!s7_load(sc, image)) {
+        fprintf(stderr, "kmacs-core: cannot load %s\n", image);
         cleanup();
         s7_free(sc);
-        return 1;
+        return NULL;
     }
+    return sc;
+}
 
-    s7_pointer result = s7_eval_c_string(sc, argv[3]);
-    char *rendered = s7_object_to_c_string(sc, result);
+static char *evaluate(s7_scheme *sc, const char *expression)
+{
+    s7_pointer result = s7_eval_c_string(sc, expression);
+    return s7_object_to_c_string(sc, result);
+}
+
+static int run_batch(const char *image, const char *initial_text, const char *expression)
+{
+    s7_scheme *sc = load_image(image, initial_text);
+    if (!sc)
+        return 1;
+    char *rendered = evaluate(sc, expression);
     puts(rendered);
     free(rendered);
     cleanup();
     s7_free(sc);
     return 0;
+}
+
+#define MAX_CLIENTS 32
+#define MAX_FRAME_SIZE (16u * 1024u * 1024u)
+
+typedef struct {
+    int fd;
+    char *input;
+    size_t length;
+    size_t capacity;
+    size_t expected;
+} SessionClient;
+
+static bool write_all(int fd, const char *data, size_t length)
+{
+    while (length) {
+        ssize_t written = write(fd, data, length);
+        if (written < 0) {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        data += written;
+        length -= (size_t)written;
+    }
+    return true;
+}
+
+static bool send_result(int fd, const char *result)
+{
+    size_t length = strlen(result);
+    char header[64];
+    int header_length = snprintf(header, sizeof(header), "OK %zu\n", length);
+    return header_length > 0 && write_all(fd, header, (size_t)header_length) &&
+           write_all(fd, result, length);
+}
+
+static void consume_input(SessionClient *client, size_t count)
+{
+    memmove(client->input, client->input + count, client->length - count);
+    client->length -= count;
+}
+
+static bool process_client(SessionClient *client, s7_scheme *sc)
+{
+    while (true) {
+        if (!client->expected) {
+            char *newline = memchr(client->input, '\n', client->length);
+            if (!newline)
+                return true;
+            size_t header_length = (size_t)(newline - client->input);
+            char header[64];
+            if (header_length >= sizeof(header))
+                return false;
+            memcpy(header, client->input, header_length);
+            header[header_length] = '\0';
+            size_t expected = 0;
+            char extra = '\0';
+            if (sscanf(header, "EVAL %zu%c", &expected, &extra) != 1 || expected == 0 ||
+                expected > MAX_FRAME_SIZE)
+                return false;
+            client->expected = expected;
+            consume_input(client, header_length + 1);
+        }
+        if (client->length < client->expected)
+            return true;
+        char *expression = checked_realloc(NULL, client->expected + 1);
+        memcpy(expression, client->input, client->expected);
+        expression[client->expected] = '\0';
+        consume_input(client, client->expected);
+        client->expected = 0;
+        char *result = evaluate(sc, expression);
+        free(expression);
+        bool sent = send_result(client->fd, result);
+        free(result);
+        if (!sent)
+            return false;
+    }
+}
+
+static void close_client(SessionClient *client)
+{
+    close(client->fd);
+    free(client->input);
+    *client = (SessionClient){.fd = -1};
+}
+
+static int create_listener(const char *socket_path)
+{
+    if (strlen(socket_path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
+        fprintf(stderr, "kmacs-core: socket path is too long\n");
+        return -1;
+    }
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        perror("kmacs-core: socket");
+        return -1;
+    }
+    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    strcpy(address.sun_path, socket_path);
+    unlink(socket_path);
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) < 0 || listen(fd, 16) < 0) {
+        perror("kmacs-core: bind/listen");
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int run_server(const char *image, const char *initial_text, const char *socket_path)
+{
+    s7_scheme *sc = load_image(image, initial_text);
+    if (!sc)
+        return 1;
+    int listener = create_listener(socket_path);
+    if (listener < 0) {
+        cleanup();
+        s7_free(sc);
+        return 1;
+    }
+    SessionClient clients[MAX_CLIENTS];
+    for (size_t i = 0; i < MAX_CLIENTS; ++i)
+        clients[i] = (SessionClient){.fd = -1};
+
+    while (server_running) {
+        struct pollfd descriptors[MAX_CLIENTS + 1];
+        descriptors[0] = (struct pollfd){.fd = listener, .events = POLLIN};
+        for (size_t i = 0; i < MAX_CLIENTS; ++i)
+            descriptors[i + 1] = (struct pollfd){.fd = clients[i].fd, .events = POLLIN};
+        int ready = poll(descriptors, MAX_CLIENTS + 1, -1);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            perror("kmacs-core: poll");
+            break;
+        }
+        if (descriptors[0].revents & POLLIN) {
+            int client_fd = accept(listener, NULL, NULL);
+            if (client_fd >= 0) {
+                size_t slot = 0;
+                while (slot < MAX_CLIENTS && clients[slot].fd >= 0)
+                    ++slot;
+                if (slot == MAX_CLIENTS)
+                    close(client_fd);
+                else
+                    clients[slot] = (SessionClient){.fd = client_fd};
+            }
+        }
+        for (size_t i = 0; i < MAX_CLIENTS && server_running; ++i) {
+            if (clients[i].fd < 0)
+                continue;
+            short events = descriptors[i + 1].revents;
+            if (events & (POLLERR | POLLNVAL)) {
+                close_client(&clients[i]);
+                continue;
+            }
+            if (!(events & POLLIN)) {
+                if (events & POLLHUP)
+                    close_client(&clients[i]);
+                continue;
+            }
+            char chunk[4096];
+            ssize_t count = read(clients[i].fd, chunk, sizeof(chunk));
+            if (count <= 0) {
+                close_client(&clients[i]);
+                continue;
+            }
+            size_t needed = clients[i].length + (size_t)count;
+            if (needed > clients[i].capacity) {
+                clients[i].capacity = needed * 2;
+                clients[i].input = checked_realloc(clients[i].input, clients[i].capacity);
+            }
+            memcpy(clients[i].input + clients[i].length, chunk, (size_t)count);
+            clients[i].length = needed;
+            if (!process_client(&clients[i], sc))
+                close_client(&clients[i]);
+        }
+    }
+
+    for (size_t i = 0; i < MAX_CLIENTS; ++i)
+        if (clients[i].fd >= 0)
+            close_client(&clients[i]);
+    close(listener);
+    unlink(socket_path);
+    cleanup();
+    s7_free(sc);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 4)
+        return run_batch(argv[1], argv[2], argv[3]);
+    if (argc == 5 && strcmp(argv[1], "--server") == 0)
+        return run_server(argv[2], argv[3], argv[4]);
+    fprintf(stderr, "usage: %s <image.scm> <initial-text> <expression>\n"
+                    "       %s --server <image.scm> <initial-text> <socket-path>\n",
+            argv[0], argv[0]);
+    return 2;
 }

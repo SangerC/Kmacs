@@ -167,4 +167,95 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+session_tmp=$(mktemp -d)
+session_socket=$session_tmp/kmacs.sock
+session_log=$session_tmp/server.log
+server_pid=
+cleanup_session_test() {
+    if [ -n "$server_pid" ] && kill -0 "$server_pid" 2>/dev/null; then
+        kill "$server_pid" 2>/dev/null || true
+        wait "$server_pid" 2>/dev/null || true
+    fi
+    [ ! -e "$session_socket" ] || rm "$session_socket"
+    [ ! -e "$session_log" ] || rm "$session_log"
+    rmdir "$session_tmp" 2>/dev/null || true
+}
+trap cleanup_session_test EXIT HUP INT TERM
+
+bin/kmacs-core --server kmacs.scm abc "$session_socket" >"$session_log" 2>&1 &
+server_pid=$!
+attempt=0
+while [ ! -S "$session_socket" ] && [ "$attempt" -lt 100 ]; do
+    sleep 0.01
+    attempt=$((attempt + 1))
+done
+if [ ! -S "$session_socket" ]; then
+    printf 'FAIL: session socket was not created\n' >&2
+    sed -n '1,80p' "$session_log" >&2
+    exit 1
+fi
+
+assert_eq "session client helper speaks framed protocol" '"abc"' \
+    "$(./kmacs-client.py "$session_socket" '(core-buffer-text)')"
+
+python3 - "$session_socket" <<'PY'
+import socket
+import sys
+
+path = sys.argv[1]
+
+def frame(expression):
+    payload = expression.encode()
+    return f"EVAL {len(payload)}\n".encode() + payload
+
+def receive(client):
+    header = bytearray()
+    while not header.endswith(b"\n"):
+        chunk = client.recv(1)
+        if not chunk:
+            raise AssertionError("server closed before response header")
+        header.extend(chunk)
+    kind, raw_length = header[:-1].decode().split(" ", 1)
+    assert kind == "OK", header
+    remaining = int(raw_length)
+    payload = bytearray()
+    while len(payload) < remaining:
+        chunk = client.recv(remaining - len(payload))
+        if not chunk:
+            raise AssertionError("server closed during response payload")
+        payload.extend(chunk)
+    return payload.decode()
+
+first = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+first.connect(path)
+second.connect(path)
+
+first.sendall(frame('(define-command "shared" (lambda () "from-first"))'))
+assert receive(first) == '"shared"'
+
+request = frame('(execute-command "shared")')
+second.sendall(request[:5])
+second.sendall(request[5:])
+assert receive(second) == '"from-first"'
+
+second.sendall(frame('(begin (set-selections (list (list 1 2))) '
+                     '(replace-selections "X" "second") (core-buffer-text))'))
+assert receive(second) == '"aXc"'
+
+first.sendall(frame('(list (core-buffer-text) (core-buffer-version) (core-transactions))'))
+assert receive(first) == '("aXc" 1 ((1 "second" "edit")))'
+
+first.sendall(frame('(core-stop)'))
+assert receive(first) == '#t'
+first.close()
+second.close()
+PY
+
+wait "$server_pid"
+server_pid=
+test ! -e "$session_socket"
+cleanup_session_test
+trap - EXIT HUP INT TERM
+
 printf 'phase2 scheme editor: ok\n'
