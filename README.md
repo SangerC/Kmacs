@@ -24,7 +24,8 @@ editor image owns commands, late-bound keymaps, modes, hooks, options,
 registers, Unicode-safe selection movement, and composable editing operators
 over a small native versioned transaction substrate. A Unix-socket session now
 keeps that Scheme image live across multiple identity-bound clients and exposes
-their presence to Scheme. [kakoune/](kakoune/)
+their presence to Scheme; server-assigned capability profiles confine each
+client in an injected Scheme world. [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by

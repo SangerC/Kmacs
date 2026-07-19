@@ -41,6 +41,17 @@ static size_t log_capacity;
 static s7_int buffer_version;
 static bool server_running = true;
 static const char *current_client_name;
+static const char *current_client_profile;
+
+typedef struct {
+    char *identity;
+    char *profile;
+} CapabilityBinding;
+
+static CapabilityBinding *capability_bindings;
+static size_t capability_binding_count;
+static char *default_profile;
+static bool capability_map_active;
 
 static void *checked_realloc(void *ptr, size_t size)
 {
@@ -58,6 +69,73 @@ static char *copy_c_string(const char *value)
     char *copy = checked_realloc(NULL, length + 1);
     memcpy(copy, value, length + 1);
     return copy;
+}
+
+static bool load_capability_map(const char *path)
+{
+    if (!path)
+        return true;
+    FILE *file = fopen(path, "r");
+    if (!file) {
+        perror("kmacs-core: capability map");
+        return false;
+    }
+    capability_map_active = true;
+    char line[512];
+    size_t line_number = 0;
+    while (fgets(line, sizeof(line), file)) {
+        ++line_number;
+        char identity[129];
+        char profile[129];
+        char extra;
+        if (line[0] == '#' || line[0] == '\n')
+            continue;
+        if (sscanf(line, " %128s %128s %c", identity, profile, &extra) != 2) {
+            fprintf(stderr, "kmacs-core: invalid capability map line %zu\n", line_number);
+            fclose(file);
+            return false;
+        }
+        if (strcmp(identity, "*") == 0) {
+            free(default_profile);
+            default_profile = copy_c_string(profile);
+            continue;
+        }
+        capability_bindings = checked_realloc(
+            capability_bindings, (capability_binding_count + 1) * sizeof(*capability_bindings));
+        capability_bindings[capability_binding_count++] =
+            (CapabilityBinding){copy_c_string(identity), copy_c_string(profile)};
+    }
+    if (ferror(file)) {
+        perror("kmacs-core: read capability map");
+        fclose(file);
+        return false;
+    }
+    fclose(file);
+    return true;
+}
+
+static const char *profile_for_identity(const char *identity)
+{
+    if (!capability_map_active)
+        return "trusted";
+    for (size_t i = 0; i < capability_binding_count; ++i)
+        if (strcmp(capability_bindings[i].identity, identity) == 0)
+            return capability_bindings[i].profile;
+    return default_profile;
+}
+
+static void cleanup_capability_map(void)
+{
+    for (size_t i = 0; i < capability_binding_count; ++i) {
+        free(capability_bindings[i].identity);
+        free(capability_bindings[i].profile);
+    }
+    free(capability_bindings);
+    capability_bindings = NULL;
+    capability_binding_count = 0;
+    free(default_profile);
+    default_profile = NULL;
+    capability_map_active = false;
 }
 
 static Snapshot *snapshot_new(const char *text, size_t length)
@@ -374,6 +452,12 @@ static s7_pointer core_current_client(s7_scheme *sc, s7_pointer args)
     return current_client_name ? s7_make_string(sc, current_client_name) : s7_f(sc);
 }
 
+static s7_pointer core_current_profile(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return current_client_profile ? s7_make_string(sc, current_client_profile) : s7_f(sc);
+}
+
 static void define_primitives(s7_scheme *sc)
 {
     s7_define_function(sc, "core-buffer-text", core_buffer_text, 0, 0, false,
@@ -398,6 +482,8 @@ static void define_primitives(s7_scheme *sc)
                        "Request a clean stop of the current session event loop.");
     s7_define_function(sc, "core-current-client", core_current_client, 0, 0, false,
                        "Return the identity bound to the request currently being evaluated.");
+    s7_define_function(sc, "core-current-profile", core_current_profile, 0, 0, false,
+                       "Return the server-assigned capability profile for the current request.");
 }
 
 static void cleanup(void)
@@ -448,8 +534,10 @@ static int run_batch(const char *image, const char *initial_text, const char *ex
     if (!sc)
         return 1;
     current_client_name = "batch";
+    current_client_profile = "trusted";
     char *rendered = evaluate(sc, expression);
     current_client_name = NULL;
+    current_client_profile = NULL;
     puts(rendered);
     free(rendered);
     cleanup();
@@ -464,6 +552,7 @@ typedef struct {
     int fd;
     char *input;
     char *name;
+    char *profile;
     size_t length;
     size_t capacity;
     size_t expected;
@@ -519,6 +608,14 @@ static void notify_client(s7_scheme *sc, const char *procedure_name, const char 
         s7_call(sc, procedure, s7_list(sc, 1, s7_make_string(sc, name)));
 }
 
+static void notify_client_connected(s7_scheme *sc, const char *name, const char *profile)
+{
+    s7_pointer procedure = s7_name_to_value(sc, "client-connected");
+    if (procedure != s7_undefined(sc) && s7_is_procedure(procedure))
+        s7_call(sc, procedure,
+                s7_list(sc, 2, s7_make_string(sc, name), s7_make_string(sc, profile)));
+}
+
 static bool client_name_available(s7_scheme *sc, const char *name)
 {
     s7_pointer procedure = s7_name_to_value(sc, "client-name-available?");
@@ -526,6 +623,17 @@ static bool client_name_available(s7_scheme *sc, const char *name)
         return true;
     return s7_boolean(sc, s7_call(sc, procedure,
                                   s7_list(sc, 1, s7_make_string(sc, name))));
+}
+
+static bool capability_profile_exists(s7_scheme *sc, const char *profile)
+{
+    if (strcmp(profile, "trusted") == 0)
+        return true;
+    s7_pointer procedure = s7_name_to_value(sc, "capability-profile?");
+    if (procedure == s7_undefined(sc) || !s7_is_procedure(procedure))
+        return false;
+    return s7_boolean(sc, s7_call(sc, procedure,
+                                  s7_list(sc, 1, s7_make_string(sc, profile))));
 }
 
 static bool valid_client_name(const char *name, size_t length)
@@ -587,19 +695,27 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
         client->expected = 0;
         bool sent = false;
         if (client->frame == FRAME_HELLO) {
+            const char *profile = profile_for_identity(payload);
             if (!valid_client_name(payload, payload_length) ||
-                !client_name_available(sc, payload)) {
+                !client_name_available(sc, payload) || !profile) {
+                free(payload);
+                return false;
+            }
+            if (!capability_profile_exists(sc, profile)) {
                 free(payload);
                 return false;
             }
             client->name = payload;
-            notify_client(sc, "client-connected", client->name);
+            client->profile = copy_c_string(profile);
+            notify_client_connected(sc, client->name, client->profile);
             sent = send_result(client->fd, "OK", "#t");
         } else {
             current_client_name = client->name;
+            current_client_profile = client->profile;
             bool success = false;
             char *result = evaluate_session(sc, payload, &success);
             current_client_name = NULL;
+            current_client_profile = NULL;
             free(payload);
             sent = send_result(client->fd, success ? "OK" : "ERR", result);
             free(result);
@@ -617,6 +733,7 @@ static void close_client(SessionClient *client, s7_scheme *sc)
     close(client->fd);
     free(client->input);
     free(client->name);
+    free(client->profile);
     *client = (SessionClient){.fd = -1};
 }
 
@@ -642,15 +759,23 @@ static int create_listener(const char *socket_path)
     return fd;
 }
 
-static int run_server(const char *image, const char *initial_text, const char *socket_path)
+static int run_server(const char *image, const char *initial_text, const char *socket_path,
+                      const char *capability_map)
 {
-    s7_scheme *sc = load_image(image, initial_text);
-    if (!sc)
+    if (!load_capability_map(capability_map)) {
+        cleanup_capability_map();
         return 1;
+    }
+    s7_scheme *sc = load_image(image, initial_text);
+    if (!sc) {
+        cleanup_capability_map();
+        return 1;
+    }
     int listener = create_listener(socket_path);
     if (listener < 0) {
         cleanup();
         s7_free(sc);
+        cleanup_capability_map();
         return 1;
     }
     SessionClient clients[MAX_CLIENTS];
@@ -719,6 +844,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
     unlink(socket_path);
     cleanup();
     s7_free(sc);
+    cleanup_capability_map();
     return 0;
 }
 
@@ -727,9 +853,11 @@ int main(int argc, char **argv)
     if (argc == 4)
         return run_batch(argv[1], argv[2], argv[3]);
     if (argc == 5 && strcmp(argv[1], "--server") == 0)
-        return run_server(argv[2], argv[3], argv[4]);
+        return run_server(argv[2], argv[3], argv[4], NULL);
+    if (argc == 6 && strcmp(argv[1], "--server") == 0)
+        return run_server(argv[2], argv[3], argv[4], argv[5]);
     fprintf(stderr, "usage: %s <image.scm> <initial-text> <expression>\n"
-                    "       %s --server <image.scm> <initial-text> <socket-path>\n",
+                    "       %s --server <image.scm> <initial-text> <socket-path> [capability-map]\n",
             argv[0], argv[0]);
     return 2;
 }

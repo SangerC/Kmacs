@@ -35,8 +35,8 @@ it there.
    undo/redo, and authorship are present; persistent rope and stale-edit rebase
    remain.
 3. **Server (in progress):** one event loop, session socket, and multiple
-   identity-bound clients are present; generated API projection and capability
-   binding remain.
+   identity-bound, capability-confined clients are present; the generated API
+   projection remains.
 4. **Viewer:** terminal input and incremental grid rendering.
 5. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
@@ -69,9 +69,9 @@ This is not yet an interactive terminal editor. The batch host is retained as
 a deterministic image harness while command semantics grow. Character, line,
 and next-word motion plus operator composition are now present, and the session
 event loop keeps the image live across identity-bound clients. Next comes
-capability binding and the generated tool projection; the persistent rope can
-replace snapshot copying behind the already-tested transaction API when
-workload demands it.
+the generated tool projection and richer server supervision; the persistent
+rope can replace snapshot copying behind the already-tested transaction API
+when workload demands it.
 
 ## Session protocol
 
@@ -91,8 +91,9 @@ then may it send `EVAL <byte-length>\n<payload>`. Replies are
 request ceiling. The error boundary is implemented in the live Scheme image;
 an uncaught request error is contained and the session continues serving later
 requests. Framing is byte based, accepts fragmented socket reads, and does not
-confuse newlines inside a Scheme expression with message boundaries. Client names are validated, unique
-among live connections, and immutable for the connection lifetime. Scheme sees
+confuse newlines inside a Scheme expression with message boundaries. Client
+names are validated, unique among live connections, and immutable for the
+connection lifetime. Scheme sees
 the request identity through `core-current-client`, maintains the live roster,
 and receives connect/disconnect hooks. Up to 32 clients share the same event
 loop and live image. The end-to-end test rejects evaluation before identity,
@@ -100,10 +101,41 @@ rejects duplicate identity, defines a command through one connection, invokes
 it through another, edits with the bound identity as author, and observes the
 authored transaction through the first.
 
-This is the transport bootstrap, not the final public protocol. Before remote
-or untrusted clients use it, each bound identity needs a capability profile.
-The typed tool-schema projection proven in Phase 1 then sits above this
-framing.
+This is a local transport bootstrap, not the final remote protocol. Capability
+confinement is present, but OS peer authentication and encrypted remote
+transport are not. The typed tool-schema projection proven in Phase 1 sits
+above this framing next.
+
+### Identity and authority
+
+Passing a capability map as the final server argument makes authority a server
+decision:
+
+```text
+# identity profile
+human editor
+agent readonly
+* readonly
+```
+
+```sh
+phase2/bin/kmacs-core --server phase2/kmacs.scm "" /tmp/kmacs.sock ./capabilities
+phase2/kmacs-client.py --client agent /tmp/kmacs.sock '(core-buffer-text)'
+```
+
+Exact identity entries win over `*`; without a wildcard, unmapped identities
+are rejected during `HELLO`. Without a map the local development server uses
+the `trusted` profile for compatibility. Profiles are immutable after the
+handshake and visible as `core-current-profile`.
+
+`readonly` and `editor` are injected Scheme worlds. The confined expression
+sees a small pure base plus the profile's explicit grants. Every other root
+procedure or macro is shadowed by an allowlist-complement sweep, and reflection,
+evaluation/loading, filesystem, environment, process, and exit primitives are
+denied in depth. This closes the extension confused-deputy hole: adding a new
+root-level extension procedure does not silently grant it to existing profiles.
+The end-to-end test proves both direct edit denial and ambient `system` denial,
+including that the denied filesystem side effect never occurs.
 
 ## Bootstrap
 

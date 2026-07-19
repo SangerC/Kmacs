@@ -170,6 +170,8 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
 session_tmp=$(mktemp -d)
 session_socket=$session_tmp/kmacs.sock
 session_log=$session_tmp/server.log
+capability_map=$session_tmp/capabilities
+denied_side_effect=$session_tmp/denied
 server_pid=
 cleanup_session_test() {
     if [ -n "$server_pid" ] && kill -0 "$server_pid" 2>/dev/null; then
@@ -178,11 +180,16 @@ cleanup_session_test() {
     fi
     [ ! -e "$session_socket" ] || rm "$session_socket"
     [ ! -e "$session_log" ] || rm "$session_log"
+    [ ! -e "$capability_map" ] || rm "$capability_map"
+    [ ! -e "$denied_side_effect" ] || rm "$denied_side_effect"
     rmdir "$session_tmp" 2>/dev/null || true
 }
 trap cleanup_session_test EXIT HUP INT TERM
 
-bin/kmacs-core --server kmacs.scm abc "$session_socket" >"$session_log" 2>&1 &
+printf '%s\n' 'helper readonly' 'first editor' 'second editor' 'reader readonly' \
+    >"$capability_map"
+bin/kmacs-core --server kmacs.scm abc "$session_socket" "$capability_map" \
+    >"$session_log" 2>&1 &
 server_pid=$!
 attempt=0
 while [ ! -S "$session_socket" ] && [ "$attempt" -lt 100 ]; do
@@ -198,11 +205,13 @@ fi
 assert_eq "session client helper binds an explicit identity" '"helper"' \
     "$(./kmacs-client.py --client helper "$session_socket" '(core-current-client)')"
 
-python3 - "$session_socket" <<'PY'
+python3 - "$session_socket" "$denied_side_effect" <<'PY'
+import os
 import socket
 import sys
 
 path = sys.argv[1]
+denied_side_effect = sys.argv[2]
 
 def frame(kind, payload_text):
     payload = payload_text.encode()
@@ -254,6 +263,29 @@ duplicate.connect(path)
 duplicate.sendall(frame("HELLO", "first"))
 assert duplicate.recv(1) == b""
 duplicate.close()
+
+unmapped = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+unmapped.connect(path)
+unmapped.sendall(frame("HELLO", "stranger"))
+assert unmapped.recv(1) == b""
+unmapped.close()
+
+reader = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+reader.connect(path)
+reader.sendall(frame("HELLO", "reader"))
+assert receive(reader) == '#t'
+reader.sendall(frame("EVAL", '(list (core-current-client) (core-current-profile) '
+                              '(core-buffer-text))'))
+assert receive(reader) == '("reader" "readonly" "abc")'
+reader.sendall(frame("EVAL", '(core-apply-transaction "reader" 0 '
+                              '(list (list 0 1 "X")))'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+reader.sendall(frame("EVAL", f'(system "touch {denied_side_effect}")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+assert not os.path.exists(denied_side_effect)
+reader.close()
 
 first.sendall(frame("EVAL", '(definitely-not-defined)'))
 kind, error = receive_frame(first)

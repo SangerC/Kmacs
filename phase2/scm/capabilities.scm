@@ -1,0 +1,93 @@
+;;; Capability profiles are injected worlds: confined code sees a pure base
+;;; plus explicitly granted editor procedures. Everything else callable in the
+;;; root image is shadowed, closing confused-deputy paths through extensions.
+
+(define *capability-profiles* '())
+
+(define (define-capability-profile name grants)
+  (set! *capability-profiles*
+        (put-entry (canonical-name name) grants *capability-profiles*))
+  name)
+
+(define (capability-profile? name)
+  (if (get-entry (canonical-name name) *capability-profiles*) #t #f))
+
+(define *capability-safe-base*
+  '(+ - * / = < > <= >= abs min max modulo quotient remainder
+    car cdr cons list append reverse length map for-each member assoc
+    null? pair? list? string-append substring string=? string?
+    string->symbol symbol->string string->number number->string
+    object->string string->list list->string string-ref
+    eq? eqv? equal? not boolean? integer? number? procedure? symbol?
+    apply values error catch format char=? char? vector? vector->list))
+
+(define *capability-denied*
+  '(rootlet curlet outlet funclet unlet varlet cutlet sublet owlet
+    symbol->value symbol-table *s7* symbol-access setter
+    eval eval-string load autoload require *load-path* c-load
+    open-output-file open-input-file call-with-output-file call-with-input-file
+    with-output-to-file with-input-from-file delete-file directory->list
+    file-exists? file-mtime getenv setenv system directory? open-output-string
+    exit emergency-exit abort))
+
+(define (capability-environment profile)
+  (let ((grants (get-entry profile *capability-profiles*))
+        (environment (inlet)))
+    (unless grants (error 'capability-denied "unknown capability profile"))
+    (for-each (lambda (symbol)
+                (varlet environment symbol (symbol->value symbol (rootlet))))
+              *capability-safe-base*)
+    (for-each (lambda (symbol)
+                (varlet environment symbol (symbol->value symbol (rootlet))))
+              grants)
+    (let ((allowed (make-hash-table))
+          (deny (lambda (symbol)
+                  (catch #t
+                    (lambda ()
+                      (varlet environment symbol
+                              (lambda arguments
+                                (error 'capability-denied
+                                       (format #f "~A is not granted" symbol)))))
+                    (lambda ignored #f)))))
+      (for-each (lambda (symbol) (hash-table-set! allowed symbol #t))
+                *capability-safe-base*)
+      (for-each (lambda (symbol) (hash-table-set! allowed symbol #t)) grants)
+      (for-each
+        (lambda (binding)
+          (let ((symbol (car binding)) (value (cdr binding)))
+            (when (and (not (hash-table-ref allowed symbol))
+                       (or (procedure? value) (macro? value)))
+              (deny symbol))))
+        (rootlet))
+      (for-each deny *capability-denied*))
+    environment))
+
+(define-capability-profile
+  "readonly"
+  '(core-buffer-text core-buffer-version core-buffer-slice
+    core-buffer-codepoints core-current-client core-current-profile
+    clients client-profile selections selection-ranges selected-texts
+    mode option register messages command-names command-documentation))
+
+(define-capability-profile
+  "editor"
+  '(core-buffer-text core-buffer-version core-buffer-slice
+    core-buffer-codepoints core-current-client core-current-profile
+    core-apply-transaction core-undo core-redo core-transactions core-stop
+    clients client-profile selections selection-ranges selected-texts
+    set-selections replace-selections insert-text replace-selection
+    yank-selections delete-selections paste-register undo redo
+    move-characters move-line-boundary select-next-word
+    mode set-mode option set-option register set-register messages
+    command-names command-documentation define-command execute-command
+    map-key key-binding handle-key add-hook run-hook))
+
+(define (session-evaluate expression)
+  (catch #t
+    (lambda ()
+      (let ((profile (core-current-profile)))
+        (list #t
+              (if (or (not profile) (string=? profile "trusted"))
+                  (eval-string expression)
+                  (eval-string expression (capability-environment profile))))))
+    (lambda error (list #f error))))

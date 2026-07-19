@@ -9,3 +9,4 @@
 (kmacs-load "editing")
 (kmacs-load "movement")
 (kmacs-load "stock")
+(kmacs-load "capabilities")

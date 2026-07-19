@@ -9,6 +9,7 @@
 (define *mode* "normal")
 (define *messages* '())
 (define *clients* '())
+(define *client-profiles* '())
 
 (define (message text)
   (set! *messages* (cons text *messages*))
@@ -22,15 +23,20 @@
 (define (client-name-available? name)
   (if (member name *clients*) #f #t))
 
-(define (client-connected name)
+(define (client-connected name profile)
   (set! *clients* (cons name (remove-value name *clients*)))
-  (run-hook "client-connected" name)
+  (set! *client-profiles* (put-entry name profile *client-profiles*))
+  (run-hook "client-connected" name profile)
   name)
 
 (define (client-disconnected name)
   (set! *clients* (remove-value name *clients*))
+  (set! *client-profiles* (remove-key name *client-profiles*))
   (run-hook "client-disconnected" name)
   name)
+
+(define (client-profile name)
+  (get-entry name *client-profiles*))
 
 (define (session-evaluate expression)
   (catch #t
