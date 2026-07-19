@@ -3190,7 +3190,7 @@ constexpr const char* bootstrap = R"scm(
     "kak-workspace-meta-keys" "kak-root-of"
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-node-at"
     "kak-buffer-version" "kak-transactions" "kak-author-stats"
-    "kak-propose" "kak-proposal" "kak-proposal-reject"))
+    "kak-propose" "kak-proposal" "kak-proposals" "kak-proposal-reject"))
 (kak-defcap "editor"
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-set-register" "kak-replace-selections"
@@ -3202,7 +3202,7 @@ constexpr const char* bootstrap = R"scm(
     "kak-buffer-version" "kak-transactions" "kak-author-stats" "kak-apply-transaction"
     "kak-rebase-transaction" "kak-apply-changeset" "kak-set-buffer-text"
     "kak-track-edits" "kak-edits-since" "kak-disk-attribute"
-    "kak-propose" "kak-proposal" "kak-proposal-accept" "kak-proposal-reject"))
+    "kak-propose" "kak-proposal" "kak-proposals" "kak-proposal-accept" "kak-proposal-reject"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)

@@ -554,6 +554,17 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   text is crafted kakoune command syntax stays inert display data (the
   injected command never runs).
 
+- **Simultaneous ghosts** (`proposals.scm`): several proposals can be pending
+  in one buffer at once — the agent proposes a batch, each a separate ghost,
+  accepted/rejected individually by id (`kak-proposal-accept id`) or all
+  together (no arg). They share one range-specs option stamped at their common
+  base version, so kakoune forward-maps every ghost through later edits
+  (including an accepted sibling's); accept-all applies bottom-up so earlier
+  edits never shift later ones. `kak-proposals` lists them. Verified (test
+  35c): two ghosts render together, accepting one by id applies only it and
+  the other stays pending, then applies correctly afterward. Scope: a batch
+  assumes a shared buffer version (no keystrokes between proposals).
+
 - **LSP rename as one atomic changeset** (`lsp.scm` — the convergence
   capstone, §6.3.4 / §9.2): `:lsp-rename <name>` requests
   `textDocument/rename`, normalizes the WorkspaceEdit (both `documentChanges`
@@ -665,9 +676,8 @@ Phase 1's remaining work is small and incremental, not architectural:
 
 - **LSP:** multi-instance rename/reference fan-out across workspace roots
   (single-instance is done).
-- **Proposals:** simultaneous ghosts (per-spec version stamps; the current
-  layer holds one pending proposal per buffer); the persistent-rope buffer
-  fork for whole-buffer proposals (§4.4's v2 deviation).
+- **Proposals:** the persistent-rope buffer fork for whole-buffer proposals
+  (§4.4's v2 deviation).
 
 One micro-optimization stays open **by choice**: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

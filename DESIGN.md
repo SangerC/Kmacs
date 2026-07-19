@@ -548,10 +548,16 @@ confined-caller value reaching `kak-exec` made inert — verified with a
 hostile proposal whose text is crafted command syntax), `kak-propose` and
 `kak-proposal-reject` are granted to the **readonly** profile. An
 observation-only agent can suggest and withdraw; only accept — the moment
-an edit actually happens — requires edit trust. Scope honesty: one pending
-proposal per buffer (simultaneous ghosts want per-spec version stamps);
-multi-line text ghosts as first-line + `…` while the full text applies; the
-persistent-rope fork for whole-buffer proposals remains v2's deviation.
+an edit actually happens — requires edit trust. **Several proposals coexist
+in one buffer** — the agent proposes a batch of edits, each a separate ghost,
+accepted or rejected individually by id or all together; they share one
+range-specs option stamped at their common base, so kakoune forward-maps
+every ghost through later edits (including an accepted sibling's), and
+accept-all applies bottom-up so earlier edits never shift later ones. Scope
+honesty: simultaneous proposals assume a shared buffer version (a batch, no
+intervening keystrokes); multi-line text ghosts as first-line + `…` while the
+full text applies; the persistent-rope fork for whole-buffer proposals
+remains v2's deviation.
 
 ### 4.5 Async in the core, not bolted on
 

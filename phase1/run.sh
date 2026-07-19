@@ -1110,6 +1110,31 @@ case "$(cat "$tmp/ro-accept" 2>/dev/null)" in
 esac
 assert_eq "readonly agent can withdraw its own proposal" "#t" "$(cat "$tmp/ro-reject" 2>/dev/null)"
 assert_eq "hostile proposal text stays inert display data" "inert" "$(cat "$tmp/ro-pwned" 2>/dev/null)"
+# 35c. simultaneous ghosts: several pending proposals in one buffer at once,
+# rendered together and accepted individually by id. The one not accepted
+# stays a ghost and applies correctly afterward (rebased through the first).
+printf 'aaa\nbbb\nccc\n' > "$tmp/pm.txt"
+printf '%s\n' "edit $tmp/pm.txt
+s7 %{(begin
+  (define pm1 (kak-propose \"a1\" 0 0 0 3 \"AAA\"))
+  (define pm2 (kak-propose \"a2\" 2 0 2 3 \"CCC\"))
+  (call-with-output-file \"$tmp/pm-opt\" (lambda (p) (display (kak-option \"kmacs_proposals\") p)))
+  (call-with-output-file \"$tmp/pm-ids\" (lambda (p) (write (length (kak-proposals)) p)))
+  (kak-proposal-accept pm1)
+  (call-with-output-file \"$tmp/pm-t1\" (lambda (p) (display (kak-buffer-text) p)))
+  (call-with-output-file \"$tmp/pm-left\" (lambda (p) (write (list (length (kak-proposals)) (equal? (map car (kak-proposals)) (list pm2))) p)))
+  (kak-proposal-accept pm2)
+  (call-with-output-file \"$tmp/pm-t2\" (lambda (p) (display (kak-buffer-text) p))))}" | "$kak" -p "$S"
+sleep 0.5
+# two ghosts share one option, stamped at the common base version
+case "$(cat "$tmp/pm-opt" 2>/dev/null)" in
+  *"1.1,1.3|{KmacsGhost}AAA"*"3.1,3.3|{KmacsGhost}CCC"*) echo "  ok: multiple ghosts render together in one option";;
+  *) echo "  FAIL: simultaneous ghosts: $(cat "$tmp/pm-opt" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+assert_eq "both proposals pending" "2" "$(cat "$tmp/pm-ids" 2>/dev/null)"
+assert_eq "accept one by id applies only that proposal" "$(printf 'AAA\nbbb\nccc\n')" "$(cat "$tmp/pm-t1" 2>/dev/null)"
+assert_eq "the other proposal stays pending (only it)" "(1 #t)" "$(cat "$tmp/pm-left" 2>/dev/null)"
+assert_eq "accepting the remaining ghost applies it too" "$(printf 'AAA\nbbb\nCCC\n')" "$(cat "$tmp/pm-t2" 2>/dev/null)"
 
 # 36. LSP rename as one atomic changeset (§6.3.4 / §9.2 payoff): a
 # textDocument/rename WorkspaceEdit spanning two files lands through

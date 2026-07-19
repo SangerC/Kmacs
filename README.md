@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts 116 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 121 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -85,7 +85,8 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   display pipeline (verified drawn on screen while absent from the buffer)
   and becomes real only through the transaction layer — accept rebases a
   proposal the buffer moved past, rejects a true conflict with the ghost
-  kept, and reject never touches anything. Even a **readonly** agent can
+  kept, and reject never touches anything. Several proposals can be
+  pending at once (each a ghost, accepted by id or together). Even a **readonly** agent can
   propose and withdraw — suggesting never mutates a buffer, so only *accept*
   needs edit trust (the ghost-paint path is injection-audited).
 - **Crash recovery from the write-ahead log** (§7.5). Opt in and every edit —

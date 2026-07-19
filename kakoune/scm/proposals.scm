@@ -11,8 +11,13 @@
 ;; reconsider. Rejecting just clears the ghost; nothing ever touched the
 ;; buffer.
 ;;
-;; v1 scope, honestly: one pending proposal per buffer (multiple ghosts want
-;; per-spec version stamps); multi-line text renders as its first line + …
+;; Multiple proposals can be pending in one buffer at once — the agent
+;; proposes several edits, each a separate ghost, accepted/rejected
+;; individually (by id) or together. They share one range-specs option
+;; stamped at their common base version, so kakoune forward-maps every ghost
+;; through subsequent edits uniformly (including an accepted sibling's edit).
+;; v1 scope: simultaneous proposals assume a shared buffer version (a batch —
+;; no intervening keystrokes); multi-line text renders as its first line + …
 ;; while the FULL text applies on accept; §4.4's cheap buffer forking
 ;; (persistent rope) remains the v2 substrate for whole-buffer proposals.
 ;;
@@ -30,8 +35,15 @@
 (kak-exec "try %{ declare-option -hidden range-specs kmacs_proposals }")
 (kak-exec "try %{ set-face global KmacsGhost rgb:888888+i }")
 
-(define kmacs--proposals (make-hash-table))  ; buffer name -> proposal alist
-(define kmacs--proposal-counter 0)
+(define kmacs--proposals (make-hash-table))  ; buffer name -> list of records
+(define kmacs--proposal-counter 0)           ; each record: alist id/author/base/edits
+
+(define (kmacs--buf-props buf) (or (hash-table-ref kmacs--proposals buf) ()))
+(define (kmacs--rec-field r k) (cdr (assoc k r)))
+(define (kmacs--filter pred lst)   ; s7 here has no filter
+  (cond ((null? lst) ())
+        ((pred (car lst)) (cons (car lst) (kmacs--filter pred (cdr lst))))
+        (else (kmacs--filter pred (cdr lst)))))
 
 ;; ghost display text: first line only (+ ellipsis), spec chars escaped
 (define (kmacs--prop-esc s)
@@ -52,53 +64,95 @@
                       (number->string (+ 1 el)) "." (number->string (max ec 1))))
    "|{KmacsGhost}" (kmacs--prop-esc text)))
 
+;; repaint all of a buffer's ghosts as one range-specs option, stamped at the
+;; shared (oldest) base so kakoune forward-maps every ghost through later
+;; edits — buf is kak-quoted (a name is a file path; the readonly-grant audit
+;; requires every interpolation on this path be inert)
+(define (kmacs--prop-repaint buf)
+  (let ((recs (kmacs--buf-props buf)))
+    (if (null? recs)
+        (kak-exec (string-append
+                   "try %{ evaluate-commands -buffer " (kak-quote buf)
+                   " %{ set-option buffer kmacs_proposals %val{timestamp} } }"))
+        (let ((base (apply min (map (lambda (r) (kmacs--rec-field r "base")) recs)))
+              (specs (apply string-append
+                       (map (lambda (r)
+                              (string-append " " (kak-quote
+                                (apply kmacs--prop-spec (car (kmacs--rec-field r "edits"))))))
+                            recs))))
+          (kak-exec (string-append
+                     "try %{ evaluate-commands -buffer " (kak-quote buf) " %{ "
+                     "add-highlighter -override buffer/kmacs-proposals replace-ranges kmacs_proposals ; "
+                     "set-option buffer kmacs_proposals " (number->string base) specs " } }"))))))
+
 (define (kak-propose author sl sc el ec text)
-  "(kak-propose author sl sc el ec text) propose replacing the 0-based end-exclusive range with text; ghost-rendered, applied only on accept"
+  "(kak-propose author sl sc el ec text) propose replacing the 0-based end-exclusive range with text; ghost-rendered, applied only on accept; returns the proposal id"
   (set! kmacs--proposal-counter (+ 1 kmacs--proposal-counter))
   (let ((buf (kak-buffer-name))
-        (base (kak-buffer-version))
         (id kmacs--proposal-counter))
     (hash-table-set! kmacs--proposals buf
-      (list (cons "id" id) (cons "author" author) (cons "base" base)
-            (cons "edits" (list (list sl sc el ec text)))))
-    (kak-exec "try %{ add-highlighter buffer/kmacs-proposals replace-ranges kmacs_proposals }")
-    (kak-exec (string-append "set-option buffer kmacs_proposals "
-                             (number->string base) " "
-                             (kak-quote (kmacs--prop-spec sl sc el ec text))))
+      (cons (list (cons "id" id) (cons "author" author) (cons "base" (kak-buffer-version))
+                  (cons "edits" (list (list sl sc el ec text))))
+            (kmacs--buf-props buf)))            ; most-recent first
+    (kmacs--prop-repaint buf)
     id))
 
+(define (kmacs--rec->list r)   ; record -> (id author base edits)
+  (list (kmacs--rec-field r "id") (kmacs--rec-field r "author")
+        (kmacs--rec-field r "base") (kmacs--rec-field r "edits")))
+
+(define (kak-proposals)
+  "(kak-proposals) all pending proposals in the current buffer: list of (id author base edits), most recent first"
+  (map kmacs--rec->list (kmacs--buf-props (kak-buffer-name))))
+
 (define (kak-proposal)
-  "(kak-proposal) the current buffer's pending proposal: (id author base edits) or #f"
-  (let ((p (hash-table-ref kmacs--proposals (kak-buffer-name))))
-    (and p (list (cdr (assoc "id" p)) (cdr (assoc "author" p))
-                 (cdr (assoc "base" p)) (cdr (assoc "edits" p))))))
+  "(kak-proposal) the current buffer's most-recent pending proposal: (id author base edits) or #f"
+  (let ((recs (kmacs--buf-props (kak-buffer-name))))
+    (and (pair? recs) (kmacs--rec->list (car recs)))))
 
-(define (kmacs--proposal-clear buf)
-  (hash-table-set! kmacs--proposals buf #f)
-  ;; buf is quoted: a buffer name is a file path and could carry command
-  ;; syntax — every interpolation on this path must be inert (see the
-  ;; readonly-grant audit note below)
-  (kak-exec (string-append
-             "try %{ evaluate-commands -buffer " (kak-quote buf)
-             " %{ set-option buffer kmacs_proposals %val{timestamp} } }")))
+;; apply one record through the transaction layer (rebasing if the buffer
+;; moved past its base; a real conflict throws and is caught by the caller)
+(define (kmacs--prop-apply r)
+  (let ((author (kmacs--rec-field r "author"))
+        (base (kmacs--rec-field r "base"))
+        (edits (kmacs--rec-field r "edits")))
+    (if (= base (kak-buffer-version))
+        (kak-apply-transaction author base edits)
+        (kak-rebase-transaction author base edits))))
 
-(define (kak-proposal-reject)
-  "(kak-proposal-reject) drop the current buffer's pending proposal; the buffer was never touched"
-  (let ((p (hash-table-ref kmacs--proposals (kak-buffer-name))))
-    (and p (begin (kmacs--proposal-clear (kak-buffer-name)) #t))))
+(define (kak-proposal-reject . id)
+  "(kak-proposal-reject [id]) drop one pending proposal (or all in the buffer if no id); the buffer was never touched"
+  (let* ((buf (kak-buffer-name))
+         (recs (kmacs--buf-props buf))
+         (keep (if (pair? id)
+                   (kmacs--filter (lambda (r) (not (equal? (kmacs--rec-field r "id") (car id)))) recs)
+                   ())))
+    (hash-table-set! kmacs--proposals buf keep)
+    (kmacs--prop-repaint buf)
+    (pair? recs)))
 
-(define (kak-proposal-accept)
-  "(kak-proposal-accept) apply the pending proposal through the transaction layer (rebasing if the buffer moved; conflicts reject and keep the ghost); returns the new buffer version"
-  (let ((p (hash-table-ref kmacs--proposals (kak-buffer-name))))
-    (unless p (error 'kak-error "no pending proposal in this buffer"))
-    (let* ((author (cdr (assoc "author" p)))
-           (base (cdr (assoc "base" p)))
-           (edits (cdr (assoc "edits" p)))
-           (v (if (= base (kak-buffer-version))
-                  (kak-apply-transaction author base edits)
-                  (kak-rebase-transaction author base edits))))
-      (kmacs--proposal-clear (kak-buffer-name))
-      v)))
+(define (kak-proposal-accept . id)
+  "(kak-proposal-accept [id]) apply one pending proposal (or all if no id) through the transaction layer, rebasing if the buffer moved; returns the last new version"
+  (let* ((buf (kak-buffer-name))
+         (recs (kmacs--buf-props buf))
+         (targets (if (pair? id)
+                      (kmacs--filter (lambda (r) (equal? (kmacs--rec-field r "id") (car id))) recs)
+                      recs)))
+    (when (null? targets) (error 'kak-error "no such pending proposal"))
+    ;; apply bottom-up (highest start line first) so earlier edits never shift
+    ;; a later one; each rebases through the buffer moves the prior ones caused
+    (let ((ordered (sort! (copy targets) (lambda (a b)
+                     (> (car (car (kmacs--rec-field a "edits")))
+                        (car (car (kmacs--rec-field b "edits"))))))))
+      (let loop ((rs ordered) (v (kak-buffer-version)))
+        (if (null? rs)
+            (begin
+              (hash-table-set! kmacs--proposals buf
+                (kmacs--filter (lambda (r)
+                  (not (memq r targets))) recs))
+              (kmacs--prop-repaint buf)
+              v)
+            (loop (cdr rs) (kmacs--prop-apply (car rs))))))))
 
 (kak-defsig "kak-propose" "propose an authored edit: ghost-rendered virtual text, applied to the buffer only on accept (via the transaction layer)" 'integer #f
   '("author" string "who proposes (this agent)")
@@ -107,11 +161,13 @@
   '("el" integer "end line, 0-based")
   '("ec" integer "end column, 0-based byte, exclusive")
   '("text" string "the proposed replacement text"))
-(kak-defsig "kak-proposal" "the current buffer's pending proposal: (id author base edits), or #f" 'list #f)
-(kak-defsig "kak-proposal-accept" "apply the pending proposal through the transaction layer; stale proposals rebase, conflicts reject and keep the ghost; returns the new version" 'integer #f)
-(kak-defsig "kak-proposal-reject" "drop the pending proposal; the buffer was never touched" 'boolean #f)
+(kak-defsig "kak-proposal" "the current buffer's most-recent pending proposal: (id author base edits), or #f" 'list #f)
+(kak-defsig "kak-proposals" "all pending proposals in the current buffer: list of (id author base edits), most recent first" 'list #f)
+(kak-defsig "kak-proposal-accept" "apply a pending proposal (optional id arg; all if omitted) through the transaction layer; stale proposals rebase; returns the new version" 'integer #f)
+(kak-defsig "kak-proposal-reject" "drop a pending proposal (optional id arg; all if omitted); the buffer was never touched" 'boolean #f)
 (for-each kmacs--wrap-contract!
-          '("kak-propose" "kak-proposal" "kak-proposal-accept" "kak-proposal-reject"))
+          '("kak-propose" "kak-proposal" "kak-proposals"
+            "kak-proposal-accept" "kak-proposal-reject"))
 
 ;; the human surface
 (kak-define-command "proposal-show"
