@@ -1394,10 +1394,16 @@ region differently. The diff *mechanism* is kakoune's own tested Myers diff
 exposed as `kak-line-diff`; the diff3 *policy* is scheme (§8.4); the merged
 result lands via `kak-set-buffer-text` as one authored, journaled transaction.
 Verified (phase1 test 37): a disjoint disk change + local edit merge with both
-preserved; a same-region divergent change is flagged and the buffer is
-untouched; a change with no local edits reloads wholesale. This closes §9.3:
-external changes are attributable *and* mergeable, exactly as the section
-promised, "the modal dies" made literal.
+preserved; a same-region divergent change is written as a git-style conflict
+block (`<<<<<<< buffer / ======= / >>>>>>> disk`) for in-buffer resolution;
+a change with no local edits reloads wholesale.
+
+The modal dies *literally*: a new `autoreload=merge` mode routes kakoune's own
+external-change detection (timestamp+size+hash on the fs-check timer) to the
+scheme merge command instead of the reload prompt — so the merge fires the
+instant a change is noticed, no keystroke (phase1 test 37b). Core detects,
+scheme decides (§8.4). This closes §9.3: external changes are attributable
+*and* mergeable, on-demand or automatically.
 
 ### 9.4 Workspace providers, not workspace management
 

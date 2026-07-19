@@ -136,7 +136,8 @@ enum class Autoreload
 {
     Yes,
     No,
-    Ask
+    Ask,
+    Merge   // kmacs §9.3: on external change, run the merge command, not the modal
 };
 
 constexpr auto enum_desc(Meta::Type<Autoreload>)
@@ -145,6 +146,7 @@ constexpr auto enum_desc(Meta::Type<Autoreload>)
         { Autoreload::Yes, "yes" },
         { Autoreload::No, "no" },
         { Autoreload::Ask, "ask" },
+        { Autoreload::Merge, "merge" },
         { Autoreload::Yes, "true" },
         { Autoreload::No, "false" }
     });

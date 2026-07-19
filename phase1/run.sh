@@ -1218,8 +1218,10 @@ case "$(cat "$tmp/mc-r" 2>/dev/null)" in
   "(conflict . "*) echo "  ok: same-region divergent change is a conflict";;
   *) echo "  FAIL: conflict detect: $(cat "$tmp/mc-r" 2>/dev/null)"; fails=$((fails + 1));;
 esac
-assert_eq "a conflict leaves the buffer untouched (no data loss)" \
-    "$(printf 'a\nBEE\nc\n')" "$(cat "$tmp/mc-t" 2>/dev/null)"
+# both sides preserved inside git-style conflict markers (no data loss)
+assert_eq "a conflict marks both sides in-buffer for resolution" \
+    "$(printf 'a\n<<<<<<< buffer\nBEE\n=======\nBZZ\n>>>>>>> disk\nc\n')" \
+    "$(cat "$tmp/mc-t" 2>/dev/null)"
 # no local edits: disk change reloads wholesale
 printf 'p\nq\n' > "$tmp/mr.txt"
 printf '%s\n' "edit $tmp/mr.txt" | "$kak" -p "$S"
@@ -1231,6 +1233,22 @@ printf '%s\n' "evaluate-commands -buffer $tmp/mr.txt %{ s7 %{(begin
 sleep 0.4
 assert_eq "no local edits: disk change reloads wholesale" "reloaded" "$(cat "$tmp/mr-r" 2>/dev/null)"
 assert_eq "reloaded buffer matches disk" "$(printf 'p\nq\nr\n')" "$(cat "$tmp/mr-t" 2>/dev/null)"
+
+# 37b. auto-trigger: `set-option buffer autoreload merge` makes kakoune's own
+# disk-change detection run the merge instead of the reload modal — the merge
+# fires on the fs-check timer, no keystroke. Needs a live client for the timer.
+printf 'l1\nl2\nl3\n' > "$tmp/atf.txt"
+( printf '%s\n' '{ "jsonrpc": "2.0", "method": "keys", "params": ["i","X","<esc>"] }'; sleep 5 ) \
+  | "$kak" -c "$S" -ui json -e "edit $tmp/atf.txt; set-option buffer autoreload merge; set-option buffer fs_check_timeout 300" >/dev/null 2>&1 &
+atcli=$!
+sleep 1.5
+printf 'l1\nl2\nDISK3\n' > "$tmp/atf.txt"   # external change to a different line
+sleep 2.5                                    # let the fs-check timer fire the merge
+printf '%s\n' "evaluate-commands -buffer $tmp/atf.txt %{ s7 %{(call-with-output-file \"$tmp/at-t\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$S"
+sleep 0.4
+kill "$atcli" 2>/dev/null
+assert_eq "autoreload=merge auto-merges the disk change with local edits (no modal)" \
+    "$(printf 'Xl1\nl2\nDISK3\n')" "$(cat "$tmp/at-t" 2>/dev/null)"
 
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3

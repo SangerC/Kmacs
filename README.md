@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts 112 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 113 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -77,8 +77,9 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   attributed to author **"disk"** (§9.3) — so it doubles as a gapless
   `didChange` stream, and `kak-author-stats` reads it as per-agent blame that
   the roster surfaces as live "who's working" presence. When disk and buffer
-  both changed, a **3-way merge** rebases your unsaved edits onto the external
-  change instead of a reload prompt — the "file changed on disk" modal dies.
+  both changed, a **3-way merge** rebases your unsaved edits onto the external change
+  (conflicts marked in-buffer) instead of a reload prompt — automatically
+  via `autoreload=merge`. The "file changed on disk" modal dies.
 - **Proposal states — "agent proposes, human accepts"** (§4.4). A proposal
   is a not-yet-applied authored edit: it renders as **ghost text** in the
   display pipeline (verified drawn on screen while absent from the buffer)

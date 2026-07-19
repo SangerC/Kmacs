@@ -607,9 +607,16 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   (`kak-line-diff`), the diff3 policy is scheme (§8.4), and the result lands
   via `kak-set-buffer-text` (whole-buffer replace through `end_coord`, past
   the coordinate clamp `kak-apply-transaction` would hit) as one authored,
-  journaled transaction. Verified (test 37): disjoint change + local edit
-  merge with both kept; same-region divergence is a conflict leaving the
-  buffer untouched; no-local-edits reloads wholesale.
+  journaled transaction. Same-region divergence is written as a **git-style
+  conflict block** (`<<<<<<< buffer / ======= / >>>>>>> disk`) for in-buffer
+  resolution — both sides preserved. And it fires **automatically**: a new
+  `autoreload=merge` mode (one core enum value) routes kakoune's own
+  external-change detection to the merge command instead of the reload modal,
+  so the merge happens the instant a change is noticed — no keystroke, core
+  detects and scheme decides (§8.4). Verified (tests 37/37b): disjoint change
+  + local edit merge with both kept; divergence produces conflict markers;
+  no-local-edits reloads wholesale; and `autoreload=merge` auto-merges a live
+  external change with no user action.
 
 ## Phase-1 status: the thesis is demonstrated
 
@@ -654,12 +661,9 @@ Phase 1's remaining work is small and incremental, not architectural:
 - **LSP:** byte↔utf-16 column conversion for legacy servers that refuse the
   negotiated utf-8 (negotiation is done); multi-instance rename/reference
   fan-out (single-instance is done).
-- **Proposals:** simultaneous ghosts (per-spec version stamps); the
-  persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
-  deviation).
-- **Merge polish:** conflict markers in-buffer for `:reload-merge` conflicts
-  (v1 reports a count and leaves the buffer untouched); wiring the merge to
-  auto-trigger on kakoune's disk-change detection (v1 is on-demand).
+- **Proposals:** simultaneous ghosts (per-spec version stamps; the current
+  layer holds one pending proposal per buffer); the persistent-rope buffer
+  fork for whole-buffer proposals (§4.4's v2 deviation).
 
 One micro-optimization stays open **by choice**: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

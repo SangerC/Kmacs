@@ -72,10 +72,22 @@
                      out))))))))
 
 ;; ---- diff3 ----------------------------------------------------------------
-;; -> (cons merged-lines conflicts). merged-lines is #f when conflicts>0.
-;; Conservative: overlapping or same-start changes that are not identical are
-;; conflicts (safe — no silent clobber); disjoint changes auto-merge;
-;; identical changes on both sides collapse to one.
+;; -> (cons merged-lines conflicts). Always produces merged output: disjoint
+;; changes auto-merge, identical changes collapse, and a region both sides
+;; changed differently becomes a git-style conflict block
+;;   <<<<<<< buffer / your lines / ======= / disk lines / >>>>>>> disk
+;; so conflicts are visible and resolvable in-buffer (no data loss — both
+;; sides are preserved). Conservative: overlapping or same-start divergent
+;; changes are conflicts, never a silent clobber.
+(define kmacs--conflict-begin "<<<<<<< buffer")
+(define kmacs--conflict-mid   "=======")
+(define kmacs--conflict-end   ">>>>>>> disk")
+
+(define (kmacs--conflict-block mine theirs)
+  (append (list kmacs--conflict-begin) mine
+          (list kmacs--conflict-mid) theirs
+          (list kmacs--conflict-end)))
+
 (define (kmacs--diff3 base mine theirs)
   (let* ((bv (list->vector (kmacs--lines base)))
          (mv (list->vector (kmacs--lines mine)))
@@ -87,8 +99,7 @@
     (let loop ((bi 0) (hm hm) (ht ht) (acc ()) (conf 0))
       (cond
         ((and (null? hm) (null? ht))
-         (cons (if (> conf 0) #f (append (reverse acc) (kmacs--slice bv bi (- n bi))))
-               conf))
+         (cons (append (reverse acc) (kmacs--slice bv bi (- n bi))) conf))
         (else
          (let* ((mlo (if (null? hm) big (caar hm))) (mhi (if (null? hm) big (cadar hm)))
                 (tlo (if (null? ht) big (caar ht))) (thi (if (null? ht) big (cadar ht)))
@@ -104,8 +115,10 @@
               (if (and (= mlo tlo) (= mhi thi) (equal? (caddar hm) (caddar ht)))
                   ;; identical change on both sides -> apply once
                   (loop mhi (cdr hm) (cdr ht) (append (reverse (caddar hm)) acc) conf)
-                  ;; genuine conflict -> skip both, count it (merged invalidated)
-                  (loop (max mhi thi) (cdr hm) (cdr ht) acc (+ conf 1))))
+                  ;; genuine conflict -> emit a marked block, preserving both
+                  (loop (max mhi thi) (cdr hm) (cdr ht)
+                        (append (reverse (kmacs--conflict-block (caddar hm) (caddar ht))) acc)
+                        (+ conf 1))))
              ;; only mine starts here
              ((= bi mlo)
               (loop mhi (cdr hm) ht (append (reverse (caddar hm)) acc) conf))
@@ -130,16 +143,31 @@
       (else
        (let* ((r (kmacs--diff3 base cur disk))
               (merged (car r)) (conf (cdr r)))
-         (if merged
+         (kak-set-buffer-text (kmacs--unlines merged) (if (> conf 0) "merge-conflict" "merge"))
+         (if (> conf 0)
+             ;; conflict markers are in the buffer for the human to resolve;
+             ;; the baseline stays at S (a save updates it) — resolve the
+             ;; markers and write, don't re-run merge over marked-up text
+             (cons 'conflict conf)
              (begin
-               (kak-set-buffer-text (kmacs--unlines merged) "merge")
                ;; the disk state is now the base future changes diff against
                (hash-table-set! kmacs--saved name disk)
-               'merged)
-             (cons 'conflict conf)))))))
+               'merged)))))))
 
 (kak-defsig "kak-reload-merge" "3-way merge unsaved buffer edits with the disk change instead of the reload modal; 'merged / 'reloaded / 'in-sync / 'no-base / (conflict . count)" 'symbol #t)
 (kmacs--wrap-contract! "kak-reload-merge")
+
+;; auto-trigger: `set-option ... autoreload merge` makes kakoune's own
+;; disk-change detection (timestamp+size+hash, on the fs-check timer) run this
+;; instead of the reload modal — the merge fires the instant an external
+;; change is noticed, no keystroke. Silent unless there is a conflict to flag.
+(kak-define-command "kmacs-reload-merge-auto"
+  (lambda ()
+    (let ((r (kak-reload-merge)))
+      (when (and (pair? r) (eq? (car r) 'conflict))
+        (kak-exec (string-append "echo " (kak-quote
+          (string-append (number->string (cdr r))
+                         " conflict(s) marked in-buffer; resolve and write"))))))))
 
 ;; :reload-merge — merge the disk change into this buffer, or report a conflict
 (kak-define-command "reload-merge"
@@ -152,5 +180,5 @@
               ((eq? r 'no-base) "no saved baseline; use reload to discard or write to keep")
               ((and (pair? r) (eq? (car r) 'conflict))
                (string-append (number->string (cdr r))
-                              " conflicting region(s); buffer unchanged"))
+                              " conflict(s) marked in-buffer; resolve and write"))
               (else "reload-merge: unknown result"))))))))

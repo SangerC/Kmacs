@@ -382,6 +382,20 @@ void Client::check_if_buffer_needs_reloading()
         m_buffer_reload_dialog_opened = true;
         m_input_handler.on_next_key("buffer-reload", KeymapMode::None, [this](Key key, Context&){ on_buffer_reload_key(key); });
     }
+    else if (reload == Autoreload::Merge)
+    {
+        // kmacs §9.3: the disk-change modal dies — hand detection's result to
+        // the scheme merge command, which 3-way-merges unsaved edits with the
+        // disk change (or reloads wholesale when there are none). Detection
+        // stays in core (timestamp+size+hash above); the policy is scheme.
+        // Refresh fs_status so the same change is not re-detected each tick.
+        buffer.set_fs_status(get_fs_status(buffer.name()));
+        try
+        {
+            CommandManager::instance().execute("kmacs-reload-merge-auto", context());
+        }
+        catch (runtime_error&) { reload_buffer(); } // merge unavailable: fall back
+    }
     else
         reload_buffer();
 }
