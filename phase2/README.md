@@ -86,8 +86,8 @@ first frame. Migration now grows Scheme policy on top of these mechanisms.
 
 ## Session protocol
 
-The same executable can host one persistent Scheme image and buffer for several
-clients over a Unix socket:
+The same executable can host one persistent Scheme image and a shared set of
+named buffers for several clients over a Unix socket:
 
 ```sh
 phase2/bin/kmacs-core --server phase2/kmacs.scm "initial text" /tmp/kmacs.sock
