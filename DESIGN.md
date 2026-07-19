@@ -850,10 +850,15 @@ of the UTF-16 story). Initialize offers `general.positionEncodings:
 ["utf-8", "utf-16"]`; our columns are byte offsets, so when the server picks
 **utf-8** — the LSP 3.17 modern default (rust-analyzer, clangd, gopls,
 recent pyright) — every position is correct with zero conversion, and the
-negotiated encoding is stored (`kak-lsp-encoding`). Verified: the client
-offers utf-8 and the server selects it (phase1 test 34). Actual byte↔utf-16
-column conversion, needed only for a legacy server that refuses utf-8 on
-non-ASCII lines, is the remaining follow-on.
+negotiated encoding is stored (`kak-lsp-encoding`). A legacy server that
+falls back to utf-16 gets per-line byte↔utf-16 conversion (`kak-utf16-column`
+/ `kak-byte-column`, core per-byte work per §8.4) on the functional paths —
+outgoing cursor requests and incoming edits — so non-ASCII lines are correct
+there too. Verified (phase1 tests 34, 36d): the server selects utf-8; and
+against a utf-16-forced server a cursor at byte column 6 on a non-ASCII line
+goes out as utf-16 column 5 and an incoming edit at utf-16 column 5 lands at
+byte column 6. Jump/diagnostic *display* columns stay byte-based (cosmetic,
+converges for ASCII).
 
 ### 6.3 Designed with agents in mind
 

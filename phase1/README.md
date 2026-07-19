@@ -592,9 +592,14 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   half of the UTF-16 story): initialize offers `general.positionEncodings:
   ["utf-8", "utf-16"]`. Our columns are byte offsets, so when the server
   picks **utf-8** (the LSP 3.17 modern default) positions are correct with
-  zero conversion; the choice is stored (`kak-lsp-encoding`). Verified (test
-  34): the server selects utf-8. byte↔utf-16 conversion for a legacy server
-  that refuses utf-8 on non-ASCII lines is the remaining follow-on.
+  zero conversion; the choice is stored (`kak-lsp-encoding`). A legacy server
+  that falls back to utf-16 gets per-line byte↔utf-16 conversion
+  (`kak-utf16-column` / `kak-byte-column`, core per-byte work per §8.4) on the
+  functional paths — outgoing cursor requests and incoming edits. Verified
+  (tests 34, 36d): the server selects utf-8; and against a utf-16-forced
+  server, a cursor at byte col 6 on a non-ASCII line goes out as utf-16 col 5
+  and an incoming edit at utf-16 col 5 lands at byte col 6. Jump/diagnostic
+  display columns stay byte-based (cosmetic, converges for ASCII).
 
 - **Reload-as-rebase — the disk-change modal dies** (`scm/merge.scm`, two
   core primitives, DESIGN §9.3, closing the section): when a file changes on
@@ -658,9 +663,8 @@ sync, diagnostic anchoring, completion staleness, and proposal rebase.
 
 Phase 1's remaining work is small and incremental, not architectural:
 
-- **LSP:** byte↔utf-16 column conversion for legacy servers that refuse the
-  negotiated utf-8 (negotiation is done); multi-instance rename/reference
-  fan-out (single-instance is done).
+- **LSP:** multi-instance rename/reference fan-out across workspace roots
+  (single-instance is done).
 - **Proposals:** simultaneous ghosts (per-spec version stamps; the current
   layer holds one pending proposal per buffer); the persistent-rope buffer
   fork for whole-buffer proposals (§4.4's v2 deviation).

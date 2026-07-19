@@ -1186,6 +1186,38 @@ esac
 printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$S"
 sleep 0.3
 
+# 36d. utf-16 position conversion (§6): a legacy server that refuses the
+# negotiated utf-8 gets per-line byte<->utf-16 conversion. Outgoing cursor
+# columns are converted to utf-16 units; incoming edit columns back to bytes.
+# Uses a dedicated server forced to utf-16 and a non-ASCII line.
+KMACS_FAKE_ENC=utf-16 "$kak" -d -s "kmacs-u16-$$" -n >/dev/null 2>&1 &
+u16pid=$!; U16="kmacs-u16-$$"; sleep 0.8
+printf 'h\xc3\xa9llo world\n' > "$tmp/u16.c"   # "héllo world"; é is 2 bytes
+printf '%s\n' "s7 %{(kak-lsp-start \"c\" \"KMACS_FAKE_ENC=utf-16 python3 $here/fake-lsp.py\" \"/w\")}" | "$kak" -p "$U16"
+sleep 1.0
+printf '%s\n' "s7 %{(call-with-output-file \"$tmp/u16-enc\" (lambda (p) (display (kak-lsp-encoding \"c\") p)))}
+edit $tmp/u16.c
+s7 %{(kak-lsp-open \"c\")}" | "$kak" -p "$U16"
+sleep 0.8
+# cursor at 0-based byte col 6 (the space after 'héllo') -> utf-16 col 5
+printf '%s\n' "evaluate-commands -buffer $tmp/u16.c %{ select 1.7,1.7; s7 %{(begin
+  (call-with-output-file \"$tmp/u16-out\" (lambda (p)
+    (write (kmacs--lsp-ref (kmacs--lsp-cursor-params \"c\") \"position\" \"character\") p)))
+  ;; incoming: utf-16 col 5 on this file's line 0 -> byte col 6
+  (call-with-output-file \"$tmp/u16-in\" (lambda (p)
+    (write (cadr (car (cadr (car (kmacs--lsp-workspace-edit
+      (list (cons \"changes\" (list (cons (string-append \"file://\" \"$tmp/u16.c\")
+        (vector (list (cons \"range\" (list (cons \"start\" (list (cons \"line\" 0) (cons \"character\" 5)))
+                                          (cons \"end\" (list (cons \"line\" 0) (cons \"character\" 5)))))
+                      (cons \"newText\" \"Z\")))))))
+      \"utf-16\"))))) p))))} }" | "$kak" -p "$U16"
+sleep 0.5
+assert_eq "legacy server negotiates utf-16" "utf-16" "$(cat "$tmp/u16-enc" 2>/dev/null)"
+assert_eq "outgoing cursor byte col 6 converts to utf-16 col 5" "5" "$(cat "$tmp/u16-out" 2>/dev/null)"
+assert_eq "incoming edit utf-16 col 5 converts back to byte col 6" "6" "$(cat "$tmp/u16-in" 2>/dev/null)"
+printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$U16"; sleep 0.2
+echo "kill!" | "$kak" -p "$U16"; sleep 0.2; kill "$u16pid" 2>/dev/null
+
 # 37. reload-as-rebase — the disk-change modal dies (§9.3): when a file
 # changes on disk while the buffer has unsaved edits, a 3-way merge (S=saved
 # base, C=buffer, D=disk) rebases your edits onto the disk change instead of

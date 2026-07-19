@@ -11,10 +11,13 @@
 ;; that are exactly LSP's contentChanges semantics, no rediffing). Any break
 ;; in ring continuity (a reload, an untracked span) answers 'gap and the
 ;; client falls back to one full-text sync, then re-anchors — wrong deltas
-;; are impossible by construction. Scope, honestly stated: one server per
-;; filetype per session; positions are byte offsets (correct for ASCII;
-;; UTF-16 conversion is the documented next layer); diagnostics stored per
-;; uri and surfaced on demand; server->client requests answered empty.
+;; are impossible by construction. Positions: we negotiate utf-8 so byte
+;; columns go on the wire directly; a legacy server that falls back to utf-16
+;; gets per-line byte<->utf-16 conversion (kak-utf16-column / kak-byte-column)
+;; on the functional paths — outgoing cursor requests and incoming edits.
+;; Scope, honestly stated: one server per filetype per session; diagnostics
+;; stored per uri and surfaced on demand; server->client requests answered
+;; empty; jump/diagnostic display columns stay byte-based (cosmetic on utf-16).
 ;;
 ;; JSON shape reminder: objects are alists of ("key" . value), arrays are
 ;; vectors, null is 'null.
@@ -96,7 +99,8 @@
                         (lambda ()
                           (kmacs--lsp-apply-workspace-edit "lsp-server"
                             (kmacs--lsp-workspace-edit
-                             (kmacs--lsp-ref msg "params" "edit")))
+                             (kmacs--lsp-ref msg "params" "edit")
+                             (kmacs--lsp-enc-by-id id)))
                           #t)
                         (lambda (t i) #f))))
          (kak-lsp-send id (list (cons "jsonrpc" "2.0")
@@ -316,11 +320,39 @@
                (kmacs--lsp-ref loc "range" "start" "line")
                (kmacs--lsp-ref loc "range" "start" "character")))))
 
-(define (kmacs--lsp-cursor-params)   ; textDocument + position at the cursor
-  (let ((pos (car (kak-selection-ranges))))
+;; ---- position encoding (§6): byte columns <-> the negotiated wire encoding.
+;; utf-8 (the modern default we negotiate) means no conversion; a legacy
+;; server that fell back to utf-16 needs per-line conversion, done in core
+;; (kak-utf16-column / kak-byte-column). Line text comes from the buffer for
+;; outgoing (cursor) positions and from the target file for incoming edits.
+(define (kmacs--lsp-enc-of ft)
+  (or (kak-lsp-encoding ft) "utf-16"))
+(define (kmacs--lsp-enc-by-id id)
+  (let ((st (hash-table-ref kmacs--lsp-state id)))
+    (or (and st (hash-table-ref st 'encoding)) "utf-16")))
+
+(define (kmacs--lsp-line-of text n)   ; 0-based line n of a full text, "" if past end
+  (let loop ((i 0) (start 0) (pos 0))
+    (cond ((> i (length text)) "")
+          ((= pos n)
+           (let ((eol (char-position #\newline text start)))
+             (substring text start (or eol (length text)))))
+          ((>= start (length text)) "")
+          (else (let ((eol (char-position #\newline text start)))
+                  (if eol (loop (+ i 1) (+ eol 1) (+ pos 1)) ""))))))
+
+(define (kmacs--col->wire enc line-text bytecol)   ; byte -> wire column
+  (if (equal? enc "utf-16") (kak-utf16-column line-text bytecol) bytecol))
+(define (kmacs--col->byte enc line-text col)        ; wire -> byte column
+  (if (equal? enc "utf-16") (kak-byte-column line-text col) col))
+
+(define (kmacs--lsp-cursor-params ft)   ; textDocument + position at the cursor
+  (let* ((pos (car (kak-selection-ranges)))
+         (line (caddr pos)) (bc (cadddr pos))
+         (col (kmacs--col->wire (kmacs--lsp-enc-of ft)
+                                (kmacs--lsp-line-of (kak-buffer-text) line) bc)))
     (list (cons "textDocument" (list (cons "uri" (kmacs--lsp-uri))))
-          (cons "position" (list (cons "line" (caddr pos))
-                                 (cons "character" (cadddr pos)))))))
+          (cons "position" (list (cons "line" line) (cons "character" col))))))
 
 (define (kak-lsp-definition ft k)
   "(kak-lsp-definition ft k) request the definition at the cursor; k gets (path line col) 0-based, or #f"
@@ -328,7 +360,7 @@
     (and id
          (begin
            (kmacs--lsp-request id "textDocument/definition"
-             (kmacs--lsp-cursor-params)
+             (kmacs--lsp-cursor-params ft)
              (lambda (result)
                (k (cond ((and (vector? result) (> (vector-length result) 0))
                          (kmacs--lsp-location->list (vector-ref result 0)))
@@ -348,7 +380,7 @@
     (and id
          (begin
            (kmacs--lsp-request id "textDocument/references"
-             (append (kmacs--lsp-cursor-params)
+             (append (kmacs--lsp-cursor-params ft)
                      (list (cons "context" (list (cons "includeDeclaration" #t)))))
              (lambda (result) (k (kmacs--lsp-locations->list result))))
            #t))))
@@ -396,7 +428,7 @@
     (and id
          (begin
            (kmacs--lsp-request id "textDocument/hover"
-             (kmacs--lsp-cursor-params)
+             (kmacs--lsp-cursor-params ft)
              (lambda (result)
                (k (and (pair? result)
                        (let ((text (kmacs--lsp-hover-text (kmacs--lsp-get result "contents"))))
@@ -412,29 +444,51 @@
 ;; no coordinate translation. WorkspaceEdit has two encodings; documentChanges
 ;; (newer, ordered, versioned) is preferred, `changes` (uri->edits alist) is
 ;; the fallback.
-(define (kmacs--lsp-textedit->tx e)   ; LSP TextEdit -> (sl sc el ec text)
-  (list (kmacs--lsp-ref e "range" "start" "line")
-        (kmacs--lsp-ref e "range" "start" "character")
-        (kmacs--lsp-ref e "range" "end" "line")
-        (kmacs--lsp-ref e "range" "end" "character")
-        (or (kmacs--lsp-get e "newText") "")))
+;; incoming edit -> (sl sc el ec text); columns converted from the wire
+;; encoding to bytes using the target file's line text (nil for utf-8, where
+;; no conversion happens and the text is never read)
+(define (kmacs--lsp-textedit->tx e enc flines)
+  (let ((sl (kmacs--lsp-ref e "range" "start" "line"))
+        (sc (kmacs--lsp-ref e "range" "start" "character"))
+        (el (kmacs--lsp-ref e "range" "end" "line"))
+        (ec (kmacs--lsp-ref e "range" "end" "character")))
+    (list sl (kmacs--col->byte enc (kmacs--lsp-vline flines sl) sc)
+          el (kmacs--col->byte enc (kmacs--lsp-vline flines el) ec)
+          (or (kmacs--lsp-get e "newText") ""))))
 
-(define (kmacs--lsp-workspace-edit result)   ; -> list of (path (tx-edit...))
+(define (kmacs--lsp-vline flines n)  ; flines is #f (utf-8) or a vector of lines
+  (if (and (vector? flines) (< n (vector-length flines))) (vector-ref flines n) ""))
+
+;; result -> list of (path (tx-edit...)); enc selects column conversion. For
+;; utf-16 each file's text is read once to convert its edits' columns.
+(define (kmacs--lsp-workspace-edit result enc)
+  (define (file-lines path)
+    (if (equal? enc "utf-16")
+        (list->vector (kmacs--lsp-split-lines (kak-read-file path))) #f))
+  (define (entry path edits-vec)
+    (let ((flines (file-lines path)))
+      (list path (map (lambda (e) (kmacs--lsp-textedit->tx e enc flines))
+                      (vector->list edits-vec)))))
   (let ((dc (and (pair? result) (kmacs--lsp-get result "documentChanges")))
         (ch (and (pair? result) (kmacs--lsp-get result "changes"))))
     (cond
       ((vector? dc)
-       (map (lambda (entry)
-              (list (kmacs--lsp-uri->path (kmacs--lsp-ref entry "textDocument" "uri"))
-                    (map kmacs--lsp-textedit->tx
-                         (vector->list (kmacs--lsp-get entry "edits")))))
+       (map (lambda (e)
+              (entry (kmacs--lsp-uri->path (kmacs--lsp-ref e "textDocument" "uri"))
+                     (kmacs--lsp-get e "edits")))
             (vector->list dc)))
       ((pair? ch)   ; alist: ("file://..." . TextEdit[])
-       (map (lambda (kv)
-              (list (kmacs--lsp-uri->path (car kv))
-                    (map kmacs--lsp-textedit->tx (vector->list (cdr kv)))))
-            ch))
+       (map (lambda (kv) (entry (kmacs--lsp-uri->path (car kv)) (cdr kv))) ch))
       (else ()))))
+
+;; split full text into a list of lines (matches kak-line-diff's split)
+(define (kmacs--lsp-split-lines text)
+  (let loop ((start 0) (acc ()))
+    (let ((eol (char-position #\newline text start)))
+      (if eol (loop (+ eol 1) (cons (substring text start eol) acc))
+          (reverse (if (< start (length text))
+                       (cons (substring text start (length text)) acc)
+                       acc))))))
 
 (define (kak-lsp-rename ft new-name k)
   "(kak-lsp-rename ft new-name k) rename the symbol at the cursor; k gets a list of (path edits), edits as (sl sc el ec text)"
@@ -442,8 +496,8 @@
     (and id
          (begin
            (kmacs--lsp-request id "textDocument/rename"
-             (append (kmacs--lsp-cursor-params) (list (cons "newName" new-name)))
-             (lambda (result) (k (kmacs--lsp-workspace-edit result))))
+             (append (kmacs--lsp-cursor-params ft) (list (cons "newName" new-name)))
+             (lambda (result) (k (kmacs--lsp-workspace-edit result (kmacs--lsp-enc-of ft)))))
            #t))))
 
 ;; apply a WorkspaceEdit (from rename, code action, …) as one atomic
@@ -498,7 +552,8 @@
   (let ((edit (kmacs--lsp-get a "edit"))
         (cmd (kmacs--lsp-get a "command")))
     (when edit
-      (kmacs--lsp-apply-workspace-edit "code-action" (kmacs--lsp-workspace-edit edit)))
+      (kmacs--lsp-apply-workspace-edit "code-action"
+        (kmacs--lsp-workspace-edit edit (kmacs--lsp-enc-of ft))))
     (when cmd
       ;; `command` may be a Command object, or (in a Command action) the action
       ;; itself carries command/arguments at top level
@@ -577,7 +632,7 @@
                 (buf (kak-buffer-name))
                 (v (kak-buffer-version)))
            (kmacs--lsp-request id "textDocument/completion"
-             (kmacs--lsp-cursor-params)
+             (kmacs--lsp-cursor-params ft)
              (lambda (result)
                (let ((items (cond ((vector? result) result)         ; CompletionItem[]
                                   ((pair? result) (kmacs--lsp-get result "items"))

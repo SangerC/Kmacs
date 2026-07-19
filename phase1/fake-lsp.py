@@ -16,9 +16,11 @@ real document state so incremental sync is genuinely exercised:
 - shutdown / exit       -> the polite goodbye
 """
 import json
+import os
 import sys
 
 DUMP = sys.argv[1] if len(sys.argv) > 1 else None
+FORCE_ENC = os.environ.get("KMACS_FAKE_ENC")  # e.g. "utf-16" to refuse utf-8
 docs = {}
 
 
@@ -74,7 +76,7 @@ while True:
         # honor positionEncoding negotiation: pick utf-8 if the client offers
         offered = (msg["params"].get("capabilities", {})
                    .get("general", {}).get("positionEncodings", []))
-        encoding = "utf-8" if "utf-8" in offered else "utf-16"
+        encoding = FORCE_ENC or ("utf-8" if "utf-8" in offered else "utf-16")
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"capabilities": {"textDocumentSync": 2,
                                           "definitionProvider": True,

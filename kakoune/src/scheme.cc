@@ -1049,6 +1049,61 @@ s7_pointer kak_line_diff(s7_scheme* sc, s7_pointer args)
     KAK_PRIMITIVE_END
 }
 
+// UTF-8 byte columns <-> UTF-16 code-unit columns, per line (§6: LSP defaults
+// to utf-16 positions; a legacy server that refuses our negotiated utf-8
+// needs conversion, and only on non-ASCII lines). A 4-byte UTF-8 sequence
+// (codepoint >= U+10000) is one surrogate PAIR = 2 utf-16 units; 1-3 byte
+// sequences are 1 unit each. Per-byte work, so it lives in core.
+int utf8_seq_len(unsigned char c)
+{
+    return c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3
+         : (c >> 3) == 0x1E ? 4 : 1; // lone continuation/invalid: treat as 1
+}
+
+// (kak-utf16-column line byte-col) -> the utf-16 column for a byte column
+s7_pointer kak_utf16_column(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-utf16-column", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        const char* p = s7_string(s7_car(args));
+        int len = (int)s7_string_length(s7_car(args));
+        int bc = (int)s7_integer(s7_cadr(args));
+        if (bc > len) bc = len;
+        int units = 0;
+        for (int i = 0; i < bc; )
+        {
+            int n = utf8_seq_len((unsigned char)p[i]);
+            if (i + n > bc) break; // byte col inside a sequence: stop
+            units += (n == 4) ? 2 : 1;
+            i += n;
+        }
+        return s7_make_integer(sc, units);
+    KAK_PRIMITIVE_END
+}
+
+// (kak-byte-column line utf16-col) -> the byte column for a utf-16 column
+s7_pointer kak_byte_column(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-byte-column", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        const char* p = s7_string(s7_car(args));
+        int len = (int)s7_string_length(s7_car(args));
+        int target = (int)s7_integer(s7_cadr(args));
+        int units = 0, i = 0;
+        while (i < len and units < target)
+        {
+            int n = utf8_seq_len((unsigned char)p[i]);
+            int u = (n == 4) ? 2 : 1;
+            if (units + u > target) break; // target inside a surrogate pair
+            units += u;
+            i += n;
+        }
+        return s7_make_integer(sc, i);
+    KAK_PRIMITIVE_END
+}
+
 // (kak-read-file path) -> the file's content as a string
 s7_pointer kak_read_file(s7_scheme* sc, s7_pointer args)
 {
@@ -3003,6 +3058,12 @@ constexpr const char* bootstrap = R"scm(
   '("b" string "the other text"))
 (kak-defsig "kak-read-file" "read a file's content as a string" 'string #f
   '("path" string "file path"))
+(kak-defsig "kak-utf16-column" "the utf-16 code-unit column for a byte column on a line (LSP position conversion for legacy utf-16 servers)" 'integer #f
+  '("line" string "the line text")
+  '("byte-col" integer "0-based byte column"))
+(kak-defsig "kak-byte-column" "the byte column for a utf-16 code-unit column on a line" 'integer #f
+  '("line" string "the line text")
+  '("utf16-col" integer "0-based utf-16 column"))
 (kak-defsig "kak-lsp-spawn" "spawn a language server coprocess speaking JSON-RPC over stdio; returns the connection id. Trusted infrastructure — process spawning is never granted to profiles" 'integer #t
   '("command" string "shell command starting the server"))
 (kak-defsig "kak-lsp-send" "frame and send a JSON-RPC message to a language server; the message is scheme data (objects are alists, arrays are vectors, 'null is null)" 'boolean #t
@@ -3219,6 +3280,10 @@ s7_scheme* scheme_instance()
                "(kak-line-diff a b) line diff op stream ((keep . n) (add . n) (remove . n)...)");
         define("kak-read-file", kak_read_file, 1, 0,
                "(kak-read-file path) file content as a string");
+        define("kak-utf16-column", kak_utf16_column, 2, 0,
+               "(kak-utf16-column line byte-col) utf-16 column for a byte column");
+        define("kak-byte-column", kak_byte_column, 2, 0,
+               "(kak-byte-column line utf16-col) byte column for a utf-16 column");
         define("kak-lsp-spawn", kak_lsp_spawn, 1, 0,
                "(kak-lsp-spawn command) spawn a language server coprocess; returns the connection id (§6)");
         define("kak-lsp-send", kak_lsp_send, 2, 0,
