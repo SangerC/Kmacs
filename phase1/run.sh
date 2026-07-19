@@ -978,6 +978,75 @@ else
     diff "$tmp/lsp-text" "$tmp/lsp-dump" | head -5; fails=$((fails + 1))
 fi
 
+# 35. proposal states (§4.4 first form): "agent proposes, human accepts".
+# A proposal is a not-yet-applied authored edit — ghost text in the display
+# pipeline (stock replace-ranges), buffer untouched — that becomes real only
+# through the §4.3 transaction layer: accept carries author + base version,
+# rebases if the buffer moved, rejects on conflict. The draw check is the
+# §4.4 claim itself: the ghost is ON SCREEN while absent from the buffer.
+printf 'alpha\nbeta\n' > "$tmp/pf.txt"
+printf '%s\n' "s7 %{(kak-exec \"set-face global KmacsGhost magenta\")}
+edit $tmp/pf.txt
+s7 %{(begin
+  (kak-propose \"claude\" 1 0 1 0 \"GHOST-\")
+  (call-with-output-file \"$tmp/prop-opt\" (lambda (p) (display (kak-option \"kmacs_proposals\") p)))
+  (call-with-output-file \"$tmp/prop-txt0\" (lambda (p) (display (kak-buffer-text) p))))}" | "$kak" -p "$S"
+sleep 0.5
+case "$(cat "$tmp/prop-opt" 2>/dev/null)" in
+  *"2.1+0|{KmacsGhost}GHOST-"*) echo "  ok: proposal renders as a ghost range-spec";;
+  *) echo "  FAIL: proposal spec: $(cat "$tmp/prop-opt" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+assert_eq "proposal leaves the buffer untouched" "$(printf 'alpha\nbeta\n')" "$(cat "$tmp/prop-txt0" 2>/dev/null)"
+sleep 2 | "$kak" -c "$S" -ui json -e "edit $tmp/pf.txt" > "$tmp/prop-draw.jsonl" 2>/dev/null
+ghost=$(python3 -c "
+import json
+ghost=False
+for l in open('$tmp/prop-draw.jsonl'):
+    l=l.strip()
+    if not l: continue
+    try: m=json.loads(l)
+    except: continue
+    if m.get('method')!='draw': continue
+    for dl in m['params'][0]:
+        for a in dl:
+            if 'GHOST-' in a.get('contents','') and a.get('face',{}).get('fg')=='magenta': ghost=True
+print('drawn' if ghost else 'absent')")
+assert_eq "ghost text is drawn on screen while absent from the buffer" "drawn" "$ghost"
+printf '%s\n' "evaluate-commands -buffer $tmp/pf.txt %{ s7 %{(begin
+  (kak-proposal-accept)
+  (call-with-output-file \"$tmp/prop-txt1\" (lambda (p) (display (kak-buffer-text) p)))
+  (call-with-output-file \"$tmp/prop-opt2\" (lambda (p) (display (kak-option \"kmacs_proposals\") p))))} }" | "$kak" -p "$S"
+sleep 0.5
+assert_eq "accept applies the proposal through the transaction layer" \
+    "$(printf 'alpha\nGHOST-beta\n')" "$(cat "$tmp/prop-txt1" 2>/dev/null)"
+case "$(cat "$tmp/prop-opt2" 2>/dev/null)" in
+  *GHOST*) echo "  FAIL: ghost not cleared after accept"; fails=$((fails + 1));;
+  *) echo "  ok: ghost cleared after accept";;
+esac
+# stale proposal rebases on accept; reject never touches the buffer
+printf 'one\ntwo\nTARGET\n' > "$tmp/prb.txt"
+printf '%s\n' "edit $tmp/prb.txt
+s7 %{(begin
+  (kak-propose \"agent\" 2 0 2 6 \"LANDED\")
+  (kak-apply-transaction \"other\" #f (list (list 0 0 0 0 \"NEW\n\")))
+  (kak-proposal-accept)
+  (kak-propose \"agent\" 0 0 0 3 \"XXX\")
+  (kak-proposal-reject)
+  (call-with-output-file \"$tmp/prop-txt2\" (lambda (p) (display (kak-buffer-text) p))))}" | "$kak" -p "$S"
+sleep 0.5
+assert_eq "stale proposal rebases on accept; rejected proposal leaves no trace" \
+    "$(printf 'NEW\none\ntwo\nLANDED\n')" "$(cat "$tmp/prop-txt2" 2>/dev/null)"
+# the proposal surface reaches confined agents (editor profile)
+printf 'sand\n' > "$tmp/psb.txt"
+printf '%s\n' "edit $tmp/psb.txt
+s7 %{(call-with-output-file \"$tmp/prop-cap\" (lambda (p)
+  (display (kak-eval-capability \"editor\" \"(begin (kak-propose \\\"bot\\\" 0 0 0 0 \\\"hi\\\") (car (kak-proposal)))\") p)))}" | "$kak" -p "$S"
+sleep 0.5
+case "$(cat "$tmp/prop-cap" 2>/dev/null)" in
+  [0-9]*) echo "  ok: confined editor-profile agent can propose";;
+  *) echo "  FAIL: confined propose: $(cat "$tmp/prop-cap" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

@@ -515,13 +515,33 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   idle, the option fills with no explicit call anywhere (execute-keys can't
   test this: it runs keys in a throwaway input handler that never idles).
 
+- **Proposal states — "agent proposes, human accepts"** (`scm/proposals.scm`,
+  DESIGN §4.4 first form; zero core changes): a proposal is a
+  **not-yet-applied authored edit**. `(kak-propose author sl sc el ec text)`
+  renders ghost text through kakoune's stock `replace-ranges` highlighter —
+  virtual text in the display pipeline, the buffer untouched — and
+  `kak-proposal-accept` makes it real through the §4.3 transaction layer:
+  author + base version travel with the proposal, so accepting against a
+  buffer that moved **rebases** through the intervening edits, and a genuine
+  conflict rejects with the ghost kept for reconsideration.
+  `kak-proposal-reject` clears the ghost. The surface is granted to the
+  `editor` capability profile, so a confined agent can propose. Verified
+  (test 35): the ghost is drawn in a real json-UI frame while
+  `kak-buffer-text` lacks it; accept lands `GHOST-beta` via the transaction
+  path and clears the ghost; a proposal made stale by a concurrent insert
+  rebases one line down on accept; reject leaves no trace; a sandboxed
+  `editor` agent proposes successfully. v1 scope: one pending proposal per
+  buffer; multi-line ghosts show first line + `…` (full text applies).
+
 ## Next
 
 The LSP arc: UTF-16 position conversion for non-ASCII lines (LSP 3.17
 `positionEncoding` negotiation first, conversion for legacy servers after).
 From §9.3: per-agent disk attribution ("disk/agent-X") and reload-as-rebase
-against unsaved edits. §4.4 overlays (ghost text, inlay hints) remain the
-next core-side render feature.
+against unsaved edits. Proposals: simultaneous ghosts (per-spec version
+stamps) and readonly-profile proposing (after an injection audit of the
+ghost-paint path); the persistent-rope buffer fork for whole-buffer
+proposals remains v2.
 
 One micro-optimization stays open by choice: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

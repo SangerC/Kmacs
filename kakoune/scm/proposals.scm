@@ -1,0 +1,117 @@
+;; kmacs stock extension: proposal states (DESIGN §4.4, first form)
+;;
+;; "Agent proposes, human accepts." A proposal is a NOT-YET-APPLIED authored
+;; edit: it renders as ghost text in the display pipeline (kakoune's stock
+;; replace-ranges highlighter — virtual text, the buffer untouched) and
+;; becomes real only through the §4.3 transaction layer. That reuse is the
+;; point: accepting carries the proposal's author and base version, so a
+;; proposal against a buffer that has since moved REBASES through the
+;; intervening edits, and one whose target text changed underneath it is
+;; REJECTED rather than mis-applied — the ghost stays for the human to
+;; reconsider. Rejecting just clears the ghost; nothing ever touched the
+;; buffer.
+;;
+;; v1 scope, honestly: one pending proposal per buffer (multiple ghosts want
+;; per-spec version stamps); multi-line text renders as its first line + …
+;; while the FULL text applies on accept; §4.4's cheap buffer forking
+;; (persistent rope) remains the v2 substrate for whole-buffer proposals.
+
+(kak-exec "try %{ declare-option -hidden range-specs kmacs_proposals }")
+(kak-exec "try %{ set-face global KmacsGhost rgb:888888+i }")
+
+(define kmacs--proposals (make-hash-table))  ; buffer name -> proposal alist
+(define kmacs--proposal-counter 0)
+
+;; ghost display text: first line only (+ ellipsis), spec chars escaped
+(define (kmacs--prop-esc s)
+  (let* ((nl (char-position #\newline s))
+         (line (if nl (string-append (substring s 0 nl) "…") s)))
+    (list->string
+     (apply append (map (lambda (c)
+                          (if (memv c (list #\\ #\| #\{)) (list #\\ c) (list c)))
+                        (string->list line))))))
+
+;; 0-based end-exclusive range -> kakoune range-spec; an empty range is a
+;; pure insertion point (line.col+0)
+(define (kmacs--prop-spec sl sc el ec text)
+  (string-append
+   (if (and (= sl el) (= sc ec))
+       (string-append (number->string (+ 1 sl)) "." (number->string (+ 1 sc)) "+0")
+       (string-append (number->string (+ 1 sl)) "." (number->string (+ 1 sc)) ","
+                      (number->string (+ 1 el)) "." (number->string (max ec 1))))
+   "|{KmacsGhost}" (kmacs--prop-esc text)))
+
+(define (kak-propose author sl sc el ec text)
+  "(kak-propose author sl sc el ec text) propose replacing the 0-based end-exclusive range with text; ghost-rendered, applied only on accept"
+  (set! kmacs--proposal-counter (+ 1 kmacs--proposal-counter))
+  (let ((buf (kak-buffer-name))
+        (base (kak-buffer-version))
+        (id kmacs--proposal-counter))
+    (hash-table-set! kmacs--proposals buf
+      (list (cons "id" id) (cons "author" author) (cons "base" base)
+            (cons "edits" (list (list sl sc el ec text)))))
+    (kak-exec "try %{ add-highlighter buffer/kmacs-proposals replace-ranges kmacs_proposals }")
+    (kak-exec (string-append "set-option buffer kmacs_proposals "
+                             (number->string base) " "
+                             (kak-quote (kmacs--prop-spec sl sc el ec text))))
+    id))
+
+(define (kak-proposal)
+  "(kak-proposal) the current buffer's pending proposal: (id author base edits) or #f"
+  (let ((p (hash-table-ref kmacs--proposals (kak-buffer-name))))
+    (and p (list (cdr (assoc "id" p)) (cdr (assoc "author" p))
+                 (cdr (assoc "base" p)) (cdr (assoc "edits" p))))))
+
+(define (kmacs--proposal-clear buf)
+  (hash-table-set! kmacs--proposals buf #f)
+  (kak-exec (string-append
+             "try %{ evaluate-commands -buffer " buf
+             " %{ set-option buffer kmacs_proposals %val{timestamp} } }")))
+
+(define (kak-proposal-reject)
+  "(kak-proposal-reject) drop the current buffer's pending proposal; the buffer was never touched"
+  (let ((p (hash-table-ref kmacs--proposals (kak-buffer-name))))
+    (and p (begin (kmacs--proposal-clear (kak-buffer-name)) #t))))
+
+(define (kak-proposal-accept)
+  "(kak-proposal-accept) apply the pending proposal through the transaction layer (rebasing if the buffer moved; conflicts reject and keep the ghost); returns the new buffer version"
+  (let ((p (hash-table-ref kmacs--proposals (kak-buffer-name))))
+    (unless p (error 'kak-error "no pending proposal in this buffer"))
+    (let* ((author (cdr (assoc "author" p)))
+           (base (cdr (assoc "base" p)))
+           (edits (cdr (assoc "edits" p)))
+           (v (if (= base (kak-buffer-version))
+                  (kak-apply-transaction author base edits)
+                  (kak-rebase-transaction author base edits))))
+      (kmacs--proposal-clear (kak-buffer-name))
+      v)))
+
+(kak-defsig "kak-propose" "propose an authored edit: ghost-rendered virtual text, applied to the buffer only on accept (via the transaction layer)" 'integer #f
+  '("author" string "who proposes (this agent)")
+  '("sl" integer "start line, 0-based")
+  '("sc" integer "start column, 0-based byte")
+  '("el" integer "end line, 0-based")
+  '("ec" integer "end column, 0-based byte, exclusive")
+  '("text" string "the proposed replacement text"))
+(kak-defsig "kak-proposal" "the current buffer's pending proposal: (id author base edits), or #f" 'list #f)
+(kak-defsig "kak-proposal-accept" "apply the pending proposal through the transaction layer; stale proposals rebase, conflicts reject and keep the ghost; returns the new version" 'integer #f)
+(kak-defsig "kak-proposal-reject" "drop the pending proposal; the buffer was never touched" 'boolean #f)
+(for-each kmacs--wrap-contract!
+          '("kak-propose" "kak-proposal" "kak-proposal-accept" "kak-proposal-reject"))
+
+;; the human surface
+(kak-define-command "proposal-show"
+  (lambda ()
+    (let ((p (kak-proposal)))
+      (kak-exec (string-append "echo " (kak-quote
+        (if p
+            (string-append "proposal #" (number->string (car p))
+                           " by " (cadr p) ": "
+                           (kmacs--prop-esc (list-ref (car (list-ref p 3)) 4)))
+            "no pending proposal")))))))
+
+(kak-define-command "proposal-accept"
+  (lambda () (kak-proposal-accept)))
+
+(kak-define-command "proposal-reject"
+  (lambda () (kak-proposal-reject)))

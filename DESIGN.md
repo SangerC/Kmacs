@@ -531,6 +531,24 @@ it, and merge happens on accept. A persistent rope (structural sharing) makes
 forking O(1) and this whole feature class cheap. This is the one place Kmacs
 deviates from Kakoune's internals early.
 
+*Delivered, first form (phase 1): range-shaped proposals.* "Highlighters get
+partway" turned out to be all the way for this class: kakoune's stock
+`replace-ranges` highlighter is virtual text, so a **proposal is a
+not-yet-applied authored edit** — `(kak-propose author range text)` renders
+ghost text in the display pipeline (verified: on screen in a real draw,
+absent from the buffer) and the edit becomes real only through the §4.3
+transaction layer. That reuse is the design working as one system: accept
+carries the proposal's author and base version, so a proposal against a
+buffer that moved **rebases** through the intervening edits, and one whose
+target text changed underneath is **rejected with the ghost kept** for the
+human to reconsider. Reject clears the ghost; nothing ever touched the
+buffer. Confined agents get the surface through the `editor` profile — a
+sandboxed agent can propose without holding direct-edit trust for the final
+say. Scope honesty: one pending proposal per buffer (simultaneous ghosts
+want per-spec version stamps); multi-line text ghosts as first-line + `…`
+while the full text applies; the persistent-rope fork for whole-buffer
+proposals remains v2's deviation.
+
 ### 4.5 Async in the core, not bolted on
 
 Kakoune's synchronous `%sh{}` model is the anti-pattern. The core event loop

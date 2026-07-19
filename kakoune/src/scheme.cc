@@ -2974,7 +2974,8 @@ constexpr const char* bootstrap = R"scm(
     "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
     "kak-buffer-version" "kak-transactions" "kak-author-stats" "kak-apply-transaction"
     "kak-rebase-transaction" "kak-apply-changeset"
-    "kak-track-edits" "kak-edits-since"))
+    "kak-track-edits" "kak-edits-since"
+    "kak-propose" "kak-proposal" "kak-proposal-accept" "kak-proposal-reject"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)
