@@ -531,6 +531,11 @@ reader.sendall(frame("EVAL", f'(spawn-job "touch {denied_job_side_effect}")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
 assert not os.path.exists(denied_job_side_effect)
+denied_journal = denied_side_effect + "-journal"
+reader.sendall(frame("EVAL", f'(journal-enable "{denied_journal}")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+assert not os.path.exists(denied_journal)
 reader.sendall(frame("EVAL", '(core-apply-transaction "reader" 0 '
                               '(list (list 0 1 "X")))'))
 kind, error = receive_frame(reader)

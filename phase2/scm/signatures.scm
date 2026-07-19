@@ -198,6 +198,11 @@
 (define-signature "spawn-buffer-job" "Stream process output into a new append-only buffer." 'integer #t 'trusted
   '(name string "Unique name for the output buffer.")
   '(command string "Shell command to run asynchronously."))
+(define-signature "journal-enable" "Start a flushed write-ahead journal for the current buffer." 'string #t 'trusted
+  '(path string "Journal file to create or replace."))
+(define-signature "journal-disable" "Flush and close the current buffer journal." 'boolean #t 'trusted)
+(define-signature "journal-recover" "Replay a journal into a new named recovery buffer." 'string #t 'trusted
+  '(path string "Journal file to replay.") '(name string "Unique recovery buffer name."))
 (define-signature "proposal-names" "Return pending proposal branch names." 'list-of-string #f 'read)
 (define-signature "proposal" "Return source, base version, author, and edits for a proposal." 'any #f 'read
   '(name string "Proposal branch name."))

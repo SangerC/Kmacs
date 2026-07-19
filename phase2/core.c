@@ -61,6 +61,8 @@ typedef struct {
     char *path;
     bool modified;
     size_t viewers;
+    FILE *journal;
+    char *journal_path;
     Snapshot *snapshot;
     Snapshot **undos;
     size_t undo_length;
@@ -410,6 +412,9 @@ static void destroy_buffer(EditorBuffer *buffer)
         free(buffer->history[i].deltas);
     }
     free(buffer->history);
+    if (buffer->journal)
+        fclose(buffer->journal);
+    free(buffer->journal_path);
     free(buffer->path);
     free(buffer->name);
     free(buffer);
@@ -463,6 +468,80 @@ static s7_pointer core_error(s7_scheme *sc, const char *type, const char *messag
 {
     return s7_error(sc, s7_make_symbol(sc, type),
                     s7_list(sc, 1, s7_make_string(sc, message)));
+}
+
+static bool write_u64(FILE *file, uint64_t value)
+{
+    unsigned char bytes[8];
+    for (size_t i = 0; i < 8; ++i)
+        bytes[i] = (unsigned char)(value >> (i * 8));
+    return fwrite(bytes, 1, sizeof(bytes), file) == sizeof(bytes);
+}
+
+static bool journal_write_transaction(EditorBuffer *buffer, const char *author,
+                                      const char *kind, const Delta *deltas,
+                                      size_t delta_count, size_t resulting_length,
+                                      s7_int version)
+{
+    if (!buffer->journal)
+        return true;
+    FILE *file = buffer->journal;
+    size_t author_length = strlen(author), kind_length = strlen(kind);
+    bool okay = fputc('T', file) != EOF && write_u64(file, (uint64_t)version) &&
+                write_u64(file, (uint64_t)author_length) &&
+                fwrite(author, 1, author_length, file) == author_length &&
+                write_u64(file, (uint64_t)kind_length) &&
+                fwrite(kind, 1, kind_length, file) == kind_length &&
+                write_u64(file, (uint64_t)delta_count) &&
+                write_u64(file, (uint64_t)resulting_length);
+    for (size_t i = 0; okay && i < delta_count; ++i)
+        okay = write_u64(file, (uint64_t)deltas[i].start) &&
+               write_u64(file, (uint64_t)deltas[i].old_end) &&
+               write_u64(file, (uint64_t)deltas[i].new_length) &&
+               fwrite(deltas[i].text, 1, deltas[i].new_length, file) ==
+                   deltas[i].new_length;
+    return okay && fflush(file) == 0;
+}
+
+static s7_pointer core_journal_enable(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer path = s7_car(args);
+    if (!s7_is_string(path))
+        return s7_wrong_type_arg_error(sc, "core-journal-enable", 1, path, "a string");
+    if (active_buffer->journal)
+        return core_error(sc, "journal-active", "the current buffer already has a journal");
+    FILE *file = fopen(s7_string(path), "wb");
+    if (!file)
+        return core_error(sc, "file-error", strerror(errno));
+    const char magic[] = "KMACSJ1\n";
+    const char *text = snapshot_text(current);
+    bool okay = fwrite(magic, 1, sizeof(magic) - 1, file) == sizeof(magic) - 1 &&
+                fputc('S', file) != EOF && write_u64(file, (uint64_t)current->length) &&
+                fwrite(text, 1, current->length, file) == current->length &&
+                fflush(file) == 0;
+    if (!okay) {
+        int saved = errno;
+        fclose(file);
+        return core_error(sc, "file-error", strerror(saved));
+    }
+    active_buffer->journal = file;
+    active_buffer->journal_path = copy_c_string(s7_string(path));
+    return s7_make_string(sc, active_buffer->journal_path);
+}
+
+static s7_pointer core_journal_disable(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!active_buffer->journal)
+        return core_error(sc, "journal-inactive", "the current buffer has no journal");
+    if (fclose(active_buffer->journal) != 0) {
+        active_buffer->journal = NULL;
+        return core_error(sc, "file-error", strerror(errno));
+    }
+    active_buffer->journal = NULL;
+    free(active_buffer->journal_path);
+    active_buffer->journal_path = NULL;
+    return s7_t(sc);
 }
 
 static s7_pointer core_buffer_text(s7_scheme *sc, s7_pointer args)
@@ -868,9 +947,23 @@ static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
         free(edits);
         return s7_make_integer(sc, buffer_version);
     }
-    Delta *deltas = deltas_from_edits(edits, count);
-    Snapshot *next = apply_edits(edits, count);
+    Delta *deltas = NULL;
+    deltas = deltas_from_edits(edits, count);
+    Snapshot *next = NULL;
+    next = apply_edits(edits, count);
     free(edits);
+    if (!next || !deltas) {
+        snapshot_free(next);
+        if (deltas)
+            free_deltas(deltas, count);
+        return core_error(sc, "allocation-error", "cannot construct transaction");
+    }
+    if (!journal_write_transaction(active_buffer, author, "edit", deltas, count,
+                                   next->length, buffer_version + 1)) {
+        snapshot_free(next);
+        free_deltas(deltas, count);
+        return core_error(sc, "journal-error", "cannot append transaction journal");
+    }
     stack_push(&undo_stack, &undo_count, &undo_capacity, current);
     stack_clear(redo_stack, &redo_count);
     current = next;
@@ -986,6 +1079,11 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
         return s7_wrong_type_arg_error(sc, "core-undo", 1, author, "a string");
     if (!undo_count)
         return core_error(sc, "history-empty", "nothing to undo");
+    Snapshot *target = undo_stack[undo_count - 1];
+    Delta delta = {0, current->length, target->length, (char *)snapshot_text(target)};
+    if (!journal_write_transaction(active_buffer, s7_string(author), "undo", &delta, 1,
+                                   target->length, buffer_version + 1))
+        return core_error(sc, "journal-error", "cannot append undo to transaction journal");
     stack_push(&redo_stack, &redo_count, &redo_capacity, current);
     size_t old_length = current->length;
     current = undo_stack[--undo_count];
@@ -993,7 +1091,7 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
     active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
-    Delta delta = {0, old_length, current->length, (char *)snapshot_text(current)};
+    delta = (Delta){0, old_length, current->length, (char *)snapshot_text(current)};
     log_change(s7_string(author), "undo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
@@ -1005,6 +1103,11 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
         return s7_wrong_type_arg_error(sc, "core-redo", 1, author, "a string");
     if (!redo_count)
         return core_error(sc, "history-empty", "nothing to redo");
+    Snapshot *target = redo_stack[redo_count - 1];
+    Delta delta = {0, current->length, target->length, (char *)snapshot_text(target)};
+    if (!journal_write_transaction(active_buffer, s7_string(author), "redo", &delta, 1,
+                                   target->length, buffer_version + 1))
+        return core_error(sc, "journal-error", "cannot append redo to transaction journal");
     stack_push(&undo_stack, &undo_count, &undo_capacity, current);
     size_t old_length = current->length;
     current = redo_stack[--redo_count];
@@ -1012,7 +1115,7 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
     active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
-    Delta delta = {0, old_length, current->length, (char *)snapshot_text(current)};
+    delta = (Delta){0, old_length, current->length, (char *)snapshot_text(current)};
     log_change(s7_string(author), "redo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
@@ -1063,6 +1166,179 @@ static s7_pointer core_changes_since(s7_scheme *sc, s7_pointer args)
                          result);
     }
     return result;
+}
+
+static bool read_u64(FILE *file, uint64_t *value)
+{
+    unsigned char bytes[8];
+    if (fread(bytes, 1, sizeof(bytes), file) != sizeof(bytes))
+        return false;
+    uint64_t result = 0;
+    for (size_t i = 0; i < 8; ++i)
+        result |= (uint64_t)bytes[i] << (i * 8);
+    *value = result;
+    return true;
+}
+
+static char *read_journal_blob(FILE *file, uint64_t encoded_length, size_t *length)
+{
+    if (encoded_length > SIZE_MAX || encoded_length > (uint64_t)(1024u * 1024u * 1024u))
+        return NULL;
+    size_t size = (size_t)encoded_length;
+    char *bytes = checked_realloc(NULL, size + 1);
+    if (size && fread(bytes, 1, size, file) != size) {
+        free(bytes);
+        return NULL;
+    }
+    bytes[size] = '\0';
+    *length = size;
+    return bytes;
+}
+
+static bool valid_replay_deltas(const Delta *deltas, size_t count, size_t length)
+{
+    size_t resulting = length;
+    for (size_t i = 0; i < count; ++i) {
+        if (deltas[i].start > deltas[i].old_end || deltas[i].old_end > length)
+            return false;
+        if (i > 0 && (deltas[i].start < deltas[i - 1].old_end ||
+                      (deltas[i].start == deltas[i - 1].start &&
+                       deltas[i].start == deltas[i].old_end &&
+                       deltas[i - 1].start == deltas[i - 1].old_end)))
+            return false;
+        size_t removed = deltas[i].old_end - deltas[i].start;
+        if (deltas[i].new_length > SIZE_MAX - (resulting - removed))
+            return false;
+        resulting = resulting - removed + deltas[i].new_length;
+    }
+    return true;
+}
+
+static void remove_buffer_object(EditorBuffer *buffer)
+{
+    size_t index = 0;
+    while (index < buffer_count && buffers[index] != buffer)
+        ++index;
+    if (index < buffer_count) {
+        memmove(buffers + index, buffers + index + 1,
+                (buffer_count - index - 1) * sizeof(*buffers));
+        buffer_count--;
+    }
+    destroy_buffer(buffer);
+}
+
+static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer path_value = s7_car(args);
+    s7_pointer name_value = s7_cadr(args);
+    if (!s7_is_string(path_value))
+        return s7_wrong_type_arg_error(sc, "core-journal-recover", 1, path_value, "a string");
+    if (!s7_is_string(name_value))
+        return s7_wrong_type_arg_error(sc, "core-journal-recover", 2, name_value, "a string");
+    if (s7_string_length(name_value) == 0 || find_buffer(s7_string(name_value)))
+        return core_error(sc, "invalid-buffer-name", "recovery buffer name is empty or in use");
+    FILE *file = fopen(s7_string(path_value), "rb");
+    if (!file)
+        return core_error(sc, "file-error", strerror(errno));
+    char magic[8];
+    uint64_t initial_encoded = 0;
+    size_t initial_length = 0;
+    char *initial = NULL;
+    if (fread(magic, 1, sizeof(magic), file) != sizeof(magic) ||
+        memcmp(magic, "KMACSJ1\n", sizeof(magic)) != 0 || fgetc(file) != 'S' ||
+        !read_u64(file, &initial_encoded) ||
+        !(initial = read_journal_blob(file, initial_encoded, &initial_length))) {
+        fclose(file);
+        return core_error(sc, "journal-corrupt", "invalid journal baseline");
+    }
+    EditorBuffer *previous = active_buffer;
+    EditorBuffer *recovered = create_buffer(s7_string(name_value), initial, initial_length);
+    free(initial);
+    select_buffer(recovered);
+    const char *failure = NULL;
+    while (!failure) {
+        int record = fgetc(file);
+        if (record == EOF) {
+            if (feof(file))
+                break;
+            failure = "cannot read journal";
+            break;
+        }
+        uint64_t version_encoded, author_encoded, kind_encoded, count_encoded, result_encoded;
+        size_t author_length = 0, kind_length = 0;
+        char *author = NULL, *kind = NULL;
+        Delta *deltas = NULL;
+        size_t count = 0;
+        if (record != 'T' || !read_u64(file, &version_encoded) ||
+            !read_u64(file, &author_encoded) ||
+            author_encoded > 1024u * 1024u ||
+            !(author = read_journal_blob(file, author_encoded, &author_length)) ||
+            !read_u64(file, &kind_encoded) ||
+            kind_encoded > 1024u ||
+            !(kind = read_journal_blob(file, kind_encoded, &kind_length)) ||
+            !read_u64(file, &count_encoded) || count_encoded > SIZE_MAX ||
+            count_encoded > 1000000 || !read_u64(file, &result_encoded) ||
+            result_encoded > SIZE_MAX || version_encoded > INT64_MAX ||
+            version_encoded != (uint64_t)(buffer_version + 1)) {
+            free(author);
+            free(kind);
+            failure = "invalid journal transaction header";
+            break;
+        }
+        (void)author_length;
+        (void)kind_length;
+        count = (size_t)count_encoded;
+        deltas = checked_realloc(NULL, count * sizeof(*deltas));
+        if (count)
+            memset(deltas, 0, count * sizeof(*deltas));
+        for (size_t i = 0; i < count; ++i) {
+            uint64_t start, end, text_encoded;
+            size_t text_length = 0;
+            if (!read_u64(file, &start) || !read_u64(file, &end) ||
+                !read_u64(file, &text_encoded) || start > SIZE_MAX || end > SIZE_MAX ||
+                !(deltas[i].text = read_journal_blob(file, text_encoded, &text_length))) {
+                failure = "invalid journal edit";
+                break;
+            }
+            deltas[i].start = (size_t)start;
+            deltas[i].old_end = (size_t)end;
+            deltas[i].new_length = text_length;
+        }
+        if (!failure && !valid_replay_deltas(deltas, count, current->length))
+            failure = "invalid journal edit range";
+        if (!failure) {
+            Edit *edits = checked_realloc(NULL, count * sizeof(*edits));
+            for (size_t i = 0; i < count; ++i)
+                edits[i] = (Edit){deltas[i].start, deltas[i].old_end,
+                                  deltas[i].text, deltas[i].new_length};
+            Snapshot *next = apply_edits(edits, count);
+            free(edits);
+            if (next->length != (size_t)result_encoded) {
+                snapshot_free(next);
+                failure = "journal result length mismatch";
+            } else {
+                snapshot_free(current);
+                current = next;
+                buffer_version = (s7_int)version_encoded;
+                log_change(author, kind, deltas, count);
+                recovered->modified = true;
+            }
+        }
+        free(author);
+        free(kind);
+        free_deltas(deltas, count);
+        if (failure && feof(file)) {
+            failure = NULL;
+            break;
+        }
+    }
+    fclose(file);
+    if (failure) {
+        select_buffer(previous);
+        remove_buffer_object(recovered);
+        return core_error(sc, "journal-corrupt", failure);
+    }
+    return s7_make_string(sc, recovered->name);
 }
 
 static s7_pointer core_stop(s7_scheme *sc, s7_pointer args)
@@ -1179,6 +1455,12 @@ static void define_primitives(s7_scheme *sc)
                        "Return (version author kind) entries in commit order.");
     s7_define_function(sc, "core-changes-since", core_changes_since, 1, 0, false,
                        "Return content-bearing transactions after a buffer version.");
+    s7_define_function(sc, "core-journal-enable", core_journal_enable, 1, 0, false,
+                       "Start a flushed write-ahead journal for the current buffer.");
+    s7_define_function(sc, "core-journal-disable", core_journal_disable, 0, 0, false,
+                       "Close the current buffer's write-ahead journal.");
+    s7_define_function(sc, "core-journal-recover", core_journal_recover, 2, 0, false,
+                       "Replay a write-ahead journal into a new named buffer.");
     s7_define_function(sc, "core-stop", core_stop, 0, 0, false,
                        "Request a clean stop of the current session event loop.");
     s7_define_function(sc, "core-current-client", core_current_client, 0, 0, false,

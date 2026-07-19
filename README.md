@@ -31,7 +31,9 @@ one declaration. Versioned transactions now reject stale writes or forward-map
 non-conflicting stale edits through the complete delta history; immutable rope
 snapshots structurally share unchanged text across edits and undo. That history
 now exposes exact replacement bytes to incremental LSP, journal, syntax, and
-replication consumers. Named
+replication consumers. Opt-in write-ahead journals flush those same authored
+records before mutation and recover exact text and history after `SIGKILL`,
+including edit, undo, and redo transactions. Named
 buffers carry independent histories while connections retain per-buffer views
 and selections. File paths now open as shared named buffers, with native dirty
 tracking and atomic saves exposed only to editor-capability clients. Named

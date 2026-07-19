@@ -10,6 +10,7 @@
 (kmacs-load "movement")
 (kmacs-load "stock")
 (kmacs-load "jobs")
+(kmacs-load "journal")
 (kmacs-load "proposals")
 (kmacs-load "capabilities")
 (kmacs-load "signatures")

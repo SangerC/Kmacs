@@ -47,7 +47,10 @@ it there.
 5. **Async core (done, first form):** subprocess output joins the native event
    loop, with ordered Scheme delivery, line continuations, append-only output
    buffers, and completion status while clients stay responsive.
-6. **Migration:** move Phase 1's stock Scheme extensions across, extending
+6. **Recovery (done, first form):** opt-in per-buffer write-ahead journals
+   replay exact bytes, versions, authorship, edits, undo, and redo after a
+   process crash.
+7. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
 
 ## Scheme editor image
@@ -64,6 +67,7 @@ relocatable bootstrap for modules in `scm/`:
   records, including oriented extension selections;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
+- `journal.scm` owns trusted journal lifecycle and recovery commands;
 - `proposals.scm` owns proposal branch lifecycle and acceptance policy;
 - `capabilities.scm` builds injected worlds for server-bound profiles;
 - `signatures.scm` is the single registry for contracts, docs, and tool schemas.
@@ -402,6 +406,35 @@ syntax updates, and remote replication. It is signed as read authority and is
 available to readonly clients and MCP consumers. Tests verify exact bytes for
 multi-edit, undo, and redo commits; exclusive version filtering; buffer
 isolation; and readonly tool invocation.
+
+### Crash recovery journal
+
+`journal-enable` writes the current buffer as a baseline and opts that buffer
+into a versioned write-ahead log. Before each edit, undo, or redo mutates the
+rope, native code appends its resulting version, author, kind, exact old byte
+ranges, replacement bytes, and resulting length, then flushes the record. A
+failed append rejects the in-memory mutation. `journal-disable` closes the
+stream explicitly.
+
+`journal-recover` validates the binary header and replays records into a new
+named buffer using the same rope edit construction as live transactions. The
+recovered buffer retains the original monotonic versions and content-bearing
+authored history, and is marked modified for an explicit save decision. A
+truncated final record is ignored: it was written before its corresponding
+memory mutation, so the preceding complete version is the correct crash state.
+Malformed baselines and structurally invalid complete records reject recovery
+and remove the partial buffer.
+
+Journaling is trusted Tier A filesystem authority and is absent from confined
+profiles and MCP schemas. Durability matches the Phase 1 contract: every record
+is `fflush`ed, surviving an editor process crash such as `SIGKILL`; it does not
+promise OS/power-loss durability via per-edit `fsync`.
+
+`journal-test.sh` enables a journal, commits two authored edits plus undo/redo,
+kills the server with `SIGKILL`, and recovers from a new process. It verifies
+byte-identical content, version 4, authorship, kinds, and every replacement.
+It also proves a torn redo tail recovers version 3, an invalid header creates no
+buffer, and readonly code cannot create a journal file.
 
 ```sh
 make phase2-test
