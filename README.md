@@ -34,7 +34,9 @@ buffers carry independent histories while connections retain per-buffer views
 and selections. File paths now open as shared named buffers, with native dirty
 tracking and atomic saves exposed only to editor-capability clients. Named
 buffers can also fork an immutable rope root in O(1), providing the
-copy-on-write branch mechanism for Scheme-owned proposal and diff workflows.
+copy-on-write branch mechanism for Scheme-owned proposal workflows. Readonly
+agents can create or withdraw inert branches; accepting one requires editor
+authority and conflict-aware rebasing onto its source.
 A thin MCP
 stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys

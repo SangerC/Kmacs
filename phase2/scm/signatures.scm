@@ -189,3 +189,13 @@
   '(command string "Shell command to run asynchronously."))
 (define-signature "job-state" "Return accumulated output, completion, and exit status." 'list #t 'trusted
   '(id integer "Asynchronous job identifier."))
+(define-signature "proposal-names" "Return pending proposal branch names." 'list-of-string #f 'read)
+(define-signature "proposal" "Return source, base version, author, and edits for a proposal." 'any #f 'read
+  '(name string "Proposal branch name."))
+(define-signature "propose-edits" "Create an inert copy-on-write proposal branch." 'string #f 'read
+  '(name string "Unique proposal branch name.") '(author string "Proposed edit author.")
+  '(edits list "List of source-version (start end replacement) edits."))
+(define-signature "reject-proposal" "Withdraw a proposal without editing its source." 'string #f 'read
+  '(name string "Pending proposal branch name."))
+(define-signature "accept-proposal" "Conflict-check and apply a proposal to its source." 'string #f 'edit
+  '(name string "Pending proposal branch name."))

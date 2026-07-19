@@ -129,6 +129,52 @@ assert_eq "buffer forks share their root then diverge independently" \
                (list shared fork-text fork-version
                      (core-buffer-slice 0 4) (core-buffer-version))))))')"
 
+assert_eq "proposal branches stay inert and rebase on acceptance" \
+    '("abc def" "ABC def" "ABC DEF" 2 ())' \
+    "$(run 'abc def' \
+        '(begin
+           (propose-edits "agent-change" "agent" (list (list 0 3 "ABC")))
+           (let ((before (core-buffer-text)))
+             (switch-buffer "agent-change")
+             (let ((preview (core-buffer-text)))
+               (switch-buffer "*scratch*")
+               (core-apply-transaction "human" 0 (list (list 4 7 "DEF")))
+               (accept-proposal "agent-change")
+               (list before preview (core-buffer-text) (core-buffer-version)
+                     (proposal-names)))))')"
+
+assert_eq "rejecting a proposal never mutates its source" '("abc" ())' \
+    "$(run abc \
+        '(begin (propose-edits "discard" "agent" (list (list 0 1 "X")))
+                (reject-proposal "discard")
+                (list (core-buffer-text) (proposal-names)))')"
+
+assert_eq "conflicting acceptance keeps proposal and restores caller view" \
+    '("conflict" "other" ("collision") "Hbc")' \
+    "$(run abc \
+        '(begin
+           (propose-edits "collision" "agent" (list (list 0 1 "X")))
+           (core-buffer-create "other" "view")
+           (core-apply-transaction "human" 0 (list (list 0 1 "H")))
+           (switch-buffer "other")
+           (let ((result (catch #t (lambda () (accept-proposal "collision") "accepted")
+                                     (lambda failure "conflict"))))
+             (let ((view (core-buffer-name)) (pending (proposal-names)))
+               (switch-buffer "*scratch*")
+               (list result view pending (core-buffer-text)))))')"
+
+assert_eq "invalid proposal input creates no branch" \
+    '("rejected" "*scratch*" ("*scratch*") ())' \
+    "$(run abc \
+        '(let ((result
+                 (catch #t
+                   (lambda ()
+                     (propose-edits "invalid" "agent"
+                                    (list (list 0 2 "X") (list 1 3 "Y")))
+                     "created")
+                   (lambda failure "rejected"))))
+           (list result (core-buffer-name) (core-buffer-names) (proposal-names)))')"
+
 assert_eq "named buffers keep independent text versions and history" \
     '(("*scratch*" "notes") "root" 0 "Note!" 1)' \
     "$(run root \
@@ -428,6 +474,18 @@ readonly_names = {schema["name"] for schema in readonly_schemas}
 assert "core_buffer_text" in readonly_names
 assert "set_selections" not in readonly_names
 assert "open_file" not in readonly_names
+assert "propose_edits" in readonly_names
+assert "accept_proposal" not in readonly_names
+reader.sendall(frame("EVAL", '(propose-edits "readonly-preview" "reader" '
+                              '(list (list 0 1 "R")))'))
+assert receive(reader) == '"readonly-preview"'
+reader.sendall(frame("EVAL", '(core-buffer-text)'))
+assert receive(reader) == '"abc"'
+reader.sendall(frame("EVAL", '(accept-proposal "readonly-preview")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+reader.sendall(frame("EVAL", '(reject-proposal "readonly-preview")'))
+assert receive(reader) == '"readonly-preview"'
 reader.sendall(frame("EVAL", '(open-file "/tmp/denied")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error

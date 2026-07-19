@@ -34,7 +34,8 @@ it there.
    buffer primitives support the first Scheme-defined editing command.
 2. **Editing kernel (done, first form):** selections, atomic transactions,
    undo/redo, authorship, exact-version rejection, and conflict-detecting stale
-   rebase run over persistent rope snapshots; named forks branch in O(1).
+   rebase run over persistent rope snapshots; named forks and inert proposal
+   branches use O(1) copy-on-write roots.
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection over named shared buffers and per-client
@@ -62,6 +63,7 @@ relocatable bootstrap for modules in `scm/`:
   records, including oriented extension selections;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
+- `proposals.scm` owns proposal branch lifecycle and acceptance policy;
 - `capabilities.scm` builds injected worlds for server-bound profiles;
 - `signatures.scm` is the single registry for contracts, docs, and tool schemas.
 
@@ -318,6 +320,24 @@ choose whether to merge it. The signed `fork-buffer` surface requires edit
 authority. The storage regression forks a 4 KiB buffer, proves live leaf bytes
 do not increase at fork time, edits the fork, and verifies the source remains
 at its original text and version.
+
+`propose-edits` is the first Scheme policy over that mechanism. It records the
+source name and version, creates an inert named fork, and applies the proposed
+transaction only to that branch. `reject-proposal` withdraws the pending item
+without touching the source. Both are read-authority operations, allowing a
+readonly agent to suggest and withdraw. `accept-proposal` alone requires edit
+authority and applies the original authored edits to the source through
+`core-rebase-transaction`, so disjoint intervening edits map forward while a
+true overlap rejects atomically. On conflict the proposal remains pending and
+the accepting client's original buffer view is restored.
+Scheme validates edit shapes, byte bounds, and overlap before creating the
+branch, so malformed input cannot leave an orphan buffer or move the caller.
+
+Tests prove the source is unchanged while its preview differs, accept a stale
+but disjoint proposal with its original authorship, reject without mutation,
+and preserve both proposal and caller view after a true conflict. The session
+test also verifies readonly tool-schema visibility for propose/reject and the
+absence and denial of acceptance.
 
 ### Optimistic concurrency and rebase
 
