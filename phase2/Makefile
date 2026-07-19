@@ -24,6 +24,7 @@ test: $(BIN)
 	./viewer-test.sh
 	./async-test.sh
 	./journal-test.sh
+	./disk-test.sh
 
 clean:
 	rm -rf bin

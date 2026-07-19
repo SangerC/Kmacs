@@ -40,7 +40,9 @@ buffers carry independent histories while connections retain per-buffer views
 and selections. File paths now open as shared named buffers, with native dirty
 tracking, atomic saves, and clean-buffer disk reloads exposed only to
 editor-capability clients. Reload enters the same history as author `disk` and
-refuses to overwrite unsaved local edits. Named
+refuses to overwrite unsaved local edits. The native event loop detects external
+replacement automatically: clean buffers reload, while dirty buffers stay
+byte-identical and notify their viewers. Named
 buffers can also fork an immutable rope root in O(1), providing the
 copy-on-write branch mechanism for Scheme-owned proposal workflows. Readonly
 agents can create or withdraw inert branches; accepting one requires editor

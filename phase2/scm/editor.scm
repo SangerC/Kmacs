@@ -13,6 +13,7 @@
 
 (define (message text)
   (set! *messages* (cons text *messages*))
+  (core-view-changed)
   text)
 
 (define (messages) (reverse *messages*))

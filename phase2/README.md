@@ -49,7 +49,8 @@ it there.
    buffers, and completion status while clients stay responsive.
 6. **Recovery (done, first form):** opt-in per-buffer write-ahead journals
    replay exact bytes, versions, authorship, edits, undo, and redo after a
-   process crash.
+   process crash; event-loop disk watching reloads clean files and protects
+   dirty buffers.
 7. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
 
@@ -122,6 +123,9 @@ An identified client may opt into `WATCH <byte-length>\nversion`. After a
 transaction advances the buffer version, the event loop broadcasts
 `EVENT <byte-length>\n<version>` to every subscriber. Events are opt-in, so MCP
 and simple request/response clients never receive unsolicited frames.
+Non-text rendered-state changes, such as a disk warning message, also emit an
+event carrying the unchanged current version. Viewers repaint; incremental
+consumers query the change stream and correctly find no text transaction.
 
 ## Asynchronous jobs
 
@@ -343,12 +347,27 @@ appears in undo, the content-bearing change stream, pushed viewer updates, and
 an enabled WAL without a special bypass. A successful reload remains clean.
 
 If local edits are unsaved, reload rejects as `unsaved-changes` before replacing
-anything. Automatic detection and three-way merge are later policy layers; this
-checkpoint deliberately makes silent data loss impossible first. The test
+anything. Three-way merge is a later policy layer; this checkpoint deliberately
+makes silent data loss impossible first. The test
 reloads an external write, verifies disk attribution, makes a local edit,
 proves a second external write cannot overwrite it, then recovers both the disk
 and human transactions from the journal. Reload requires editor authority and
 is absent and denied under readonly.
+
+The server performs automatic detection on its existing event loop. Every file
+buffer retains device, inode, size, and nanosecond mtime state. A 250 ms poll
+notices atomic replacement as well as in-place writes without another thread.
+Scheme's `buffer-disk-changed` policy automatically invokes the same reload
+path for a clean buffer. If the buffer is dirty, it leaves both text and version
+untouched and publishes a warning; disappearance is likewise reported once per
+observed state. Saving refreshes the disk baseline and prevents a self-generated
+notification.
+
+`disk-test.sh` holds a subscribed client on a real file buffer, modifies the
+file externally, receives a pushed version, and verifies the automatic
+disk-authored reload. It then makes an unsaved human edit, changes and deletes
+the file externally, receives same-version view refreshes for both warnings,
+and proves text is preserved and warnings are not repeated.
 
 ### Cheap buffer forks
 

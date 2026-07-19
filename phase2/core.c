@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "s7.h"
@@ -63,6 +64,13 @@ typedef struct {
     size_t viewers;
     FILE *journal;
     char *journal_path;
+    dev_t disk_device;
+    ino_t disk_inode;
+    off_t disk_size;
+    time_t disk_mtime;
+    long disk_mtime_nsec;
+    bool disk_state_valid;
+    bool disk_missing;
     Snapshot *snapshot;
     Snapshot **undos;
     size_t undo_length;
@@ -348,6 +356,23 @@ static EditorBuffer *find_buffer(const char *name)
     return NULL;
 }
 
+static void record_disk_state(EditorBuffer *buffer)
+{
+    struct stat metadata;
+    if (!buffer->path || stat(buffer->path, &metadata) < 0) {
+        buffer->disk_state_valid = false;
+        buffer->disk_missing = true;
+        return;
+    }
+    buffer->disk_device = metadata.st_dev;
+    buffer->disk_inode = metadata.st_ino;
+    buffer->disk_size = metadata.st_size;
+    buffer->disk_mtime = metadata.st_mtime;
+    buffer->disk_mtime_nsec = metadata.st_mtim.tv_nsec;
+    buffer->disk_state_valid = true;
+    buffer->disk_missing = false;
+}
+
 static EditorBuffer *create_buffer(const char *name, const char *text, size_t length)
 {
     if (find_buffer(name))
@@ -630,6 +655,7 @@ static s7_pointer core_buffer_open(s7_scheme *sc, s7_pointer args)
     EditorBuffer *buffer = create_buffer(file_path, bytes, length);
     free(bytes);
     buffer->path = copy_c_string(file_path);
+    record_disk_state(buffer);
     select_buffer(buffer);
     return s7_make_string(sc, buffer->name);
 }
@@ -677,6 +703,7 @@ static s7_pointer core_buffer_save(s7_scheme *sc, s7_pointer args)
     }
     free(temporary);
     active_buffer->modified = false;
+    record_disk_state(active_buffer);
     return s7_make_string(sc, active_buffer->path);
 }
 
@@ -996,6 +1023,7 @@ static s7_pointer core_buffer_reload(s7_scheme *sc, s7_pointer args)
     if (length == current->length &&
         (!length || memcmp(bytes, snapshot_text(current), length) == 0)) {
         free(bytes);
+        record_disk_state(active_buffer);
         return s7_make_integer(sc, buffer_version);
     }
     Edit *edits = checked_realloc(NULL, sizeof(*edits));
@@ -1003,6 +1031,7 @@ static s7_pointer core_buffer_reload(s7_scheme *sc, s7_pointer args)
     s7_pointer result = commit_edits_as(sc, "disk", "reload", edits, 1);
     free(bytes);
     active_buffer->modified = false;
+    record_disk_state(active_buffer);
     return result;
 }
 
@@ -1378,6 +1407,14 @@ static s7_pointer core_stop(s7_scheme *sc, s7_pointer args)
     return s7_t(sc);
 }
 
+static s7_pointer core_view_changed(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    last_changed_buffer = active_buffer;
+    session_change_serial++;
+    return s7_t(sc);
+}
+
 static s7_pointer core_current_client(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
@@ -1495,6 +1532,8 @@ static void define_primitives(s7_scheme *sc)
                        "Replay a write-ahead journal into a new named buffer.");
     s7_define_function(sc, "core-stop", core_stop, 0, 0, false,
                        "Request a clean stop of the current session event loop.");
+    s7_define_function(sc, "core-view-changed", core_view_changed, 0, 0, false,
+                       "Notify subscribed viewers that non-text rendered state changed.");
     s7_define_function(sc, "core-current-client", core_current_client, 0, 0, false,
                        "Return the identity bound to the request currently being evaluated.");
     s7_define_function(sc, "core-current-profile", core_current_profile, 0, 0, false,
@@ -1871,6 +1910,62 @@ static void stop_jobs(void)
     }
 }
 
+static void notify_disk_changed(s7_scheme *sc, EditorBuffer *buffer, bool exists)
+{
+    s7_pointer procedure = s7_name_to_value(sc, "buffer-disk-changed");
+    if (procedure == s7_undefined(sc) || !s7_is_procedure(procedure))
+        return;
+    EditorBuffer *previous = active_buffer;
+    active_buffer = buffer;
+    s7_call(sc, procedure,
+            s7_list(sc, 3, s7_make_string(sc, buffer->name),
+                    s7_make_boolean(sc, exists),
+                    s7_make_boolean(sc, buffer->modified)));
+    active_buffer = previous;
+}
+
+static void check_disk_changes(s7_scheme *sc)
+{
+    static uint64_t next_check;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        return;
+    uint64_t milliseconds = (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+    if (milliseconds < next_check)
+        return;
+    next_check = milliseconds + 250u;
+    for (size_t i = 0; i < buffer_count; ++i) {
+        EditorBuffer *buffer = buffers[i];
+        if (!buffer->path)
+            continue;
+        struct stat metadata;
+        if (stat(buffer->path, &metadata) < 0) {
+            if (!buffer->disk_missing) {
+                buffer->disk_state_valid = false;
+                buffer->disk_missing = true;
+                notify_disk_changed(sc, buffer, false);
+            }
+            continue;
+        }
+        bool changed = !buffer->disk_state_valid || buffer->disk_missing ||
+                       buffer->disk_device != metadata.st_dev ||
+                       buffer->disk_inode != metadata.st_ino ||
+                       buffer->disk_size != metadata.st_size ||
+                       buffer->disk_mtime != metadata.st_mtime ||
+                       buffer->disk_mtime_nsec != metadata.st_mtim.tv_nsec;
+        if (!changed)
+            continue;
+        buffer->disk_device = metadata.st_dev;
+        buffer->disk_inode = metadata.st_ino;
+        buffer->disk_size = metadata.st_size;
+        buffer->disk_mtime = metadata.st_mtime;
+        buffer->disk_mtime_nsec = metadata.st_mtim.tv_nsec;
+        buffer->disk_state_valid = true;
+        buffer->disk_missing = false;
+        notify_disk_changed(sc, buffer, true);
+    }
+}
+
 static int run_server(const char *image, const char *initial_text, const char *socket_path,
                       const char *capability_map)
 {
@@ -1934,6 +2029,10 @@ static int run_server(const char *image, const char *initial_text, const char *s
         size_t serial_before_reap = session_change_serial;
         reap_jobs(sc);
         if (session_change_serial != serial_before_reap)
+            broadcast_version_events(clients, last_changed_buffer, sc);
+        size_t serial_before_disk = session_change_serial;
+        check_disk_changes(sc);
+        if (session_change_serial != serial_before_disk)
             broadcast_version_events(clients, last_changed_buffer, sc);
         for (size_t i = 0; i < MAX_CLIENTS && server_running; ++i) {
             if (clients[i].fd < 0)

@@ -39,6 +39,17 @@
 (define (reload-buffer)
   (core-buffer-reload))
 
+(define (buffer-disk-changed name exists modified)
+  (catch #t
+    (lambda ()
+      (cond ((not exists)
+             (message (string-append "file disappeared on disk: " name)))
+            (modified
+             (message (string-append "file changed on disk with unsaved edits: " name)))
+            (else (core-buffer-reload))))
+    (lambda failure
+      (message (string-append "file reload failed: " name)))))
+
 (define (normalize-range range)
   (unless (and (list? range) (= (length range) 2)
                (integer? (car range)) (integer? (cadr range))
