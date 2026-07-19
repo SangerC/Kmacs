@@ -130,7 +130,7 @@ assert_eq "buffer forks share their root then diverge independently" \
                      (core-buffer-slice 0 4) (core-buffer-version))))))')"
 
 assert_eq "proposal branches stay inert and rebase on acceptance" \
-    '("abc def" "ABC def" "ABC DEF" 2 ())' \
+    '("abc def" "ABC def" "ABC DEF" 2 () ("*scratch*"))' \
     "$(run 'abc def' \
         '(begin
            (propose-edits "agent-change" "agent" (list (list 0 3 "ABC")))
@@ -141,13 +141,13 @@ assert_eq "proposal branches stay inert and rebase on acceptance" \
                (core-apply-transaction "human" 0 (list (list 4 7 "DEF")))
                (accept-proposal "agent-change")
                (list before preview (core-buffer-text) (core-buffer-version)
-                     (proposal-names)))))')"
+                     (proposal-names) (core-buffer-names)))))')"
 
-assert_eq "rejecting a proposal never mutates its source" '("abc" ())' \
+assert_eq "rejecting a proposal never mutates its source" '("abc" () ("*scratch*"))' \
     "$(run abc \
         '(begin (propose-edits "discard" "agent" (list (list 0 1 "X")))
                 (reject-proposal "discard")
-                (list (core-buffer-text) (proposal-names)))')"
+                (list (core-buffer-text) (proposal-names) (core-buffer-names)))')"
 
 assert_eq "conflicting acceptance keeps proposal and restores caller view" \
     '("conflict" "other" ("collision") "Hbc")' \
@@ -435,6 +435,19 @@ assert receive(first) == '("nOte" ((0 1)) 1)'
 first.sendall(frame("EVAL", '(switch-buffer "*scratch*")'))
 second.sendall(frame("EVAL", '(switch-buffer "*scratch*")'))
 assert receive(first) == '"*scratch*"'
+assert receive(second) == '"*scratch*"'
+
+first.sendall(frame("EVAL", '(propose-edits "held-preview" "first" '
+                             '(list (list 0 1 "P")))'))
+assert receive(first) == '"held-preview"'
+second.sendall(frame("EVAL", '(begin (switch-buffer "held-preview") '
+                              '(list (core-buffer-name) (core-buffer-text)))'))
+assert receive(second) == '("held-preview" "Pbc")'
+first.sendall(frame("EVAL", '(reject-proposal "held-preview")'))
+assert receive(first) == '"held-preview"'
+second.sendall(frame("EVAL", '(list (core-buffer-name) (core-buffer-text))'))
+assert receive(second) == '("held-preview" "Pbc")'
+second.sendall(frame("EVAL", '(switch-buffer "*scratch*")'))
 assert receive(second) == '"*scratch*"'
 
 unauthenticated = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

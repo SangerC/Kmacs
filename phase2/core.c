@@ -59,6 +59,7 @@ typedef struct {
     char *name;
     char *path;
     bool modified;
+    size_t viewers;
     Snapshot *snapshot;
     Snapshot **undos;
     size_t undo_length;
@@ -378,6 +379,18 @@ static EditorBuffer *fork_buffer(const char *name, EditorBuffer *source)
     return buffer;
 }
 
+static void select_buffer(EditorBuffer *buffer)
+{
+    if (active_client_buffer_slot && *active_client_buffer_slot != buffer) {
+        EditorBuffer *previous = *active_client_buffer_slot;
+        if (previous && previous->viewers)
+            previous->viewers--;
+        buffer->viewers++;
+        *active_client_buffer_slot = buffer;
+    }
+    active_buffer = buffer;
+}
+
 static void snapshot_free(Snapshot *snapshot);
 static void stack_clear(Snapshot **stack, size_t *count);
 
@@ -520,9 +533,7 @@ static s7_pointer core_buffer_open(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "invalid-path", "file path must not be empty");
     EditorBuffer *existing = find_buffer(file_path);
     if (existing) {
-        active_buffer = existing;
-        if (active_client_buffer_slot)
-            *active_client_buffer_slot = existing;
+        select_buffer(existing);
         return s7_make_string(sc, existing->name);
     }
     char *bytes = NULL;
@@ -532,9 +543,7 @@ static s7_pointer core_buffer_open(s7_scheme *sc, s7_pointer args)
     EditorBuffer *buffer = create_buffer(file_path, bytes, length);
     free(bytes);
     buffer->path = copy_c_string(file_path);
-    active_buffer = buffer;
-    if (active_client_buffer_slot)
-        *active_client_buffer_slot = buffer;
+    select_buffer(buffer);
     return s7_make_string(sc, buffer->name);
 }
 
@@ -609,9 +618,7 @@ static s7_pointer core_buffer_switch(s7_scheme *sc, s7_pointer args)
     EditorBuffer *buffer = find_buffer(s7_string(name));
     if (!buffer)
         return core_error(sc, "unknown-buffer", "buffer does not exist");
-    active_buffer = buffer;
-    if (active_client_buffer_slot)
-        *active_client_buffer_slot = buffer;
+    select_buffer(buffer);
     return s7_make_string(sc, buffer->name);
 }
 
@@ -625,10 +632,30 @@ static s7_pointer core_buffer_fork(s7_scheme *sc, s7_pointer args)
     EditorBuffer *buffer = fork_buffer(s7_string(name), active_buffer);
     if (!buffer)
         return core_error(sc, "buffer-exists", "buffer name already exists");
-    active_buffer = buffer;
-    if (active_client_buffer_slot)
-        *active_client_buffer_slot = buffer;
+    select_buffer(buffer);
     return s7_make_string(sc, buffer->name);
+}
+
+static s7_pointer core_buffer_delete(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-buffer-delete", 1, name, "a string");
+    EditorBuffer *buffer = find_buffer(s7_string(name));
+    if (!buffer)
+        return core_error(sc, "unknown-buffer", "buffer does not exist");
+    if (buffer == active_buffer || buffer->viewers)
+        return core_error(sc, "buffer-in-use", "buffer is still viewed by a client");
+    if (strcmp(buffer->name, "*scratch*") == 0)
+        return core_error(sc, "protected-buffer", "the scratch buffer cannot be deleted");
+    size_t index = 0;
+    while (buffers[index] != buffer)
+        ++index;
+    memmove(buffers + index, buffers + index + 1,
+            (buffer_count - index - 1) * sizeof(*buffers));
+    buffer_count--;
+    destroy_buffer(buffer);
+    return s7_t(sc);
 }
 
 static s7_pointer core_storage_stats(s7_scheme *sc, s7_pointer args)
@@ -1072,6 +1099,8 @@ static void define_primitives(s7_scheme *sc)
                        "Switch the requesting client to a named buffer.");
     s7_define_function(sc, "core-buffer-fork", core_buffer_fork, 1, 0, false,
                        "Fork the current immutable snapshot and switch the requesting client.");
+    s7_define_function(sc, "core-buffer-delete", core_buffer_delete, 1, 0, false,
+                       "Delete an unviewed named buffer.");
     s7_define_function(sc, "core-buffer-open", core_buffer_open, 1, 0, false,
                        "Open a file into a named buffer and switch the requesting client.");
     s7_define_function(sc, "core-buffer-save", core_buffer_save, 0, 0, false,
@@ -1151,6 +1180,7 @@ static int run_batch(const char *image, const char *initial_text, const char *ex
     current_client_name = "batch";
     current_client_profile = "trusted";
     EditorBuffer *batch_buffer = active_buffer;
+    batch_buffer->viewers++;
     active_client_buffer_slot = &batch_buffer;
     char *rendered = evaluate(sc, expression);
     active_client_buffer_slot = NULL;
@@ -1332,6 +1362,7 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
             client->name = payload;
             client->profile = copy_c_string(profile);
             client->buffer = buffers[0];
+            client->buffer->viewers++;
             active_buffer = client->buffer;
             notify_client_connected(sc, client->name, client->profile);
             sent = send_result(client->fd, "OK", "#t");
@@ -1374,6 +1405,8 @@ static void close_client(SessionClient *client, s7_scheme *sc)
 {
     if (client->name)
         notify_client(sc, "client-disconnected", client->name);
+    if (client->buffer && client->buffer->viewers)
+        client->buffer->viewers--;
     close(client->fd);
     free(client->input);
     free(client->name);

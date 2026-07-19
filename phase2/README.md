@@ -332,12 +332,18 @@ true overlap rejects atomically. On conflict the proposal remains pending and
 the accepting client's original buffer view is restored.
 Scheme validates edit shapes, byte bounds, and overlap before creating the
 branch, so malformed input cannot leave an orphan buffer or move the caller.
+Accepted and rejected branches are removed from the native registry when no
+client is viewing them. Native viewer counts make deletion refuse an in-use
+buffer; if another client is inspecting a withdrawn preview, its immutable
+buffer stays valid until session teardown even though it is no longer pending.
 
 Tests prove the source is unchanged while its preview differs, accept a stale
 but disjoint proposal with its original authorship, reject without mutation,
 and preserve both proposal and caller view after a true conflict. The session
 test also verifies readonly tool-schema visibility for propose/reject and the
 absence and denial of acceptance.
+The cross-client test holds a preview open while another client rejects it and
+proves the viewer retains valid text rather than a dangling buffer pointer.
 
 ### Optimistic concurrency and rebase
 

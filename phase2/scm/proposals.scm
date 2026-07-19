@@ -57,8 +57,12 @@
 
 (define (reject-proposal name)
   (let ((key (canonical-name name)))
-    (unless (proposal key) (error 'unknown-proposal "unknown proposal"))
+    (let ((state (proposal key)))
+      (unless state (error 'unknown-proposal "unknown proposal"))
+      (when (string=? (core-buffer-name) key)
+        (switch-buffer (car state))))
     (set! *proposals* (remove-key key *proposals*))
+    (catch #t (lambda () (core-buffer-delete key)) (lambda ignored #f))
     key))
 
 (define (accept-proposal name)
@@ -80,5 +84,6 @@
         (if (car outcome)
             (begin
               (set! *proposals* (remove-key key *proposals*))
+              (catch #t (lambda () (core-buffer-delete key)) (lambda ignored #f))
               key)
             (apply error (cadr outcome)))))))
