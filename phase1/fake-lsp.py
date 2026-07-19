@@ -106,6 +106,12 @@ while True:
                          {"uri": "file:///REF/b.c",
                           "range": {"start": {"line": 9, "character": 3},
                                     "end": {"line": 9, "character": 7}}}]})
+    elif method == "textDocument/completion":
+        send({"jsonrpc": "2.0", "id": msg["id"],
+              "result": {"isIncomplete": False, "items": [
+                  {"label": "kmacs_alpha", "detail": "int",
+                   "insertText": "kmacs_alpha"},
+                  {"label": "kmacs_beta", "detail": "void"}]}})
     elif method == "textDocument/hover":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"contents": {"kind": "markdown",

@@ -498,14 +498,30 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   pattern. Verified (test 34d): references normalize to picker-ready
   locations; hover contents normalize to text.
 
+- **Completion** (`lsp.scm` — again pure policy): kakoune's own
+  insert-completion machinery is the mechanism, exactly as §6.2 assigned it
+  ("completion candidate filtering" in core). The client declares a
+  `completions`-typed option, prepends it to the buffer's completer chain at
+  `lsp-open`, and paints it when the server answers — kakoune filters,
+  ranks, and draws the menu. The header is `line.col@version` anchored at
+  the word start, and **kakoune validates that stamp against the change
+  stream before showing anything**: a stale reply drops itself, typing ahead
+  narrows instead of corrupting — version-as-timestamp pays for the fourth
+  time. Items map insertText/label + detail into `text||menu {MenuInfo}`
+  form with proper `|`/`{` escaping. A three-line `InsertIdle` hook triggers
+  requests for any buffer whose filetype has a live server. Verified (test
+  34e): the painted option carries the word-start header and faced items;
+  and end-to-end with REAL key events through the json UI — type `okm`, go
+  idle, the option fills with no explicit call anywhere (execute-keys can't
+  test this: it runs keys in a throwaway input handler that never idles).
+
 ## Next
 
-The LSP arc: completion (kakoune's option-based completer feed) and UTF-16
-position conversion for non-ASCII lines (LSP 3.17 `positionEncoding`
-negotiation first, conversion for legacy servers after). From §9.3:
-per-agent disk attribution ("disk/agent-X") and reload-as-rebase against
-unsaved edits. §4.4 overlays (ghost text, inlay hints) remain the next
-core-side render feature.
+The LSP arc: UTF-16 position conversion for non-ASCII lines (LSP 3.17
+`positionEncoding` negotiation first, conversion for legacy servers after).
+From §9.3: per-agent disk attribution ("disk/agent-X") and reload-as-rebase
+against unsaved edits. §4.4 overlays (ghost text, inlay hints) remain the
+next core-side render feature.
 
 One micro-optimization stays open by choice: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

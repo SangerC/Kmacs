@@ -789,7 +789,21 @@ the same picker primitive the workspace switcher and Magit-class UIs use —
 select to jump. `:lsp-hover` shows the server's hover text in an info box
 (contents normalized across the string / `{kind,value}` / array shapes the
 spec allows). Both are the established request/correlate/surface pattern in
-scheme; still open in the arc: completion, and UTF-16 positions for legacy
+scheme.
+
+*Also delivered: completion* — the §6.2 bullet "completion candidate
+filtering" stays in core exactly as written, because kakoune's own
+insert-completion machinery does it: the client declares a
+`completions`-typed option, adds it to the buffer's completer chain, and
+paints it when the server answers; kakoune filters, ranks, and shows the
+menu. The option header carries `line.col@version` — and kakoune itself
+validates that stamp against the buffer's change stream before showing
+anything, so a stale server reply drops itself and typing ahead of a
+pending reply narrows the menu rather than corrupting it: the fourth payoff
+of version = timestamp. An `InsertIdle` hook (scheme, three lines) triggers
+requests whenever the buffer's filetype has a live server. Verified with
+real key events through the json UI: type, idle, menu option painted, no
+explicit call anywhere. Still open in the arc: UTF-16 positions for legacy
 servers.
 
 ### 6.3 Designed with agents in mind

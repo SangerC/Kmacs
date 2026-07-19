@@ -175,6 +175,8 @@
          (let ((v (kak-track-edits))) ; ring anchor == didOpen version
            ;; diagnostics render in this buffer from here on
            (kak-exec "try %{ add-highlighter buffer/kmacs-lsp-diags ranges lsp_diag_ranges }")
+           ;; and lsp completion joins the buffer's completer chain (first)
+           (kak-exec "try %{ set-option buffer completers option=lsp_completions %opt{completers} }")
            (kmacs--lsp-notify id "textDocument/didOpen"
              (list (cons "textDocument"
                      (list (cons "uri" (kmacs--lsp-uri))
@@ -338,6 +340,94 @@
                          (and (> (length text) 0) text))))))
            #t))))
 
+;; ---- completion -------------------------------------------------------------
+;; Kakoune's own insert-completion machinery does the heavy lifting: we
+;; declare a `completions` option, add it to the buffer's completers, and
+;; paint it when the server answers — kakoune filters, ranks, and shows the
+;; menu. The option header is `line.col@timestamp`, and kakoune validates
+;; that timestamp against the buffer's change stream before showing anything
+;; — our version stamps are those timestamps, so a stale reply is dropped by
+;; kakoune itself, and typing ahead of a pending reply narrows rather than
+;; corrupts. An InsertIdle hook triggers a request whenever the buffer's
+;; filetype has a live server.
+(kak-exec "try %{ declare-option -hidden completions lsp_completions }")
+
+(define (kmacs--lsp-esc s chars) ; backslash-escape the given chars (and \)
+  (list->string
+   (apply append (map (lambda (c)
+                        (if (or (char=? c #\\) (memv c chars)) (list #\\ c) (list c)))
+                      (string->list s)))))
+
+(define (kmacs--lsp-nth-line text n)
+  (let loop ((start 0) (line 0))
+    (let ((i (char-position #\newline text start)))
+      (cond ((= line n) (substring text start (or i (length text))))
+            ((not i) "")
+            (else (loop (+ i 1) (+ line 1)))))))
+
+(define (kmacs--lsp-word-char? c)
+  (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_)))
+
+(define (kmacs--lsp-word-start line-text col) ; 0-based col of the word start
+  (let loop ((i (min col (length line-text))))
+    (if (and (> i 0) (kmacs--lsp-word-char? (string-ref line-text (- i 1))))
+        (loop (- i 1))
+        i)))
+
+;; CompletionItem -> "text|on-select|menu": text is insertText or label;
+;; menu shows the label with the detail in the MenuInfo face
+(define (kmacs--lsp-completion-item it)
+  (let* ((label (or (kmacs--lsp-get it "label") ""))
+         (text (or (kmacs--lsp-get it "insertText") label))
+         (detail (kmacs--lsp-get it "detail"))
+         (menu (kmacs--lsp-esc label (list #\| #\{))))
+    (string-append (kmacs--lsp-esc text (list #\|)) "||"
+                   (if detail
+                       (string-append menu " {MenuInfo}" (kmacs--lsp-esc detail (list #\| #\{)))
+                       menu))))
+
+(define (kmacs--lsp-set-completions buf line start version items)
+  (kak-exec (string-append
+             "try %{ evaluate-commands -buffer " buf
+             " %{ set-option buffer lsp_completions "
+             (number->string (+ 1 line)) "." (number->string (+ 1 start))
+             "@" (number->string version)
+             (apply string-append
+                    (map (lambda (it)
+                           (string-append " " (kak-quote (kmacs--lsp-completion-item it))))
+                         (vector->list items)))
+             " } }")))
+
+(define (kak-lsp-complete ft)
+  "(kak-lsp-complete ft) request completion at the cursor; kakoune's menu shows the result when it arrives"
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+    (and id
+         (let* ((pos (car (kak-selection-ranges)))
+                (line (caddr pos))
+                (col (cadddr pos))
+                (start (kmacs--lsp-word-start
+                        (kmacs--lsp-nth-line (kak-buffer-text) line) col))
+                (buf (kak-buffer-name))
+                (v (kak-buffer-version)))
+           (kmacs--lsp-request id "textDocument/completion"
+             (kmacs--lsp-cursor-params)
+             (lambda (result)
+               (let ((items (cond ((vector? result) result)         ; CompletionItem[]
+                                  ((pair? result) (kmacs--lsp-get result "items"))
+                                  (else #f))))                      ; CompletionList
+                 (when (and (vector? items) (> (vector-length items) 0))
+                   (kmacs--lsp-set-completions buf line start v items)))))
+           #t))))
+
+;; the trigger: request on insert-mode idle whenever this filetype has a
+;; live server (kakoune re-filters the previous result as the user types;
+;; each idle refreshes it)
+(kak-on-hook "InsertIdle" ".*"
+  (lambda (param)
+    (let ((ft (kak-option "filetype")))
+      (when (hash-table-ref kmacs--lsp-by-ft ft)
+        (kak-lsp-complete ft)))))
+
 ;; ---- signatures (contracts + docs; MCP projection for the read surface) --
 (kak-defsig "kak-lsp-register-filetype" "declare the language server command for a filetype" 'boolean #t
   '("ft" string "kakoune filetype")
@@ -367,10 +457,12 @@
 (kak-defsig "kak-lsp-hover" "hover text at the cursor; the callback receives a string or #f" 'boolean #t
   '("ft" string "kakoune filetype")
   '("k" procedure "(k text)"))
+(kak-defsig "kak-lsp-complete" "request completion at the cursor; kakoune's insert menu shows the result when it arrives" 'boolean #f
+  '("ft" string "kakoune filetype"))
 (for-each kmacs--wrap-contract!
           '("kak-lsp-register-filetype" "kak-lsp-ready" "kak-lsp-stop"
             "kak-lsp-open" "kak-lsp-sync" "kak-lsp-diagnostics"
-            "kak-lsp-line-diags"))
+            "kak-lsp-line-diags" "kak-lsp-complete"))
 
 ;; ---- commands --------------------------------------------------------------
 ;; :lsp-start — start the registered server for the current buffer's filetype;

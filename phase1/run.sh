@@ -926,6 +926,38 @@ assert_eq "references normalize to picker-ready locations" \
 assert_eq "hover contents normalize to text" \
     '"fake hover: TODO is doomed"' "$(cat "$tmp/lsp-hover" 2>/dev/null)"
 
+# 34e. completion: the request paints kakoune's own completions option —
+# header line.col@version anchored at the word start (kakoune validates the
+# stamp against the change stream before showing a menu, so a stale reply
+# drops itself) and text||menu items with the detail in the MenuInfo face.
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ select 1.5,1.5; s7 %{(kak-lsp-complete \"c\")} }" | "$kak" -p "$S"
+sleep 1.0
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(call-with-output-file \"$tmp/lsp-comp\" (lambda (p) (display (kak-option \"lsp_completions\") p)))} }" | "$kak" -p "$S"
+sleep 0.4
+comp=$(cat "$tmp/lsp-comp" 2>/dev/null)
+case "$comp" in
+  *"1.5@"*) echo "  ok: completion header anchors at the word start with a version stamp";;
+  *) echo "  FAIL: completion header: $comp"; fails=$((fails+1));;
+esac
+case "$comp" in
+  *"kmacs_alpha||kmacs_alpha {MenuInfo}int"*) echo "  ok: completion items carry text and faced menu detail";;
+  *) echo "  FAIL: completion items: $comp"; fails=$((fails+1));;
+esac
+# the InsertIdle trigger, end to end: REAL key events through the json UI
+# (execute-keys runs keys in a throwaway input handler, so insert mode never
+# idles that way) — type, go idle, and the hook requests completion with no
+# explicit call anywhere.
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ set-option buffer lsp_completions '9.9@0' }" | "$kak" -p "$S"
+sleep 0.3
+( printf '%s\n' '{ "jsonrpc": "2.0", "method": "keys", "params": ["o","k","m"] }'; sleep 2.5 ) \
+    | "$kak" -c "$S" -ui json -e "edit $tmp/lsp-code.c" >/dev/null 2>&1
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(call-with-output-file \"$tmp/lsp-comp2\" (lambda (p) (display (kak-option \"lsp_completions\") p)))} }" | "$kak" -p "$S"
+sleep 0.4
+case "$(cat "$tmp/lsp-comp2" 2>/dev/null)" in
+  *"kmacs_alpha"*) echo "  ok: InsertIdle hook triggers completion from real typing";;
+  *) echo "  FAIL: hook completion: $(cat "$tmp/lsp-comp2" 2>/dev/null)"; fails=$((fails+1));;
+esac
+
 # 34b. incremental sync, the hard cases: a multi-line insert, an interactive
 # multicursor edit, and a cross-line replace, all sent as ring events — then
 # the server's RECONSTRUCTED document (it applies the events to its own
