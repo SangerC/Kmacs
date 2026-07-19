@@ -812,8 +812,10 @@ bullet above ("the picker interface (§5) for references"), cashed:
 the same picker primitive the workspace switcher and Magit-class UIs use —
 select to jump. `:lsp-hover` shows the server's hover text in an info box
 (contents normalized across the string / `{kind,value}` / array shapes the
-spec allows). Both are the established request/correlate/surface pattern in
-scheme.
+spec allows). `:lsp-symbol <query>` is project-wide symbol search — the
+query agents reach for constantly — normalized to `(name path line col)` and
+jumped to from the picker. All three are the established
+request/correlate/surface pattern in scheme.
 
 *Also delivered: completion* — the §6.2 bullet "completion candidate
 filtering" stays in core exactly as written, because kakoune's own

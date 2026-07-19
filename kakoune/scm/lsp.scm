@@ -353,6 +353,33 @@
              (lambda (result) (k (kmacs--lsp-locations->list result))))
            #t))))
 
+;; ---- workspace symbols -----------------------------------------------------
+;; project-wide symbol search: workspace/symbol <query> -> SymbolInformation[]
+;; (or WorkspaceSymbol[]), each with a name and a location. Normalized to
+;; (name path line col) and surfaced in the picker — "jump to any symbol in
+;; the project," the query agents reach for constantly.
+(define (kmacs--lsp-symbol->list s)
+  (let ((loc (kmacs--lsp-get s "location")))
+    (and loc
+         (let ((pl (kmacs--lsp-location->list loc)))
+           (and pl (cons (or (kmacs--lsp-get s "name") "?") pl))))) )
+
+(define (kak-lsp-workspace-symbols ft query k)
+  "(kak-lsp-workspace-symbols ft query k) project-wide symbol search; k gets a list of (name path line col)"
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+    (and id
+         (begin
+           (kmacs--lsp-request id "workspace/symbol"
+             (list (cons "query" query))
+             (lambda (result)
+               (k (if (vector? result)
+                      (let loop ((in (vector->list result)) (out ()))
+                        (if (null? in) (reverse out)
+                            (let ((s (kmacs--lsp-symbol->list (car in))))
+                              (loop (cdr in) (if s (cons s out) out)))))
+                      ()))))
+           #t))))
+
 ;; ---- hover ------------------------------------------------------------------
 (define (kmacs--lsp-hover-text contents)  ; string | {kind,value} | array of those
   (cond ((string? contents) contents)
@@ -599,6 +626,10 @@
 (kak-defsig "kak-lsp-hover" "hover text at the cursor; the callback receives a string or #f" 'boolean #t
   '("ft" string "kakoune filetype")
   '("k" procedure "(k text)"))
+(kak-defsig "kak-lsp-workspace-symbols" "project-wide symbol search; the callback receives a list of (name path line col)" 'boolean #t
+  '("ft" string "kakoune filetype")
+  '("query" string "the symbol query")
+  '("k" procedure "(k symbols)"))
 (kak-defsig "kak-lsp-rename" "rename the symbol at the cursor; the callback receives a list of (path edits) to apply as one changeset" 'boolean #t
   '("ft" string "kakoune filetype")
   '("new-name" string "the new symbol name")
@@ -683,6 +714,24 @@
                            (let ((l loc) (c client))
                              (lambda () (kak-show-location c (car l) (+ 1 (cadr l)))))))
                    locs))))))))
+
+;; :lsp-symbol <query> — project-wide symbol search in the picker
+(kak-define-command "lsp-symbol"
+  (lambda (query)
+    (let ((client (kak-current-client)))
+      (kak-lsp-workspace-symbols (kak-option "filetype") query
+        (lambda (syms)
+          (cond
+            ((equal? client "") #f)
+            ((null? syms) (kak-exec "echo no symbols match"))
+            (else
+             (kak-picker client
+               (map (lambda (s)  ; s = (name path line col)
+                      (list (string-append (car s) "  " (cadr s) ":"
+                                           (number->string (+ 1 (caddr s))))
+                            (let ((x s) (c client))
+                              (lambda () (kak-show-location c (cadr x) (+ 1 (caddr x)))))))
+                    syms)))))))))
 
 ;; :lsp-rename <new-name> — rename the symbol everywhere as ONE atomic
 ;; changeset. Every affected file is opened, then kak-apply-changeset lands

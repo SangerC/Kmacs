@@ -489,16 +489,17 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   the painted option carries `1.1,1.3|LspError` stamped with the server
   version, and the cursor-line echo surfaces the live message.
 
-- **References through the picker + hover** (`lsp.scm`): §6.2's fourth
-  bullet — "the picker interface (§5) for references" — cashed literally.
-  `:lsp-references` normalizes the server's locations to `(path line col)`
-  and presents them in the same `kak-picker` the workspace switcher uses;
-  selecting jumps via `kak-show-location`. `:lsp-hover` shows hover text in
-  an info box, contents normalized across the string / `{kind,value}` /
-  array shapes the spec allows. Both reuse `kmacs--lsp-cursor-params` (one
-  place computes textDocument+position) and the request/correlate/surface
-  pattern. Verified (test 34d): references normalize to picker-ready
-  locations; hover contents normalize to text.
+- **References + hover + workspace symbols through the picker** (`lsp.scm`):
+  §6.2's fourth bullet — "the picker interface (§5) for references" — cashed
+  literally. `:lsp-references` normalizes the server's locations to `(path
+  line col)` and presents them in the same `kak-picker` the workspace
+  switcher uses; selecting jumps via `kak-show-location`. `:lsp-hover` shows
+  hover text in an info box (contents normalized across the string /
+  `{kind,value}` / array shapes). `:lsp-symbol <query>` is project-wide
+  symbol search — normalized to `(name path line col)`, jumped to from the
+  picker. All reuse `kmacs--lsp-cursor-params`/`kmacs--lsp-location->list`
+  and the request/correlate/surface pattern. Verified (test 34d): references
+  and workspace symbols normalize to picker-ready locations; hover to text.
 
 - **Completion** (`lsp.scm` — again pure policy): kakoune's own
   insert-completion machinery is the mechanism, exactly as §6.2 assigned it

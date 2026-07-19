@@ -153,6 +153,16 @@ while True:
                                             "end": {"line": 0, "character": 4}},
                                   "newText": "CMDEDIT"}]}]}}})
         send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
+    elif method == "workspace/symbol":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": [
+            {"name": "main", "kind": 12,
+             "location": {"uri": "file:///SYM/a.c",
+                          "range": {"start": {"line": 2, "character": 0},
+                                    "end": {"line": 2, "character": 4}}}},
+            {"name": "helper", "kind": 12,
+             "location": {"uri": "file:///SYM/b.c",
+                          "range": {"start": {"line": 7, "character": 0},
+                                    "end": {"line": 7, "character": 6}}}}]})
     elif method == "textDocument/hover":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"contents": {"kind": "markdown",

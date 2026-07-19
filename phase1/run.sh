@@ -951,12 +951,16 @@ printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
   (kak-lsp-references \"c\" (lambda (locs)
     (call-with-output-file \"$tmp/lsp-refs\" (lambda (p) (write locs p)))))
   (kak-lsp-hover \"c\" (lambda (text)
-    (call-with-output-file \"$tmp/lsp-hover\" (lambda (p) (write text p))))))} }" | "$kak" -p "$S"
+    (call-with-output-file \"$tmp/lsp-hover\" (lambda (p) (write text p)))))
+  (kak-lsp-workspace-symbols \"c\" \"m\" (lambda (syms)
+    (call-with-output-file \"$tmp/lsp-syms\" (lambda (p) (write syms p))))))} }" | "$kak" -p "$S"
 sleep 1.0
 assert_eq "references normalize to picker-ready locations" \
     '(("/REF/a.c" 4 1) ("/REF/b.c" 9 3))' "$(cat "$tmp/lsp-refs" 2>/dev/null)"
 assert_eq "hover contents normalize to text" \
     '"fake hover: TODO is doomed"' "$(cat "$tmp/lsp-hover" 2>/dev/null)"
+assert_eq "workspace symbols normalize to name+location" \
+    '(("main" "/SYM/a.c" 2 0) ("helper" "/SYM/b.c" 7 0))' "$(cat "$tmp/lsp-syms" 2>/dev/null)"
 
 # 34e. completion: the request paints kakoune's own completions option —
 # header line.col@version anchored at the word start (kakoune validates the
