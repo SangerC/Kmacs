@@ -32,8 +32,8 @@ it there.
 1. **Bootstrap (done):** a native host loads the Scheme image; versioned
    buffer primitives support the first Scheme-defined editing command.
 2. **Editing kernel (in progress):** selections, atomic transactions,
-   undo/redo, and authorship are present; persistent rope and stale-edit rebase
-   remain.
+   undo/redo, authorship, exact-version rejection, and conflict-detecting stale
+   rebase are present; persistent rope remains.
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection.
@@ -232,6 +232,23 @@ the rule that a stale reader can never become current again by coincidence.
 Snapshots currently copy their text on commit. Replacing that representation
 with a structurally shared rope is the next editing-kernel step; the public
 transaction and selection semantics do not depend on the representation.
+
+### Optimistic concurrency and rebase
+
+Every committed edit stores its sorted byte deltas alongside version,
+authorship, kind, and resulting length. `core-apply-transaction` requires an
+exact base version. `core-rebase-transaction` instead validates edits against
+their historical base length, walks every intervening delta, and forward-maps
+both boundaries before one atomic commit.
+
+Concurrent changes that overlap a stale replacement—or insert into its
+interior—reject the entire transaction as `conflict`; disjoint changes shift
+coordinates automatically. Boundary affinity is explicit: an insertion at a
+stale range's start stays before the target, while one at its exclusive end
+stays after it. Undo and redo record conservative whole-buffer deltas, making
+rebases across history restoration conflict rather than guess. The rebase
+primitive is signed as edit authority and therefore projects to editor agents
+but not readonly clients.
 
 ```sh
 make phase2-test

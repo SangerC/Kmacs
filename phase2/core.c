@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <poll.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,9 +24,18 @@ typedef struct {
 } Edit;
 
 typedef struct {
+    size_t start;
+    size_t old_end;
+    size_t new_length;
+} Delta;
+
+typedef struct {
     s7_int version;
     char *author;
     char *kind;
+    Delta *deltas;
+    size_t delta_count;
+    size_t resulting_length;
 } LogEntry;
 
 static Snapshot *current;
@@ -39,6 +49,7 @@ static LogEntry *log_entries;
 static size_t log_count;
 static size_t log_capacity;
 static s7_int buffer_version;
+static size_t initial_buffer_length;
 static bool server_running = true;
 static const char *current_client_name;
 static const char *current_client_profile;
@@ -179,13 +190,19 @@ static void stack_clear(Snapshot **stack, size_t *count)
         snapshot_free(stack[--(*count)]);
 }
 
-static void log_change(const char *author, const char *kind)
+static void log_change(const char *author, const char *kind,
+                       const Delta *deltas, size_t delta_count)
 {
     if (log_count == log_capacity) {
         log_capacity = log_capacity ? log_capacity * 2 : 8;
         log_entries = checked_realloc(log_entries, log_capacity * sizeof(*log_entries));
     }
-    log_entries[log_count++] = (LogEntry){buffer_version, copy_c_string(author), copy_c_string(kind)};
+    Delta *copy = checked_realloc(NULL, delta_count * sizeof(*copy));
+    if (delta_count)
+        memcpy(copy, deltas, delta_count * sizeof(*copy));
+    log_entries[log_count++] = (LogEntry){buffer_version, copy_c_string(author),
+                                          copy_c_string(kind), copy, delta_count,
+                                          current->length};
 }
 
 static s7_pointer core_error(s7_scheme *sc, const char *type, const char *message)
@@ -289,7 +306,8 @@ static int compare_edits(const void *left, const void *right)
     return 0;
 }
 
-static Edit *parse_edits(s7_scheme *sc, s7_pointer values, size_t *count_out)
+static Edit *parse_edits(s7_scheme *sc, s7_pointer values, size_t maximum_length,
+                         size_t *count_out)
 {
     if (!s7_is_list(sc, values)) {
         s7_wrong_type_arg_error(sc, "core-apply-transaction", 3, values, "a list");
@@ -318,7 +336,8 @@ static Edit *parse_edits(s7_scheme *sc, s7_pointer values, size_t *count_out)
         }
         s7_int start_number = s7_integer(start);
         s7_int end_number = s7_integer(end);
-        if (start_number < 0 || end_number < start_number || (size_t)end_number > current->length) {
+        if (start_number < 0 || end_number < start_number ||
+            (size_t)end_number > maximum_length) {
             free(edits);
             core_error(sc, "invalid-range", "edit byte range is outside the buffer");
             return NULL;
@@ -340,6 +359,14 @@ static Edit *parse_edits(s7_scheme *sc, s7_pointer values, size_t *count_out)
     }
     *count_out = count;
     return edits;
+}
+
+static Delta *deltas_from_edits(const Edit *edits, size_t count)
+{
+    Delta *deltas = checked_realloc(NULL, count * sizeof(*deltas));
+    for (size_t i = 0; i < count; ++i)
+        deltas[i] = (Delta){edits[i].start, edits[i].end, edits[i].length};
+    return deltas;
 }
 
 static Snapshot *apply_edits(Edit *edits, size_t count)
@@ -369,6 +396,25 @@ static Snapshot *apply_edits(Edit *edits, size_t count)
     return next;
 }
 
+static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
+                               size_t count)
+{
+    if (count == 0) {
+        free(edits);
+        return s7_make_integer(sc, buffer_version);
+    }
+    Delta *deltas = deltas_from_edits(edits, count);
+    Snapshot *next = apply_edits(edits, count);
+    free(edits);
+    stack_push(&undo_stack, &undo_count, &undo_capacity, current);
+    stack_clear(redo_stack, &redo_count);
+    current = next;
+    buffer_version++;
+    log_change(author, "edit", deltas, count);
+    free(deltas);
+    return s7_make_integer(sc, buffer_version);
+}
+
 static s7_pointer core_apply_transaction(s7_scheme *sc, s7_pointer args)
 {
     s7_pointer author = s7_car(args);
@@ -381,20 +427,88 @@ static s7_pointer core_apply_transaction(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "stale", "transaction base version does not match the current buffer");
 
     size_t count = 0;
-    Edit *edits = parse_edits(sc, s7_caddr(args), &count);
-    if (count == 0) {
-        free(edits);
-        return s7_make_integer(sc, buffer_version);
-    }
+    Edit *edits = parse_edits(sc, s7_caddr(args), current->length, &count);
+    return commit_edits(sc, s7_string(author), edits, count);
+}
 
-    Snapshot *next = apply_edits(edits, count);
-    free(edits);
-    stack_push(&undo_stack, &undo_count, &undo_capacity, current);
-    stack_clear(redo_stack, &redo_count);
-    current = next;
-    buffer_version++;
-    log_change(s7_string(author), "edit");
-    return s7_make_integer(sc, buffer_version);
+static bool delta_conflicts(const Delta *delta, size_t start, size_t end)
+{
+    if (start == end)
+        return delta->start < start && start < delta->old_end;
+    if (delta->start == delta->old_end)
+        return start < delta->start && delta->start < end;
+    return start < delta->old_end && delta->start < end;
+}
+
+static size_t forward_point(size_t point, bool after_insert,
+                            const Delta *deltas, size_t count)
+{
+    ptrdiff_t shift = 0;
+    for (size_t i = 0; i < count; ++i) {
+        size_t old_length = deltas[i].old_end - deltas[i].start;
+        if (point < deltas[i].start)
+            break;
+        if ((old_length == 0 &&
+             (point > deltas[i].start || (point == deltas[i].start && after_insert))) ||
+            (old_length != 0 && point >= deltas[i].old_end))
+            shift += (ptrdiff_t)deltas[i].new_length - (ptrdiff_t)old_length;
+    }
+    return (size_t)((ptrdiff_t)point + shift);
+}
+
+static bool length_at_version(s7_int version, size_t *length)
+{
+    if (version == 0) {
+        *length = initial_buffer_length;
+        return true;
+    }
+    for (size_t i = 0; i < log_count; ++i) {
+        if (log_entries[i].version == version) {
+            *length = log_entries[i].resulting_length;
+            return true;
+        }
+    }
+    return false;
+}
+
+static s7_pointer core_rebase_transaction(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer author = s7_car(args);
+    s7_pointer base_value = s7_cadr(args);
+    if (!s7_is_string(author))
+        return s7_wrong_type_arg_error(sc, "core-rebase-transaction", 1, author, "a string");
+    if (!s7_is_integer(base_value))
+        return s7_wrong_type_arg_error(sc, "core-rebase-transaction", 2, base_value,
+                                       "an integer");
+    s7_int base = s7_integer(base_value);
+    size_t base_length = 0;
+    if (base < 0 || base > buffer_version || !length_at_version(base, &base_length))
+        return core_error(sc, "stale", "transaction base version is unavailable");
+
+    size_t count = 0;
+    Edit *edits = parse_edits(sc, s7_caddr(args), base_length, &count);
+    for (size_t log_index = 0; log_index < log_count; ++log_index) {
+        LogEntry *entry = &log_entries[log_index];
+        if (entry->version <= base)
+            continue;
+        for (size_t edit_index = 0; edit_index < count; ++edit_index) {
+            for (size_t delta_index = 0; delta_index < entry->delta_count; ++delta_index) {
+                if (delta_conflicts(&entry->deltas[delta_index], edits[edit_index].start,
+                                    edits[edit_index].end)) {
+                    free(edits);
+                    return core_error(sc, "conflict",
+                                      "stale edit overlaps an intervening transaction");
+                }
+            }
+            bool point_edit = edits[edit_index].start == edits[edit_index].end;
+            edits[edit_index].start = forward_point(edits[edit_index].start, true,
+                                                    entry->deltas, entry->delta_count);
+            edits[edit_index].end = forward_point(edits[edit_index].end, point_edit,
+                                                  entry->deltas, entry->delta_count);
+        }
+    }
+    qsort(edits, count, sizeof(*edits), compare_edits);
+    return commit_edits(sc, s7_string(author), edits, count);
 }
 
 static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
@@ -405,9 +519,11 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
     if (!undo_count)
         return core_error(sc, "history-empty", "nothing to undo");
     stack_push(&redo_stack, &redo_count, &redo_capacity, current);
+    size_t old_length = current->length;
     current = undo_stack[--undo_count];
     buffer_version++;
-    log_change(s7_string(author), "undo");
+    Delta delta = {0, old_length, current->length};
+    log_change(s7_string(author), "undo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
 
@@ -419,9 +535,11 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
     if (!redo_count)
         return core_error(sc, "history-empty", "nothing to redo");
     stack_push(&undo_stack, &undo_count, &undo_capacity, current);
+    size_t old_length = current->length;
     current = redo_stack[--redo_count];
     buffer_version++;
-    log_change(s7_string(author), "redo");
+    Delta delta = {0, old_length, current->length};
+    log_change(s7_string(author), "redo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
 
@@ -472,6 +590,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return decoded (codepoint start-byte end-byte) records.");
     s7_define_function(sc, "core-apply-transaction", core_apply_transaction, 3, 0, false,
                        "Atomically apply (start end text) edits at an exact base version.");
+    s7_define_function(sc, "core-rebase-transaction", core_rebase_transaction, 3, 0, false,
+                       "Forward-map and atomically apply edits from an older version.");
     s7_define_function(sc, "core-undo", core_undo, 1, 0, false,
                        "Restore the previous immutable snapshot and advance the version.");
     s7_define_function(sc, "core-redo", core_redo, 1, 0, false,
@@ -496,13 +616,15 @@ static void cleanup(void)
     for (size_t i = 0; i < log_count; ++i) {
         free(log_entries[i].author);
         free(log_entries[i].kind);
+        free(log_entries[i].deltas);
     }
     free(log_entries);
 }
 
 static s7_scheme *load_image(const char *image, const char *initial_text)
 {
-    current = snapshot_new(initial_text, strlen(initial_text));
+    initial_buffer_length = strlen(initial_text);
+    current = snapshot_new(initial_text, initial_buffer_length);
     s7_scheme *sc = s7_init();
     define_primitives(sc);
     const char *slash = strrchr(image, '/');

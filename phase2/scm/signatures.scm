@@ -164,5 +164,9 @@
 (define-signature "selected-texts" "Return one string per selection." 'list-of-string #f 'read)
 (define-signature "set-selections" "Replace the selection list." 'list #f 'edit
   '(ranges list "List of (anchor cursor) byte offsets."))
+(define-signature "core-rebase-transaction"
+  "Forward-map non-conflicting stale byte edits and commit atomically." 'integer #f 'edit
+  '(author string "Authorship identity.") '(base integer "Version the edits were computed from.")
+  '(edits list "List of (start end replacement) edits."))
 (define-signature "select-next-word" "Select the next word at every cursor." 'list #f 'edit)
 (define-signature "core-stop" "Stop the session event loop." 'boolean #t 'trusted)

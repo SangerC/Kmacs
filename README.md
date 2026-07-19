@@ -27,8 +27,10 @@ keeps that Scheme image live across multiple identity-bound clients and exposes
 their presence to Scheme; server-assigned capability profiles confine each
 client in an injected Scheme world. Typed Scheme signatures generate runtime
 contracts, live documentation, and an authority-filtered agent tool schema from
-one declaration. A thin MCP stdio adapter serves and invokes that live schema
-without handwritten editor-tool glue. A first terminal viewer sends keys
+one declaration. Versioned transactions now reject stale writes or forward-map
+non-conflicting stale edits through the complete delta history. A thin MCP
+stdio adapter serves and invokes that live schema without handwritten
+editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state
 model, subscribing to server-pushed version events for external edits.
 [kakoune/](kakoune/)

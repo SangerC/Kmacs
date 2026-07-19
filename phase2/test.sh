@@ -66,6 +66,42 @@ assert_eq "empty transaction is a version-preserving no-op" '(0 "abc" 0 ())' \
         '(list (core-apply-transaction "agent" 0 (list))
                (core-buffer-text) (core-buffer-version) (core-transactions))')"
 
+assert_eq "stale disjoint edit rebases through multiple transactions" \
+    '("Xaaa BBB!" 3)' \
+    "$(run 'aaa bbb' \
+        '(begin
+           (core-apply-transaction "other" 0 (list (list 0 0 "X")))
+           (core-apply-transaction "other" 1 (list (list 8 8 "!")))
+           (core-rebase-transaction "agent" 0 (list (list 4 7 "BBB")))
+           (list (core-buffer-text) (core-buffer-version)))')"
+
+assert_eq "rebase rejects overlap without partial mutation" \
+    '("aaa CCC" 1 "rejected")' \
+    "$(run 'aaa bbb' \
+        '(begin
+           (core-apply-transaction "other" 0 (list (list 4 7 "CCC")))
+           (let ((result
+                   (catch #t
+                     (lambda ()
+                       (core-rebase-transaction "agent" 0
+                                                (list (list 0 3 "AAA")
+                                                      (list 4 7 "BBB")))
+                       "applied")
+                     (lambda error "rejected"))))
+             (list (core-buffer-text) (core-buffer-version) result)))')"
+
+assert_eq "insertion inside a stale target is a conflict" \
+    '("abXcdef" 1 "rejected")' \
+    "$(run abcdef \
+        '(begin
+           (core-apply-transaction "other" 0 (list (list 2 2 "X")))
+           (let ((result
+                   (catch #t
+                     (lambda () (core-rebase-transaction "agent" 0
+                                  (list (list 1 4 "BCD"))) "applied")
+                     (lambda error "rejected"))))
+             (list (core-buffer-text) (core-buffer-version) result)))')"
+
 assert_eq "undo and redo restore snapshots but advance versions" \
     '("aXc" 3 ((1 "agent" "edit") (2 "human" "undo") (3 "human" "redo")))' \
     "$(run abc \

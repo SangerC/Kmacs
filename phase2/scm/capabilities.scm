@@ -75,7 +75,8 @@
   "editor"
   '(core-buffer-text core-buffer-version core-buffer-slice
     core-buffer-codepoints core-current-client core-current-profile
-    core-apply-transaction core-undo core-redo core-transactions core-stop
+    core-apply-transaction core-rebase-transaction
+    core-undo core-redo core-transactions core-stop
     clients client-profile selections selection-ranges selected-texts
     set-selections replace-selections insert-text replace-selection
     yank-selections delete-selections paste-register undo redo
