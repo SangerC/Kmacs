@@ -22,6 +22,7 @@ test: $(BIN)
 	./test.sh
 	./mcp-test.sh
 	./viewer-test.sh
+	./async-test.sh
 
 clean:
 	rm -rf bin

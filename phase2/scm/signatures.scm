@@ -183,3 +183,7 @@
   '(edits list "List of (start end replacement) edits."))
 (define-signature "select-next-word" "Select the next word at every cursor." 'list #f 'edit)
 (define-signature "core-stop" "Stop the session event loop." 'boolean #t 'trusted)
+(define-signature "spawn-job" "Spawn a shell command on the native event loop." 'integer #t 'trusted
+  '(command string "Shell command to run asynchronously."))
+(define-signature "job-state" "Return accumulated output, completion, and exit status." 'list #t 'trusted
+  '(id integer "Asynchronous job identifier."))

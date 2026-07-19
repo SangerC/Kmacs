@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "s7.h"
@@ -107,6 +109,16 @@ static bool capability_map_active;
 static size_t rope_nodes_live;
 static size_t rope_leaves_live;
 static size_t rope_leaf_bytes_live;
+
+#define MAX_JOBS 32
+typedef struct {
+    int fd;
+    pid_t pid;
+    s7_int id;
+    bool output_closed;
+} AsyncJob;
+static AsyncJob jobs[MAX_JOBS];
+static s7_int next_job_id = 1;
 
 static void *checked_realloc(void *ptr, size_t size)
 {
@@ -958,6 +970,55 @@ static s7_pointer core_current_profile(s7_scheme *sc, s7_pointer args)
     return current_client_profile ? s7_make_string(sc, current_client_profile) : s7_f(sc);
 }
 
+static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,
+                       bool done, int status)
+{
+    s7_pointer procedure = s7_name_to_value(sc, "job-output");
+    if (procedure != s7_undefined(sc) && s7_is_procedure(procedure))
+        s7_call(sc, procedure,
+                s7_list(sc, 4, s7_make_integer(sc, id),
+                        s7_make_string_with_length(sc, bytes, (s7_int)length),
+                        s7_make_boolean(sc, done),
+                        done ? s7_make_integer(sc, status) : s7_f(sc)));
+}
+
+static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer command = s7_car(args);
+    if (!s7_is_string(command))
+        return s7_wrong_type_arg_error(sc, "core-spawn-job", 1, command, "a string");
+    size_t slot = 0;
+    while (slot < MAX_JOBS && jobs[slot].pid > 0)
+        ++slot;
+    if (slot == MAX_JOBS)
+        return core_error(sc, "job-limit", "too many asynchronous jobs");
+    int descriptors[2];
+    if (pipe(descriptors) < 0)
+        return core_error(sc, "process-error", strerror(errno));
+    pid_t pid = fork();
+    if (pid < 0) {
+        int saved = errno;
+        close(descriptors[0]);
+        close(descriptors[1]);
+        return core_error(sc, "process-error", strerror(saved));
+    }
+    if (pid == 0) {
+        close(descriptors[0]);
+        dup2(descriptors[1], STDOUT_FILENO);
+        dup2(descriptors[1], STDERR_FILENO);
+        close(descriptors[1]);
+        execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
+        _exit(127);
+    }
+    close(descriptors[1]);
+    int flags = fcntl(descriptors[0], F_GETFL, 0);
+    if (flags >= 0)
+        (void)fcntl(descriptors[0], F_SETFL, flags | O_NONBLOCK);
+    s7_int id = next_job_id++;
+    jobs[slot] = (AsyncJob){descriptors[0], pid, id, false};
+    return s7_make_integer(sc, id);
+}
+
 static void define_primitives(s7_scheme *sc)
 {
     s7_define_function(sc, "core-buffer-text", core_buffer_text, 0, 0, false,
@@ -1004,6 +1065,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return the identity bound to the request currently being evaluated.");
     s7_define_function(sc, "core-current-profile", core_current_profile, 0, 0, false,
                        "Return the server-assigned capability profile for the current request.");
+    s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
+                       "Spawn a shell job whose output is delivered on the server event loop.");
 }
 
 static void cleanup(void)
@@ -1305,6 +1368,58 @@ static int create_listener(const char *socket_path)
     return fd;
 }
 
+static void read_job_output(AsyncJob *job, s7_scheme *sc)
+{
+    char chunk[4096];
+    while (!job->output_closed) {
+        ssize_t count = read(job->fd, chunk, sizeof(chunk));
+        if (count > 0) {
+            notify_job(sc, job->id, chunk, (size_t)count, false, 0);
+            continue;
+        }
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            break;
+        close(job->fd);
+        job->fd = -1;
+        job->output_closed = true;
+    }
+}
+
+static void reap_jobs(s7_scheme *sc)
+{
+    for (size_t i = 0; i < MAX_JOBS; ++i) {
+        if (jobs[i].pid <= 0)
+            continue;
+        int wait_status = 0;
+        pid_t result = waitpid(jobs[i].pid, &wait_status, WNOHANG);
+        if (result <= 0)
+            continue;
+        if (!jobs[i].output_closed)
+            read_job_output(&jobs[i], sc);
+        int status = WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) :
+                     WIFSIGNALED(wait_status) ? 128 + WTERMSIG(wait_status) : 1;
+        notify_job(sc, jobs[i].id, "", 0, true, status);
+        jobs[i] = (AsyncJob){.fd = -1};
+    }
+}
+
+static void stop_jobs(void)
+{
+    for (size_t i = 0; i < MAX_JOBS; ++i)
+        if (jobs[i].pid > 0)
+            kill(jobs[i].pid, SIGTERM);
+    for (size_t i = 0; i < MAX_JOBS; ++i) {
+        if (jobs[i].pid <= 0)
+            continue;
+        if (jobs[i].fd >= 0)
+            close(jobs[i].fd);
+        (void)waitpid(jobs[i].pid, NULL, 0);
+        jobs[i] = (AsyncJob){.fd = -1};
+    }
+}
+
 static int run_server(const char *image, const char *initial_text, const char *socket_path,
                       const char *capability_map)
 {
@@ -1329,11 +1444,15 @@ static int run_server(const char *image, const char *initial_text, const char *s
         clients[i] = (SessionClient){.fd = -1};
 
     while (server_running) {
-        struct pollfd descriptors[MAX_CLIENTS + 1];
+        struct pollfd descriptors[MAX_CLIENTS + MAX_JOBS + 1];
         descriptors[0] = (struct pollfd){.fd = listener, .events = POLLIN};
         for (size_t i = 0; i < MAX_CLIENTS; ++i)
             descriptors[i + 1] = (struct pollfd){.fd = clients[i].fd, .events = POLLIN};
-        int ready = poll(descriptors, MAX_CLIENTS + 1, -1);
+        for (size_t i = 0; i < MAX_JOBS; ++i)
+            descriptors[MAX_CLIENTS + 1 + i] =
+                (struct pollfd){.fd = (jobs[i].pid > 0 && !jobs[i].output_closed) ? jobs[i].fd : -1,
+                                .events = POLLIN};
+        int ready = poll(descriptors, MAX_CLIENTS + MAX_JOBS + 1, 50);
         if (ready < 0) {
             if (errno == EINTR)
                 continue;
@@ -1352,6 +1471,12 @@ static int run_server(const char *image, const char *initial_text, const char *s
                     clients[slot] = (SessionClient){.fd = client_fd};
             }
         }
+        for (size_t i = 0; i < MAX_JOBS; ++i) {
+            short events = descriptors[MAX_CLIENTS + 1 + i].revents;
+            if (jobs[i].pid > 0 && (events & (POLLIN | POLLHUP | POLLERR)))
+                read_job_output(&jobs[i], sc);
+        }
+        reap_jobs(sc);
         for (size_t i = 0; i < MAX_CLIENTS && server_running; ++i) {
             if (clients[i].fd < 0)
                 continue;
@@ -1397,6 +1522,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
             close_client(&clients[i], sc);
     close(listener);
     unlink(socket_path);
+    stop_jobs();
     cleanup();
     s7_free(sc);
     cleanup_capability_map();

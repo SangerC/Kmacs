@@ -37,6 +37,8 @@ stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state
 model, subscribing to server-pushed version events for external edits.
+Subprocess output now runs through that same nonblocking event loop into
+Scheme-owned job state and hooks, with process creation kept trusted-only.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

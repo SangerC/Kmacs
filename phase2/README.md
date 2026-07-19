@@ -39,10 +39,13 @@ it there.
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection over named shared buffers and per-client
    views.
-4. **Viewer (in progress):** terminal input, Scheme-rendered state, selection
-   painting, server-pushed external-edit redraw, and full redraw are present;
-   incremental grid damage remains.
-5. **Migration:** move Phase 1's stock Scheme extensions across, extending
+4. **Viewer (done, first form):** terminal input, Scheme-rendered state,
+   selection painting, pushed external-edit updates, and row-level terminal
+   damage are present.
+5. **Async core (done, first form):** subprocess output joins the native event
+   loop, with ordered Scheme delivery and completion status while clients stay
+   responsive.
+6. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
 
 ## Scheme editor image
@@ -58,6 +61,7 @@ relocatable bootstrap for modules in `scm/`:
 - `movement.scm` owns character, line, and word movement over decoded Unicode
   records, including oriented extension selections;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
+- `jobs.scm` owns asynchronous job state and output hooks;
 - `capabilities.scm` builds injected worlds for server-bound profiles;
 - `signatures.scm` is the single registry for contracts, docs, and tool schemas.
 
@@ -71,13 +75,12 @@ native command. Character motion preserves UTF-8 byte boundaries and selection
 orientation; decoding is a narrow native storage service, while Scheme decides
 line, word, movement, and extension policy.
 
-This is not yet an interactive terminal editor. The batch host is retained as
-a deterministic image harness while command semantics grow. Character, line,
-and next-word motion plus operator composition are now present, and the session
-event loop keeps the image live across identity-bound clients. Next comes
-richer server supervision and incremental rendering; the persistent rope can
-replace snapshot copying behind the already-tested transaction API when
-workload demands it.
+The terminal viewer is interactive; the batch host remains as a deterministic
+image harness. Character, line, and next-word motion plus operator composition
+are present, and the session event loop keeps the image live across
+identity-bound clients. Persistent ropes now structurally share snapshots,
+and the viewer emits row damage instead of clearing the terminal after its
+first frame. Migration now grows Scheme policy on top of these mechanisms.
 
 ## Session protocol
 
@@ -111,6 +114,23 @@ An identified client may opt into `WATCH <byte-length>\nversion`. After a
 transaction advances the buffer version, the event loop broadcasts
 `EVENT <byte-length>\n<version>` to every subscriber. Events are opt-in, so MCP
 and simple request/response clients never receive unsolicited frames.
+
+## Asynchronous jobs
+
+`spawn-job` starts `/bin/sh -c` with stdout and stderr merged into a nonblocking
+pipe. The pipe is polled beside session sockets in the one native event loop;
+there is no worker loop and no synchronous wait on the request path. Native
+code delivers byte chunks and final status to Scheme's `job-output`, where
+`jobs.scm` accumulates ordered output and runs the late-bound `job-output` hook.
+`job-state` returns `(output done? status)`.
+
+Process creation is native resource authority and remains trusted-only. Both
+signed procedures are Tier A, so they are absent from MCP tool schemas, and
+the capability complement sweep denies them to readonly and editor profiles.
+The async test starts a command that outputs, sleeps, and outputs again; a
+second client evaluates `42` before completion, then the test observes the
+ordered `firstsecond` result and exit status zero. The confinement test proves
+a readonly attempt cannot spawn a filesystem side effect.
 
 This is a local transport bootstrap, not the final remote protocol. Capability
 confinement is present, but OS peer authentication and encrypted remote

@@ -9,6 +9,7 @@
 (kmacs-load "editing")
 (kmacs-load "movement")
 (kmacs-load "stock")
+(kmacs-load "jobs")
 (kmacs-load "capabilities")
 (kmacs-load "signatures")
 (kmacs-load "view")

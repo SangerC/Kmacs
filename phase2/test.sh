@@ -418,6 +418,11 @@ assert "open_file" not in readonly_names
 reader.sendall(frame("EVAL", '(open-file "/tmp/denied")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
+denied_job_side_effect = denied_side_effect + "-job"
+reader.sendall(frame("EVAL", f'(spawn-job "touch {denied_job_side_effect}")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+assert not os.path.exists(denied_job_side_effect)
 reader.sendall(frame("EVAL", '(core-apply-transaction "reader" 0 '
                               '(list (list 0 1 "X")))'))
 kind, error = receive_frame(reader)
