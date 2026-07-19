@@ -29,15 +29,16 @@ client in an injected Scheme world. Typed Scheme signatures generate runtime
 contracts, live documentation, and an authority-filtered agent tool schema from
 one declaration. Versioned transactions now reject stale writes or forward-map
 non-conflicting stale edits through the complete delta history; immutable rope
-snapshots structurally share unchanged text across edits and undo. Named
+snapshots structurally share unchanged text across edits and undo. That history
+now exposes exact replacement bytes to incremental LSP, journal, syntax, and
+replication consumers. Named
 buffers carry independent histories while connections retain per-buffer views
 and selections. File paths now open as shared named buffers, with native dirty
 tracking and atomic saves exposed only to editor-capability clients. Named
 buffers can also fork an immutable rope root in O(1), providing the
 copy-on-write branch mechanism for Scheme-owned proposal workflows. Readonly
 agents can create or withdraw inert branches; accepting one requires editor
-authority and conflict-aware rebasing onto its source.
-A thin MCP
+authority and conflict-aware rebasing onto its source. A thin MCP
 stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state

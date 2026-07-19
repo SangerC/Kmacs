@@ -214,6 +214,27 @@ assert_eq "undo and redo restore snapshots but advance versions" \
                 (redo "human")
                 (list (core-buffer-text) (core-buffer-version) (core-transactions)))')"
 
+assert_eq "change stream retains exact replacement bytes in commit order" \
+    '((1 "agent" "edit" ((0 1 "X") (3 5 "YY"))) (2 "human" "undo" ((0 6 "abcdef"))) (3 "human" "redo" ((0 6 "XbcYYf"))))' \
+    "$(run abcdef \
+        '(begin
+           (core-apply-transaction "agent" 0
+                                   (list (list 0 1 "X") (list 3 5 "YY")))
+           (undo "human")
+           (redo "human")
+           (core-changes-since 0))')"
+
+assert_eq "changes-since is exclusive and scoped to the current buffer" \
+    '(((2 "human" "undo" ((0 3 "abc")))) ())' \
+    "$(run abc \
+        '(begin
+           (core-apply-transaction "agent" 0 (list (list 1 2 "X")))
+           (undo "human")
+           (core-buffer-create "quiet" "untouched")
+           (let ((scratch-tail (core-changes-since 1)))
+             (switch-buffer "quiet")
+             (list scratch-tail (core-changes-since 0))))')"
+
 assert_eq "new edit clears redo history" '("Ybc" 3 "rejected")' \
     "$(run abc \
         '(begin (core-apply-transaction "agent" 0 (list (list 1 2 "X")))
@@ -485,10 +506,13 @@ reader.sendall(frame("EVAL", '(tool-schemas)'))
 readonly_schemas = json.loads(ast.literal_eval(receive(reader)))
 readonly_names = {schema["name"] for schema in readonly_schemas}
 assert "core_buffer_text" in readonly_names
+assert "core_changes_since" in readonly_names
 assert "set_selections" not in readonly_names
 assert "open_file" not in readonly_names
 assert "propose_edits" in readonly_names
 assert "accept_proposal" not in readonly_names
+reader.sendall(frame("EVAL", '(invoke-tool "core_changes_since" (list 0))'))
+assert receive(reader) == '()'
 reader.sendall(frame("EVAL", '(propose-edits "readonly-preview" "reader" '
                               '(list (list 0 1 "R")))'))
 assert receive(reader) == '"readonly-preview"'

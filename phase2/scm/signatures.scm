@@ -170,6 +170,9 @@
   '(name string "Unique name for the independent fork."))
 (define-signature "core-storage-stats"
   "Return live rope nodes, leaves, leaf bytes, and retained snapshots." 'list #f 'read)
+(define-signature "core-changes-since"
+  "Return (version author kind edits) transactions after a buffer version." 'list #f 'read
+  '(version integer "Exclusive starting buffer version."))
 (define-signature "core-buffer-slice" "Return a half-open byte range." 'string #f 'read
   '(start integer "Start byte offset.") '(end integer "Exclusive end byte offset."))
 (define-signature "core-current-client" "Return the bound request identity." 'string #f 'read)

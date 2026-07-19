@@ -35,7 +35,8 @@ it there.
 2. **Editing kernel (done, first form):** selections, atomic transactions,
    undo/redo, authorship, exact-version rejection, and conflict-detecting stale
    rebase run over persistent rope snapshots; named forks and inert proposal
-   branches use O(1) copy-on-write roots.
+   branches use O(1) copy-on-write roots, and history exposes replacement bytes
+   for incremental consumers.
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection over named shared buffers and per-client
@@ -361,6 +362,21 @@ stays after it. Undo and redo record conservative whole-buffer deltas, making
 rebases across history restoration conflict rather than guess. The rebase
 primitive is signed as edit authority and therefore projects to editor agents
 but not readonly clients.
+
+### Content-bearing change stream
+
+Each logged delta owns its exact replacement bytes in addition to the old byte
+range. `core-changes-since` returns chronological
+`(version author kind edits)` entries after an exclusive version, where every
+edit is `(start old-end replacement)`. The stream is local to the requesting
+client's current buffer. Undo and redo appear as conservative whole-buffer
+replacements, so replay never has to infer snapshot contents.
+
+This is the shared incremental substrate for LSP `didChange`, crash journals,
+syntax updates, and remote replication. It is signed as read authority and is
+available to readonly clients and MCP consumers. Tests verify exact bytes for
+multi-edit, undo, and redo commits; exclusive version filtering; buffer
+isolation; and readonly tool invocation.
 
 ```sh
 make phase2-test

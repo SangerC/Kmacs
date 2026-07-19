@@ -44,6 +44,7 @@ typedef struct {
     size_t start;
     size_t old_end;
     size_t new_length;
+    char *text;
 } Delta;
 
 typedef struct {
@@ -404,6 +405,8 @@ static void destroy_buffer(EditorBuffer *buffer)
     for (size_t i = 0; i < buffer->history_length; ++i) {
         free(buffer->history[i].author);
         free(buffer->history[i].kind);
+        for (size_t delta = 0; delta < buffer->history[i].delta_count; ++delta)
+            free(buffer->history[i].deltas[delta].text);
         free(buffer->history[i].deltas);
     }
     free(buffer->history);
@@ -444,8 +447,13 @@ static void log_change(const char *author, const char *kind,
         log_entries = checked_realloc(log_entries, log_capacity * sizeof(*log_entries));
     }
     Delta *copy = checked_realloc(NULL, delta_count * sizeof(*copy));
-    if (delta_count)
-        memcpy(copy, deltas, delta_count * sizeof(*copy));
+    for (size_t i = 0; i < delta_count; ++i) {
+        copy[i] = deltas[i];
+        copy[i].text = checked_realloc(NULL, deltas[i].new_length + 1);
+        if (deltas[i].new_length)
+            memcpy(copy[i].text, deltas[i].text, deltas[i].new_length);
+        copy[i].text[deltas[i].new_length] = '\0';
+    }
     log_entries[log_count++] = (LogEntry){buffer_version, copy_c_string(author),
                                           copy_c_string(kind), copy, delta_count,
                                           current->length};
@@ -809,9 +817,21 @@ static Edit *parse_edits(s7_scheme *sc, s7_pointer values, size_t maximum_length
 static Delta *deltas_from_edits(const Edit *edits, size_t count)
 {
     Delta *deltas = checked_realloc(NULL, count * sizeof(*deltas));
-    for (size_t i = 0; i < count; ++i)
-        deltas[i] = (Delta){edits[i].start, edits[i].end, edits[i].length};
+    for (size_t i = 0; i < count; ++i) {
+        char *text = checked_realloc(NULL, edits[i].length + 1);
+        if (edits[i].length)
+            memcpy(text, edits[i].text, edits[i].length);
+        text[edits[i].length] = '\0';
+        deltas[i] = (Delta){edits[i].start, edits[i].end, edits[i].length, text};
+    }
     return deltas;
+}
+
+static void free_deltas(Delta *deltas, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+        free(deltas[i].text);
+    free(deltas);
 }
 
 static Snapshot *apply_edits(Edit *edits, size_t count)
@@ -859,7 +879,7 @@ static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
     last_changed_buffer = active_buffer;
     session_change_serial++;
     log_change(author, "edit", deltas, count);
-    free(deltas);
+    free_deltas(deltas, count);
     return s7_make_integer(sc, buffer_version);
 }
 
@@ -973,7 +993,7 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
     active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
-    Delta delta = {0, old_length, current->length};
+    Delta delta = {0, old_length, current->length, (char *)snapshot_text(current)};
     log_change(s7_string(author), "undo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
@@ -992,7 +1012,7 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
     active_buffer->modified = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
-    Delta delta = {0, old_length, current->length};
+    Delta delta = {0, old_length, current->length, (char *)snapshot_text(current)};
     log_change(s7_string(author), "redo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
@@ -1006,6 +1026,40 @@ static s7_pointer core_transactions(s7_scheme *sc, s7_pointer args)
         result = s7_cons(sc,
                          s7_list(sc, 3, s7_make_integer(sc, entry->version),
                                  s7_make_string(sc, entry->author), s7_make_string(sc, entry->kind)),
+                         result);
+    }
+    return result;
+}
+
+static s7_pointer core_changes_since(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer version_value = s7_car(args);
+    if (!s7_is_integer(version_value))
+        return s7_wrong_type_arg_error(sc, "core-changes-since", 1, version_value,
+                                       "an integer");
+    s7_int version = s7_integer(version_value);
+    if (version < 0 || version > buffer_version)
+        return core_error(sc, "invalid-version", "version is outside this buffer's history");
+    s7_pointer result = s7_nil(sc);
+    for (size_t i = log_count; i > 0; --i) {
+        LogEntry *entry = &log_entries[i - 1];
+        if (entry->version <= version)
+            continue;
+        s7_pointer changes = s7_nil(sc);
+        for (size_t delta = entry->delta_count; delta > 0; --delta) {
+            Delta *change = &entry->deltas[delta - 1];
+            changes = s7_cons(
+                sc,
+                s7_list(sc, 3, s7_make_integer(sc, (s7_int)change->start),
+                        s7_make_integer(sc, (s7_int)change->old_end),
+                        s7_make_string_with_length(sc, change->text,
+                                                   (s7_int)change->new_length)),
+                changes);
+        }
+        result = s7_cons(sc,
+                         s7_list(sc, 4, s7_make_integer(sc, entry->version),
+                                 s7_make_string(sc, entry->author),
+                                 s7_make_string(sc, entry->kind), changes),
                          result);
     }
     return result;
@@ -1123,6 +1177,8 @@ static void define_primitives(s7_scheme *sc)
                        "Restore the next immutable snapshot and advance the version.");
     s7_define_function(sc, "core-transactions", core_transactions, 0, 0, false,
                        "Return (version author kind) entries in commit order.");
+    s7_define_function(sc, "core-changes-since", core_changes_since, 1, 0, false,
+                       "Return content-bearing transactions after a buffer version.");
     s7_define_function(sc, "core-stop", core_stop, 0, 0, false,
                        "Request a clean stop of the current session event loop.");
     s7_define_function(sc, "core-current-client", core_current_client, 0, 0, false,
