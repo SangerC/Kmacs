@@ -45,7 +45,9 @@ through the same Scheme command path and paints a signed, viewer-neutral state
 model, subscribing to server-pushed version events for external edits.
 Subprocess output now runs through that same nonblocking event loop into
 Scheme-owned job state, hooks, and line-stream continuations, with process
-creation kept trusted-only and callback failures contained.
+creation kept trusted-only and callback failures contained. A Scheme
+`spawn-buffer-job` policy turns streams into ordinary append-only buffers whose
+process-authored transactions wake viewers and feed the same change history.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

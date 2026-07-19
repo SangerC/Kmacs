@@ -45,8 +45,8 @@ it there.
    selection painting, pushed external-edit updates, and row-level terminal
    damage are present.
 5. **Async core (done, first form):** subprocess output joins the native event
-   loop, with ordered Scheme delivery and completion status while clients stay
-   responsive.
+   loop, with ordered Scheme delivery, line continuations, append-only output
+   buffers, and completion status while clients stay responsive.
 6. **Migration:** move Phase 1's stock Scheme extensions across, extending
    the native boundary only when a measured constraint demands it.
 
@@ -135,6 +135,18 @@ contained and surfaced as editor messages rather than unwinding through the C
 event loop. Chunk framing and continuation policy therefore remain outside the
 native process mechanism.
 
+`spawn-buffer-job` is the first comint-style consumer. It creates a named
+append-only buffer and uses the line continuation to commit each output record
+as a normal transaction authored by `process`. Consequently output participates
+in immutable history, the content-bearing change stream, per-buffer versioning,
+and viewer updates without a process-specific display path.
+
+The event loop checks its transaction serial around job output and completion
+callbacks as well as client evaluations. If Scheme callbacks edit a buffer,
+subscribed clients viewing that buffer receive a version event. Several commits
+from one native chunk may coalesce into the latest version notification; the
+change stream contains every transaction, so consumers lose no edits.
+
 Process creation is native resource authority and remains trusted-only. Both
 signed procedures are Tier A, so they are absent from MCP tool schemas, and
 the capability complement sweep denies them to readonly and editor profiles.
@@ -144,7 +156,9 @@ ordered result and exit status zero. It deliberately divides `partial` across
 two native reads, verifies `first`, `partial`, and the unterminated `last` are
 delivered exactly once, then proves a failing line handler is contained and a
 later client still receives a response. The confinement test proves a readonly
-attempt cannot spawn a filesystem side effect.
+attempt cannot spawn a filesystem side effect. A persistent watcher then sees
+two process-authored versions arrive in an output buffer and verifies both the
+final text and exact incremental deltas.
 
 This is a local transport bootstrap, not the final remote protocol. Capability
 confinement is present, but OS peer authentication and encrypted remote

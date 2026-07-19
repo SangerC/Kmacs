@@ -195,6 +195,9 @@
 (define-signature "spawn-line-job" "Stream complete output lines to a Scheme procedure." 'integer #t 'trusted
   '(command string "Shell command to run asynchronously.")
   '(handler any "Procedure called once per complete or final partial line."))
+(define-signature "spawn-buffer-job" "Stream process output into a new append-only buffer." 'integer #t 'trusted
+  '(name string "Unique name for the output buffer.")
+  '(command string "Shell command to run asynchronously."))
 (define-signature "proposal-names" "Return pending proposal branch names." 'list-of-string #f 'read)
 (define-signature "proposal" "Return source, base version, author, and edits for a proposal." 'any #f 'read
   '(name string "Proposal branch name."))

@@ -67,6 +67,63 @@ done
 test "$failure_state" = '(#t ("job line handler error"))'
 test "$(./kmacs-client.py --client still-responsive "$socket_path" '(+ 1 2)')" = 3
 
+./kmacs-client.py --client buffer-runner "$socket_path" \
+    '(spawn-buffer-job "build-output"
+       "sleep 0.15; printf '\''alpha\\n'\''; sleep 0.15; printf beta")' >/dev/null
+
+python3 - "$socket_path" <<'PY'
+import socket
+import sys
+
+path = sys.argv[1]
+client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+client.connect(path)
+
+def frame(kind, payload):
+    data = payload.encode()
+    return f"{kind} {len(data)}\n".encode() + data
+
+def receive():
+    header = bytearray()
+    while not header.endswith(b"\n"):
+        header.extend(client.recv(1))
+    kind, length = header[:-1].decode().split(" ", 1)
+    payload = bytearray()
+    while len(payload) < int(length):
+        payload.extend(client.recv(int(length) - len(payload)))
+    return kind, payload.decode()
+
+def request(kind, payload):
+    client.sendall(frame(kind, payload))
+    while True:
+        response, value = receive()
+        if response == "EVENT":
+            continue
+        assert response == "OK", (response, value)
+        return value
+
+assert request("HELLO", "build-watcher") == "#t"
+assert request("EVAL", '(switch-buffer "build-output")') == '"build-output"'
+assert request("WATCH", "version") == "#t"
+
+response, version = receive()
+assert response == "EVENT" and version == "1", (response, version)
+response, version = receive()
+assert response == "EVENT" and version == "2", (response, version)
+final = request("EVAL", '''
+  (let* ((changes (core-changes-since 0))
+         (first (car changes)) (second (cadr changes))
+         (first-edit (car (cadddr first))) (second-edit (car (cadddr second))))
+    (list (string=? (core-buffer-text) "alpha\\nbeta\\n")
+          (= (length changes) 2)
+          (= (car first) 1) (= (car second) 2)
+          (= (car first-edit) 0) (= (car second-edit) 6)
+          (string=? (caddr first-edit) "alpha\\n")
+          (string=? (caddr second-edit) "beta\\n")))''')
+assert final == '(#t #t #t #t #t #t #t #t)', final
+client.close()
+PY
+
 ./kmacs-client.py --client stopper "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"
 server_pid=

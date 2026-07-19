@@ -1470,6 +1470,19 @@ static void close_client(SessionClient *client, s7_scheme *sc)
     *client = (SessionClient){.fd = -1};
 }
 
+static void broadcast_version_events(SessionClient clients[MAX_CLIENTS],
+                                     EditorBuffer *buffer, s7_scheme *sc)
+{
+    if (!buffer)
+        return;
+    for (size_t watcher = 0; watcher < MAX_CLIENTS; ++watcher) {
+        if (clients[watcher].fd >= 0 && clients[watcher].watching &&
+            clients[watcher].buffer == buffer &&
+            !send_version_event(&clients[watcher], buffer))
+            close_client(&clients[watcher], sc);
+    }
+}
+
 static int create_listener(const char *socket_path)
 {
     if (strlen(socket_path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
@@ -1597,10 +1610,17 @@ static int run_server(const char *image, const char *initial_text, const char *s
         }
         for (size_t i = 0; i < MAX_JOBS; ++i) {
             short events = descriptors[MAX_CLIENTS + 1 + i].revents;
-            if (jobs[i].pid > 0 && (events & (POLLIN | POLLHUP | POLLERR)))
+            if (jobs[i].pid > 0 && (events & (POLLIN | POLLHUP | POLLERR))) {
+                size_t serial_before = session_change_serial;
                 read_job_output(&jobs[i], sc);
+                if (session_change_serial != serial_before)
+                    broadcast_version_events(clients, last_changed_buffer, sc);
+            }
         }
+        size_t serial_before_reap = session_change_serial;
         reap_jobs(sc);
+        if (session_change_serial != serial_before_reap)
+            broadcast_version_events(clients, last_changed_buffer, sc);
         for (size_t i = 0; i < MAX_CLIENTS && server_running; ++i) {
             if (clients[i].fd < 0)
                 continue;
@@ -1630,14 +1650,8 @@ static int run_server(const char *image, const char *initial_text, const char *s
             size_t serial_before = session_change_serial;
             if (!process_client(&clients[i], sc))
                 close_client(&clients[i], sc);
-            if (session_change_serial != serial_before && last_changed_buffer) {
-                for (size_t watcher = 0; watcher < MAX_CLIENTS; ++watcher) {
-                    if (clients[watcher].fd >= 0 && clients[watcher].watching &&
-                        clients[watcher].buffer == last_changed_buffer &&
-                        !send_version_event(&clients[watcher], last_changed_buffer))
-                        close_client(&clients[watcher], sc);
-                }
-            }
+            if (session_change_serial != serial_before)
+                broadcast_version_events(clients, last_changed_buffer, sc);
         }
     }
 

@@ -47,6 +47,25 @@
     (set! *line-jobs* (put-entry id (list handler "") *line-jobs*))
     id))
 
+(define (append-job-buffer-line name line)
+  (let ((previous (core-buffer-name)))
+    (core-buffer-switch name)
+    (let* ((end (core-byte-length (core-buffer-text)))
+           (outcome
+             (catch #t
+               (lambda ()
+                 (core-apply-transaction "process" (core-buffer-version)
+                                         (list (list end end (string-append line "\n"))))
+                 (list #t))
+               (lambda failure (list #f failure)))))
+      (core-buffer-switch previous)
+      (unless (car outcome) (apply error (cadr outcome))))))
+
+(define (spawn-buffer-job name command)
+  (let ((key (canonical-name name)))
+    (core-buffer-create key "")
+    (spawn-line-job command (lambda (line) (append-job-buffer-line key line)))))
+
 (define (job-output id chunk done status)
   (let* ((state (or (get-entry id *jobs*) (list "" #f #f)))
          (next (list (string-append (car state) chunk) done status)))
