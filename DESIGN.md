@@ -1381,10 +1381,23 @@ author` lets a writer name itself: the next external reload of that file is
 logged as **"disk/<agent>"** instead of anonymous "disk" (one-shot; an
 unused tag simply expires). So when an agent writes a file the editor has
 open, the transaction log shows *which* agent's disk write it was — the
-§9.3 "disk/agent-X" promise. The last open §9.3 piece is reload-as-rebase:
-merging an external change against the buffer's unsaved edits instead of the
-"file changed on disk — reload?" modal; the attribution and rebase (§8.1)
-substrates it needs are both in place.
+§9.3 "disk/agent-X" promise.
+
+*Also delivered: reload-as-rebase — the modal dies.* When a file changes on
+disk while the buffer has unsaved edits, `kak-reload-merge` (scm/merge.scm)
+does a **3-way merge** instead of the "reload and lose your work / keep yours
+and ignore disk" prompt: base `S` (last-saved content, snapshotted on
+open/save/reload), current buffer `C`, disk `D`. `diff3(S, C, D)` auto-merges
+disjoint changes, collapses identical ones, and reports a **conflict** — the
+buffer left untouched, no data loss — only where both sides changed the same
+region differently. The diff *mechanism* is kakoune's own tested Myers diff
+exposed as `kak-line-diff`; the diff3 *policy* is scheme (§8.4); the merged
+result lands via `kak-set-buffer-text` as one authored, journaled transaction.
+Verified (phase1 test 37): a disjoint disk change + local edit merge with both
+preserved; a same-region divergent change is flagged and the buffer is
+untouched; a change with no local edits reloads wholesale. This closes §9.3:
+external changes are attributable *and* mergeable, exactly as the section
+promised, "the modal dies" made literal.
 
 ### 9.4 Workspace providers, not workspace management
 

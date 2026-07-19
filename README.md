@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts 106 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 112 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -45,11 +45,12 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   injected world (safe base + granted primitives; everything else denied by an
   allowlist sweep that closes the confused-deputy escape). Profiles bind to
   client identity, so an agent connection is confined without its cooperation.
-- **Eleven stock extensions**, autoloaded from [kakoune/scm/](kakoune/scm/) and
+- **Twelve stock extensions**, autoloaded from [kakoune/scm/](kakoune/scm/) and
   written entirely in the extension language: interactive Magit-class
   `git-status`, menu pickers, cross-session shared registers, workspace
   resolution + switcher, the agent roster, crash-recovery commands, the LSP
-  client, proposal states, and tree-sitter objects + highlighting.
+  client, proposal states, 3-way reload-merge, and tree-sitter objects +
+  highlighting.
 
 ### AI as a first-class client (DESIGN §4)
 
@@ -75,7 +76,9 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   native change stream, no per-keystroke hook) and external file changes are
   attributed to author **"disk"** (§9.3) — so it doubles as a gapless
   `didChange` stream, and `kak-author-stats` reads it as per-agent blame that
-  the roster surfaces as live "who's working" presence.
+  the roster surfaces as live "who's working" presence. When disk and buffer
+  both changed, a **3-way merge** rebases your unsaved edits onto the external
+  change instead of a reload prompt — the "file changed on disk" modal dies.
 - **Proposal states — "agent proposes, human accepts"** (§4.4). A proposal
   is a not-yet-applied authored edit: it renders as **ghost text** in the
   display pipeline (verified drawn on screen while absent from the buffer)

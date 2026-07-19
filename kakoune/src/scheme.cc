@@ -10,6 +10,7 @@
 #include "exception.hh"
 #include "face_registry.hh"
 #include "file.hh"
+#include "diff.hh"
 #include "highlighter.hh"
 #include "remote.hh"
 #include "option_manager.hh"
@@ -275,6 +276,31 @@ s7_int commit_tx_edits(Context& context, Vector<TxEdit>& edits, StringView autho
     }
     log_tx(buffer, before, author, "");
     return (s7_int)buffer.timestamp();
+}
+
+// (kak-set-buffer-text text author) -> new version. Replace the WHOLE buffer
+// content in one authored, undoable, journaled transaction — using the real
+// end coordinate (not the clamped range kak-apply-transaction would use, which
+// cannot reach past the last char). The whole-buffer write the 3-way merge
+// (§9.3) applies, and generally useful.
+s7_pointer kak_set_buffer_text(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-set-buffer-text", 1, s7_car(args), "a string");
+    if (not s7_is_string(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-set-buffer-text", 2, s7_cadr(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        Context& context = current_context(sc);
+        Buffer& buffer = context.buffer();
+        size_t before = buffer.timestamp();
+        {
+            ScopedEdition edition{context};
+            ScopedJournalAuthor ja{s7_string(s7_cadr(args))};
+            buffer.replace(BufferCoord{0,0}, buffer.end_coord(), s7_string(s7_car(args)));
+        }
+        log_tx(buffer, before, s7_string(s7_cadr(args)), "");
+        return s7_make_integer(sc, (s7_int)buffer.timestamp());
+    KAK_PRIMITIVE_END
 }
 
 // forward-map a coordinate through one recorded change — kakoune's own
@@ -978,6 +1004,58 @@ s7_pointer kak_journal_recover(s7_scheme* sc, s7_pointer args)
             }
         }
         return make_str(sc, buffer_full_text(replay));
+    KAK_PRIMITIVE_END
+}
+
+// ---- 3-way merge support (DESIGN §9.3: reload-as-rebase) -------------------
+// The diff MECHANISM in core (kakoune's tested Myers diff), the merge POLICY
+// in scheme (§8.4). kak-line-diff runs the line diff and returns the op
+// stream; scm/merge.scm builds diff3 on it. kak-read-file reads disk content
+// so the merge can compute base->disk without going through a reload.
+
+Vector<String> split_into_lines(StringView s)
+{
+    Vector<String> out;
+    const char* start = s.begin();
+    for (const char* p = s.begin(); p != s.end(); ++p)
+        if (*p == '\n') { out.push_back(String{start, p}); start = p + 1; }
+    if (start != s.end()) out.push_back(String{start, s.end()}); // last, no \n
+    return out;
+}
+
+// (kak-line-diff a b) -> ((op . len)...) with op one of keep/add/remove,
+// walking a's lines to b's (Keep advances both, Remove drops an a-line, Add
+// inserts a b-line). Line granularity: the natural unit for file merges.
+s7_pointer kak_line_diff(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-line-diff", 1, s7_car(args), "a string");
+    if (not s7_is_string(s7_cadr(args)))
+        return s7_wrong_type_arg_error(sc, "kak-line-diff", 2, s7_cadr(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        Vector<String> a = split_into_lines(s7_string(s7_car(args)));
+        Vector<String> b = split_into_lines(s7_string(s7_cadr(args)));
+        std::vector<std::pair<int,int>> ops; // (op, len): 0 keep, 1 add, 2 remove
+        for_each_diff(a.begin(), (int)a.size(), b.begin(), (int)b.size(),
+            [&](DiffOp op, int len) {
+                ops.push_back({op == DiffOp::Keep ? 0 : op == DiffOp::Add ? 1 : 2, len});
+            });
+        s7_pointer res = s7_nil(sc);
+        for (auto it = ops.rbegin(); it != ops.rend(); ++it)
+            res = s7_cons(sc, s7_cons(sc,
+                s7_make_symbol(sc, it->first == 0 ? "keep" : it->first == 1 ? "add" : "remove"),
+                s7_make_integer(sc, it->second)), res);
+        return res;
+    KAK_PRIMITIVE_END
+}
+
+// (kak-read-file path) -> the file's content as a string
+s7_pointer kak_read_file(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-read-file", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        return make_str(sc, read_file(s7_string(s7_car(args))));
     KAK_PRIMITIVE_END
 }
 
@@ -2917,6 +2995,14 @@ constexpr const char* bootstrap = R"scm(
 (kak-defsig "kak-track-edits" "start (or restart) the content-carrying edit ring for the current buffer; returns the buffer version it anchors to" 'integer #f)
 (kak-defsig "kak-edits-since" "content-carrying edits for the current buffer since a version, oldest first: (insert line col text) / (erase sl sc el ec) in apply-order coordinates (LSP incremental semantics); the symbol gap means continuity cannot be vouched for — do a full resync" 'list #f
   '("version" integer "the version last synced"))
+(kak-defsig "kak-set-buffer-text" "replace the whole buffer content in one authored, undoable, journaled transaction; returns the new version" 'integer #f
+  '("text" string "the new buffer content")
+  '("author" string "who is making the change"))
+(kak-defsig "kak-line-diff" "line-level diff op stream between two texts: ((keep . n) (add . n) (remove . n)...), walking the first text's lines to the second" 'list #f
+  '("a" string "the base text")
+  '("b" string "the other text"))
+(kak-defsig "kak-read-file" "read a file's content as a string" 'string #f
+  '("path" string "file path"))
 (kak-defsig "kak-lsp-spawn" "spawn a language server coprocess speaking JSON-RPC over stdio; returns the connection id. Trusted infrastructure — process spawning is never granted to profiles" 'integer #t
   '("command" string "shell command starting the server"))
 (kak-defsig "kak-lsp-send" "frame and send a JSON-RPC message to a language server; the message is scheme data (objects are alists, arrays are vectors, 'null is null)" 'boolean #t
@@ -3053,7 +3139,7 @@ constexpr const char* bootstrap = R"scm(
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
     "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
     "kak-buffer-version" "kak-transactions" "kak-author-stats" "kak-apply-transaction"
-    "kak-rebase-transaction" "kak-apply-changeset"
+    "kak-rebase-transaction" "kak-apply-changeset" "kak-set-buffer-text"
     "kak-track-edits" "kak-edits-since" "kak-disk-attribute"
     "kak-propose" "kak-proposal" "kak-proposal-accept" "kak-proposal-reject"))
 
@@ -3127,6 +3213,12 @@ s7_scheme* scheme_instance()
                "(kak-track-edits) start the content-carrying edit ring for the current buffer; returns its version");
         define("kak-edits-since", kak_edits_since, 1, 0,
                "(kak-edits-since version) content-carrying edits since a version, or 'gap (resync needed)");
+        define("kak-set-buffer-text", kak_set_buffer_text, 2, 0,
+               "(kak-set-buffer-text text author) replace the whole buffer in one authored transaction");
+        define("kak-line-diff", kak_line_diff, 2, 0,
+               "(kak-line-diff a b) line diff op stream ((keep . n) (add . n) (remove . n)...)");
+        define("kak-read-file", kak_read_file, 1, 0,
+               "(kak-read-file path) file content as a string");
         define("kak-lsp-spawn", kak_lsp_spawn, 1, 0,
                "(kak-lsp-spawn command) spawn a language server coprocess; returns the connection id (§6)");
         define("kak-lsp-send", kak_lsp_send, 2, 0,

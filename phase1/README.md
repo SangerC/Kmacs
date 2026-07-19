@@ -596,6 +596,21 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   34): the server selects utf-8. byte↔utf-16 conversion for a legacy server
   that refuses utf-8 on non-ASCII lines is the remaining follow-on.
 
+- **Reload-as-rebase — the disk-change modal dies** (`scm/merge.scm`, two
+  core primitives, DESIGN §9.3, closing the section): when a file changes on
+  disk while the buffer has unsaved edits, `:reload-merge` does a 3-way merge
+  instead of "reload or ignore." Base `S` is the last-saved content
+  (snapshotted on open/save/reload hooks), `C` the buffer, `D` the disk;
+  `diff3(S,C,D)` auto-merges disjoint changes, collapses identical ones, and
+  flags a conflict — buffer untouched, no data loss — only where both sides
+  changed the same region differently. The diff is kakoune's own Myers diff
+  (`kak-line-diff`), the diff3 policy is scheme (§8.4), and the result lands
+  via `kak-set-buffer-text` (whole-buffer replace through `end_coord`, past
+  the coordinate clamp `kak-apply-transaction` would hit) as one authored,
+  journaled transaction. Verified (test 37): disjoint change + local edit
+  merge with both kept; same-region divergence is a conflict leaving the
+  buffer untouched; no-local-edits reloads wholesale.
+
 ## Phase-1 status: the thesis is demonstrated
 
 Every architectural claim phase 1 set out to prove is now built and
@@ -612,7 +627,8 @@ end-to-end tested (upstream 533/0, this suite ~105 assertions, bridge 11/11):
   confined, genuine, roster-visible, jump/followable citizen;
 - **transactional edits** (§4.3/§8.1) — authored, atomic, version-stamped,
   reject-or-rebase, cross-file changesets; a complete log that folds in
-  interactive keystrokes and attributes disk (§9.3);
+  interactive keystrokes and attributes disk (§9.3), which also 3-way-merges
+  external changes into unsaved edits (the reload modal dies);
 - **crash recovery** from the write-ahead journal (§7.5), byte-identical
   replay verified across a SIGKILL;
 - **structural syntax** (§7.1/§8.2) — in-process tree-sitter, N grammars,
@@ -641,8 +657,9 @@ Phase 1's remaining work is small and incremental, not architectural:
 - **Proposals:** simultaneous ghosts (per-spec version stamps); the
   persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
   deviation).
-- **§9.3:** reload-as-rebase against unsaved edits (killing the "file
-  changed on disk" modal); per-agent disk attribution is done.
+- **Merge polish:** conflict markers in-buffer for `:reload-merge` conflicts
+  (v1 reports a count and leaves the buffer untouched); wiring the merge to
+  auto-trigger on kakoune's disk-change detection (v1 is on-demand).
 
 One micro-optimization stays open **by choice**: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

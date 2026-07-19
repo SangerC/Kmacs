@@ -1186,6 +1186,52 @@ esac
 printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$S"
 sleep 0.3
 
+# 37. reload-as-rebase — the disk-change modal dies (§9.3): when a file
+# changes on disk while the buffer has unsaved edits, a 3-way merge (S=saved
+# base, C=buffer, D=disk) rebases your edits onto the disk change instead of
+# forcing reload-or-ignore. Disjoint changes auto-merge; a region both sides
+# changed differently is a conflict that leaves the buffer untouched.
+printf 'l1\nl2\nl3\n' > "$tmp/mg.txt"
+printf '%s\n' "edit $tmp/mg.txt
+s7 %{(kak-apply-transaction \"you\" #f (list (list 0 0 0 2 \"MINE1\")))}" | "$kak" -p "$S"
+sleep 0.3
+printf 'l1\nl2\nTHEIRS3\n' > "$tmp/mg.txt"   # disk changes a DIFFERENT line
+printf '%s\n' "evaluate-commands -buffer $tmp/mg.txt %{ s7 %{(begin
+  (call-with-output-file \"$tmp/mg-r\" (lambda (p) (write (kak-reload-merge) p)))
+  (call-with-output-file \"$tmp/mg-t\" (lambda (p) (display (kak-buffer-text) p))))} }" | "$kak" -p "$S"
+sleep 0.4
+assert_eq "disjoint disk change + local edit auto-merge (modal avoided)" \
+    "merged" "$(cat "$tmp/mg-r" 2>/dev/null)"
+assert_eq "the merge keeps both the local edit and the disk change" \
+    "$(printf 'MINE1\nl2\nTHEIRS3\n')" "$(cat "$tmp/mg-t" 2>/dev/null)"
+# conflict: both change the same line differently -> buffer untouched
+printf 'a\nb\nc\n' > "$tmp/mc.txt"
+printf '%s\n' "edit $tmp/mc.txt
+s7 %{(kak-apply-transaction \"you\" #f (list (list 1 0 1 1 \"BEE\")))}" | "$kak" -p "$S"
+sleep 0.3
+printf 'a\nBZZ\nc\n' > "$tmp/mc.txt"
+printf '%s\n' "evaluate-commands -buffer $tmp/mc.txt %{ s7 %{(begin
+  (call-with-output-file \"$tmp/mc-r\" (lambda (p) (write (kak-reload-merge) p)))
+  (call-with-output-file \"$tmp/mc-t\" (lambda (p) (display (kak-buffer-text) p))))} }" | "$kak" -p "$S"
+sleep 0.4
+case "$(cat "$tmp/mc-r" 2>/dev/null)" in
+  "(conflict . "*) echo "  ok: same-region divergent change is a conflict";;
+  *) echo "  FAIL: conflict detect: $(cat "$tmp/mc-r" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+assert_eq "a conflict leaves the buffer untouched (no data loss)" \
+    "$(printf 'a\nBEE\nc\n')" "$(cat "$tmp/mc-t" 2>/dev/null)"
+# no local edits: disk change reloads wholesale
+printf 'p\nq\n' > "$tmp/mr.txt"
+printf '%s\n' "edit $tmp/mr.txt" | "$kak" -p "$S"
+sleep 0.3
+printf 'p\nq\nr\n' > "$tmp/mr.txt"
+printf '%s\n' "evaluate-commands -buffer $tmp/mr.txt %{ s7 %{(begin
+  (call-with-output-file \"$tmp/mr-r\" (lambda (p) (write (kak-reload-merge) p)))
+  (call-with-output-file \"$tmp/mr-t\" (lambda (p) (display (kak-buffer-text) p))))} }" | "$kak" -p "$S"
+sleep 0.4
+assert_eq "no local edits: disk change reloads wholesale" "reloaded" "$(cat "$tmp/mr-r" 2>/dev/null)"
+assert_eq "reloaded buffer matches disk" "$(printf 'p\nq\nr\n')" "$(cat "$tmp/mr-t" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null
