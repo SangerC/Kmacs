@@ -24,7 +24,9 @@ editor image owns commands, late-bound keymaps, modes, hooks, options,
 registers, Unicode-safe selection movement, and composable editing operators
 over a small native versioned transaction substrate. A Unix-socket session now
 keeps that Scheme image live across multiple identity-bound clients and exposes
-their presence to Scheme; server-assigned capability profiles confine each
+their presence to Scheme; the live roster now derives per-buffer edit counts
+and recency from authored transactions rather than self-reporting.
+Server-assigned capability profiles confine each
 client in an injected Scheme world. Typed Scheme signatures generate runtime
 contracts, live documentation, and an authority-filtered agent tool schema from
 one declaration. Versioned transactions now reject stale writes or forward-map

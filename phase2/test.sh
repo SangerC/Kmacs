@@ -261,6 +261,25 @@ assert_eq "changes-since is exclusive and scoped to the current buffer" \
              (switch-buffer "quiet")
              (list scratch-tail (core-changes-since 0))))')"
 
+assert_eq "author activity counts edits and sorts by latest version" \
+    '(("agent" 2 3) ("human" 1 2))' \
+    "$(run abc \
+        '(begin
+           (core-apply-transaction "agent" 0 (list (list 0 0 "A")))
+           (core-apply-transaction "human" 1 (list (list 1 1 "H")))
+           (core-apply-transaction "agent" 2 (list (list 2 2 "G")))
+           (author-stats))')"
+
+assert_eq "author activity is scoped to the current named buffer" \
+    '((("agent" 1 1)) ())' \
+    "$(run abc \
+        '(begin
+           (core-apply-transaction "agent" 0 (list (list 0 1 "A")))
+           (core-buffer-create "quiet-activity" "none")
+           (let ((scratch (author-stats)))
+             (switch-buffer "quiet-activity")
+             (list scratch (author-stats))))')"
+
 assert_eq "new edit clears redo history" '("Ybc" 3 "rejected")' \
     "$(run abc \
         '(begin (core-apply-transaction "agent" 0 (list (list 1 2 "X")))
@@ -364,6 +383,7 @@ assert_eq "direct signed calls enforce runtime contracts" '"rejected"' \
 
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
+import ast
 import ast
 import json
 import sys
@@ -533,12 +553,16 @@ readonly_schemas = json.loads(ast.literal_eval(receive(reader)))
 readonly_names = {schema["name"] for schema in readonly_schemas}
 assert "core_buffer_text" in readonly_names
 assert "core_changes_since" in readonly_names
+assert "author_stats" in readonly_names
+assert "client_activity" in readonly_names
 assert "set_selections" not in readonly_names
 assert "open_file" not in readonly_names
 assert "reload_buffer" not in readonly_names
 assert "propose_edits" in readonly_names
 assert "accept_proposal" not in readonly_names
 reader.sendall(frame("EVAL", '(invoke-tool "core_changes_since" (list 0))'))
+assert receive(reader) == '()'
+reader.sendall(frame("EVAL", '(invoke-tool "author_stats" (list))'))
 assert receive(reader) == '()'
 reader.sendall(frame("EVAL", '(propose-edits "readonly-preview" "reader" '
                               '(list (list 0 1 "R")))'))
@@ -599,6 +623,15 @@ assert receive(second) == '"aXc"'
 first.sendall(frame("EVAL", '(list (core-buffer-text) (core-buffer-version) '
                              '(core-transactions))'))
 assert receive(first) == '("aXc" 1 ((1 "second" "edit")))'
+
+first.sendall(frame("EVAL", '(list (author-stats) (client-activity))'))
+assert receive(first) == '((("second" 1 1)) (("second" "editor" 1 1) ("first" "editor" 0 #f)))'
+first.sendall(frame("EVAL", '(render-view)'))
+rendered = json.loads(ast.literal_eval(receive(first)))
+assert rendered["activity"] == [
+    {"client": "second", "profile": "editor", "edits": 1, "latest": 1},
+    {"client": "first", "profile": "editor", "edits": 0, "latest": None},
+]
 
 first.sendall(frame("EVAL", '(core-stop)'))
 assert receive(first) == '#t'

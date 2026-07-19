@@ -179,6 +179,8 @@
 (define-signature "core-current-client" "Return the bound request identity." 'string #f 'read)
 (define-signature "core-current-profile" "Return the bound capability profile." 'string #f 'read)
 (define-signature "clients" "Return identities currently attached to the session." 'list-of-string #f 'read)
+(define-signature "author-stats" "Return per-buffer (author edit-count latest-version) activity." 'list #f 'read)
+(define-signature "client-activity" "Return live clients joined with profile and current-buffer activity." 'list #f 'read)
 (define-signature "selections" "Return the current oriented byte selections." 'list #f 'read)
 (define-signature "selected-texts" "Return one string per selection." 'list-of-string #f 'read)
 (define-signature "set-selections" "Replace the selection list." 'list #f 'edit

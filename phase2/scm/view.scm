@@ -5,6 +5,14 @@
   (string-append "[" (number->string (car selection)) ","
                  (number->string (cadr selection)) "]"))
 
+(define (activity-json activity)
+  (string-append
+    "{\"client\":\"" (json-escape (car activity)) "\","
+    "\"profile\":\"" (json-escape (cadr activity)) "\","
+    "\"edits\":" (number->string (caddr activity)) ","
+    "\"latest\":" (if (cadddr activity)
+                         (number->string (cadddr activity)) "null") "}"))
+
 (define (render-view)
   (string-append
     "{\"text\":\"" (json-escape (core-buffer-text)) "\","
@@ -17,6 +25,7 @@
     "\"client\":\"" (json-escape (or (core-current-client) "")) "\","
     "\"profile\":\"" (json-escape (or (core-current-profile) "")) "\","
     "\"selections\":[" (join (map selection-json (selections)) ",") "],"
+    "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
     (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))
                (messages)) ",")

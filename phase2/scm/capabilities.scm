@@ -70,7 +70,8 @@
     core-current-client core-current-profile
     core-storage-stats
     core-changes-since
-    clients client-profile selections selection-ranges selected-texts
+    clients client-profile author-stats client-activity
+    selections selection-ranges selected-texts
     proposal-names proposal propose-edits reject-proposal
     mode option register messages command-names command-documentation
     signature-names signature-documentation tool-schemas invoke-tool
@@ -86,7 +87,8 @@
     core-changes-since
     core-apply-transaction core-rebase-transaction
     core-undo core-redo core-transactions core-stop
-    clients client-profile selections selection-ranges selected-texts
+    clients client-profile author-stats client-activity
+    selections selection-ranges selected-texts
     proposal-names proposal propose-edits reject-proposal accept-proposal
     set-selections replace-selections insert-text replace-selection switch-buffer
     open-file save-buffer reload-buffer fork-buffer

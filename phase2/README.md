@@ -40,7 +40,7 @@ it there.
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection over named shared buffers and per-client
-   views.
+   views, with roster activity derived from authored transactions.
 4. **Viewer (done, first form):** terminal input, Scheme-rendered state,
    selection painting, pushed external-edit updates, and row-level terminal
    damage are present.
@@ -63,6 +63,7 @@ relocatable bootstrap for modules in `scm/`:
   validated options, multi-value registers, modes, and keymaps;
 - `editing.scm` owns selections, multicursor transforms, yank/delete/paste,
   insertion, and the Scheme-facing undo/redo policy;
+- `activity.scm` derives per-author and live-client activity from buffer history;
 - `movement.scm` owns character, line, and word movement over decoded Unicode
   records, including oriented extension selections;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
@@ -421,6 +422,25 @@ syntax updates, and remote replication. It is signed as read authority and is
 available to readonly clients and MCP consumers. Tests verify exact bytes for
 multi-edit, undo, and redo commits; exclusive version filtering; buffer
 isolation; and readonly tool invocation.
+
+### Authored activity and roster
+
+`author-stats` folds the current buffer's content-bearing history into
+`(author transaction-count latest-version)` records, ordered by most recent
+version. It counts every real source uniformly—human and agent edits, disk
+reloads, process output, undo, and redo—without a clock or self-reported
+presence state.
+
+`client-activity` joins those statistics to the live connection roster as
+`(client profile transaction-count latest-version)`. Active clients sort by
+their latest commit in the requesting client's current buffer; attached clients
+with no edits remain visible afterward with count zero and no version. Activity
+is therefore buffer-scoped even though presence is session-wide.
+
+Both procedures are signed read authority and project to readonly clients and
+MCP. `render-view` includes the same roster as structured JSON, keeping viewers
+policy-free. Tests verify counts, recency ordering, named-buffer isolation,
+readonly tool discovery/invocation, and the rendered active/inactive roster.
 
 ### Crash recovery journal
 
