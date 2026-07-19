@@ -1046,6 +1046,34 @@ case "$(cat "$tmp/prop-cap" 2>/dev/null)" in
   [0-9]*) echo "  ok: confined editor-profile agent can propose";;
   *) echo "  FAIL: confined propose: $(cat "$tmp/prop-cap" 2>/dev/null)"; fails=$((fails + 1));;
 esac
+# 35b. the readonly trust story: an observation-only agent can SUGGEST and
+# WITHDRAW (proposing never mutates the buffer) but cannot APPLY — accept
+# stays denied. And the audited paint path: a proposal whose text is crafted
+# kakoune command syntax stays inert display data (no side effect).
+printf 'ro\n' > "$tmp/pro.txt"
+printf '%s\n' "edit $tmp/pro.txt
+s7 %{(begin
+  (call-with-output-file \"$tmp/ro-prop\" (lambda (p)
+    (display (kak-eval-capability \"readonly\"
+      \"(begin (kak-propose \\\"observer\\\" 0 0 0 0 \\\"%{ nop }; edit -scratch *pwned*'; edit -scratch *pwned2*\\\") (car (kak-proposal)))\") p)))
+  (call-with-output-file \"$tmp/ro-accept\" (lambda (p)
+    (display (kak-eval-capability \"readonly\" \"(kak-proposal-accept)\") p)))
+  (call-with-output-file \"$tmp/ro-reject\" (lambda (p)
+    (display (kak-eval-capability \"readonly\" \"(kak-proposal-reject)\") p)))
+  (call-with-output-file \"$tmp/ro-pwned\" (lambda (p)
+    (display (catch #t (lambda () (kak-exec \"evaluate-commands -buffer *pwned* nop\") \"INJECTED\")
+                      (lambda (t i) \"inert\")) p))))}" | "$kak" -p "$S"
+sleep 0.5
+case "$(cat "$tmp/ro-prop" 2>/dev/null)" in
+  [0-9]*) echo "  ok: readonly agent can propose (suggest without edit rights)";;
+  *) echo "  FAIL: readonly propose: $(cat "$tmp/ro-prop" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+case "$(cat "$tmp/ro-accept" 2>/dev/null)" in
+  *capability-denied*|*denied*) echo "  ok: readonly agent cannot accept (apply stays privileged)";;
+  *) echo "  FAIL: readonly accept: $(cat "$tmp/ro-accept" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+assert_eq "readonly agent can withdraw its own proposal" "#t" "$(cat "$tmp/ro-reject" 2>/dev/null)"
+assert_eq "hostile proposal text stays inert display data" "inert" "$(cat "$tmp/ro-pwned" 2>/dev/null)"
 
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3

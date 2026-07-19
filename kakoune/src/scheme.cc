@@ -2955,15 +2955,18 @@ constexpr const char* bootstrap = R"scm(
             "kak-ts-set-highlighting" "kak-transactions" "kak-author-stats"
             "kak-journal-path" "kak-journal-recover" "kak-edits-since"))
 
-;; stock profiles: readonly (observation + introspection) and editor
-;; (edit surface, no shell/exec reach)
+;; stock profiles: readonly (observation + introspection — plus PROPOSING,
+;; which never mutates a buffer: suggest and withdraw, never apply; the
+;; audit note lives in proposals.scm) and editor (edit surface, no
+;; shell/exec reach)
 (kak-defcap "readonly"
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-doc" "kak-signatures" "kak-session"
     "kak-workspace-id" "kak-workspace-roots" "kak-workspace-meta-get"
     "kak-workspace-meta-keys" "kak-root-of"
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-node-at"
-    "kak-buffer-version" "kak-transactions" "kak-author-stats"))
+    "kak-buffer-version" "kak-transactions" "kak-author-stats"
+    "kak-propose" "kak-proposal" "kak-proposal-reject"))
 (kak-defcap "editor"
   '("kak-buffer-name" "kak-buffer-text" "kak-selections" "kak-selection-ranges"
     "kak-option" "kak-register" "kak-set-register" "kak-replace-selections"

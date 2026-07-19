@@ -542,12 +542,16 @@ carries the proposal's author and base version, so a proposal against a
 buffer that moved **rebases** through the intervening edits, and one whose
 target text changed underneath is **rejected with the ghost kept** for the
 human to reconsider. Reject clears the ghost; nothing ever touched the
-buffer. Confined agents get the surface through the `editor` profile — a
-sandboxed agent can propose without holding direct-edit trust for the final
-say. Scope honesty: one pending proposal per buffer (simultaneous ghosts
-want per-spec version stamps); multi-line text ghosts as first-line + `…`
-while the full text applies; the persistent-rope fork for whole-buffer
-proposals remains v2's deviation.
+buffer. The trust story completes the picture: proposing never mutates a
+buffer, so after an injection audit of the ghost-paint path (every
+confined-caller value reaching `kak-exec` made inert — verified with a
+hostile proposal whose text is crafted command syntax), `kak-propose` and
+`kak-proposal-reject` are granted to the **readonly** profile. An
+observation-only agent can suggest and withdraw; only accept — the moment
+an edit actually happens — requires edit trust. Scope honesty: one pending
+proposal per buffer (simultaneous ghosts want per-spec version stamps);
+multi-line text ghosts as first-line + `…` while the full text applies; the
+persistent-rope fork for whole-buffer proposals remains v2's deviation.
 
 ### 4.5 Async in the core, not bolted on
 

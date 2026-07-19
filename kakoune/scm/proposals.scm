@@ -15,6 +15,17 @@
 ;; per-spec version stamps); multi-line text renders as its first line + …
 ;; while the FULL text applies on accept; §4.4's cheap buffer forking
 ;; (persistent rope) remains the v2 substrate for whole-buffer proposals.
+;;
+;; Trust model (audited for the readonly grant): proposing never mutates the
+;; buffer, so kak-propose / kak-proposal / kak-proposal-reject are granted
+;; to the READONLY profile — an observation-only agent can still suggest and
+;; withdraw; only kak-proposal-accept (which edits) requires the editor
+;; profile. The audit obligation that grant creates: every value a confined
+;; caller controls that reaches kak-exec on this path must be inert —
+;; coordinates are contract-checked integers, the proposal text is
+;; spec-escaped then kak-quoted (kakoune single-quoted strings neither
+;; %-expand nor nest), the buffer name is kak-quoted, and the author string
+;; is stored but never interpolated into a command.
 
 (kak-exec "try %{ declare-option -hidden range-specs kmacs_proposals }")
 (kak-exec "try %{ set-face global KmacsGhost rgb:888888+i }")
@@ -64,8 +75,11 @@
 
 (define (kmacs--proposal-clear buf)
   (hash-table-set! kmacs--proposals buf #f)
+  ;; buf is quoted: a buffer name is a file path and could carry command
+  ;; syntax — every interpolation on this path must be inert (see the
+  ;; readonly-grant audit note below)
   (kak-exec (string-append
-             "try %{ evaluate-commands -buffer " buf
+             "try %{ evaluate-commands -buffer " (kak-quote buf)
              " %{ set-option buffer kmacs_proposals %val{timestamp} } }")))
 
 (define (kak-proposal-reject)

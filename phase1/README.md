@@ -524,30 +524,88 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   author + base version travel with the proposal, so accepting against a
   buffer that moved **rebases** through the intervening edits, and a genuine
   conflict rejects with the ghost kept for reconsideration.
-  `kak-proposal-reject` clears the ghost. The surface is granted to the
-  `editor` capability profile, so a confined agent can propose. Verified
-  (test 35): the ghost is drawn in a real json-UI frame while
-  `kak-buffer-text` lacks it; accept lands `GHOST-beta` via the transaction
-  path and clears the ghost; a proposal made stale by a concurrent insert
-  rebases one line down on accept; reject leaves no trace; a sandboxed
-  `editor` agent proposes successfully. v1 scope: one pending proposal per
-  buffer; multi-line ghosts show first line + `…` (full text applies).
+  `kak-proposal-reject` clears the ghost. Trust: proposing never mutates a
+  buffer, so after an injection audit of the ghost-paint path (coordinates
+  are contract-checked ints, text is spec-escaped + `kak-quote`d, the buffer
+  name is `kak-quote`d, the author is never interpolated) `kak-propose` and
+  `kak-proposal-reject` are granted to the **readonly** profile — suggest and
+  withdraw need no edit rights; only accept does. Verified (tests 35, 35b):
+  the ghost is drawn in a real json-UI frame while `kak-buffer-text` lacks
+  it; accept lands `GHOST-beta` via the transaction path and clears the
+  ghost; a proposal made stale by a concurrent insert rebases one line down;
+  reject leaves no trace; an `editor` agent proposes and a `readonly` agent
+  proposes-and-withdraws but is **denied accept**; a hostile proposal whose
+  text is crafted command syntax stays inert display data. v1 scope: one
+  pending proposal per buffer; multi-line ghosts show first line + `…`.
+
+- **Readonly proposing — suggest without edit rights** (`proposals.scm`,
+  `scheme.cc` grants): proposing never mutates a buffer, so after the
+  injection audit the grant required (every confined-caller value reaching
+  `kak-exec` on the ghost-paint path made inert: contract-checked integer
+  coordinates, spec-escaped + kak-quoted text, kak-quoted buffer name,
+  author never interpolated), `kak-propose`/`kak-proposal`/
+  `kak-proposal-reject` joined the **readonly** profile. An observation-only
+  agent can suggest and withdraw; accept — the moment an edit happens —
+  still requires the editor profile. Verified (test 35b): a readonly agent
+  proposes and withdraws; accept is denied; and a hostile proposal whose
+  text is crafted kakoune command syntax stays inert display data (the
+  injected command never runs).
+
+## Phase-1 status: the thesis is demonstrated
+
+Every architectural claim phase 1 set out to prove is now built and
+end-to-end tested (upstream 533/0, this suite ~95 assertions, bridge 11/11):
+
+- the in-process extension substrate — §1's four-point checklist, live and
+  synchronous, errors contained both ways;
+- **one API, two consumers** (§4.2) — signed primitives project to both the
+  extension-language contracts and a generated MCP tool surface that can't
+  drift, driven by a real agent over the bridge;
+- **capability confinement** with the confused-deputy hole closed by an
+  allowlist sweep (§4.6/§4.6a), bound to client identity;
+- **agent as a first-class client** (§4.1) — authority *and* presence: a
+  confined, genuine, roster-visible, jump/followable citizen;
+- **transactional edits** (§4.3/§8.1) — authored, atomic, version-stamped,
+  reject-or-rebase, cross-file changesets; a complete log that folds in
+  interactive keystrokes and attributes disk (§9.3);
+- **crash recovery** from the write-ahead journal (§7.5), byte-identical
+  replay verified across a SIGKILL;
+- **structural syntax** (§7.1/§8.2) — in-process tree-sitter, N grammars,
+  structural selections + text objects, incremental highlighting on the
+  render path;
+- **language intelligence** (§6) — the eglot-split LSP client: incremental
+  sync from the change stream, in-buffer diagnostics, definition, references,
+  hover, completion;
+- **proposal states** (§4.4) — "agent proposes, human accepts" as ghost text
+  + the transaction layer, proposing granted even to readonly.
+
+The convergence the design bet on held: each hard feature reduced to the
+same small primitive set, and one design choice — version = buffer timestamp
+— paid off across concurrency control, the journal, disk attribution, LSP
+sync, diagnostic anchoring, completion staleness, and proposal rebase.
 
 ## Next
 
-The LSP arc: UTF-16 position conversion for non-ASCII lines (LSP 3.17
-`positionEncoding` negotiation first, conversion for legacy servers after).
-From §9.3: per-agent disk attribution ("disk/agent-X") and reload-as-rebase
-against unsaved edits. Proposals: simultaneous ghosts (per-spec version
-stamps) and readonly-profile proposing (after an injection audit of the
-ghost-paint path); the persistent-rope buffer fork for whole-buffer
-proposals remains v2.
+Phase 1's remaining work is small and incremental, not architectural:
 
-One micro-optimization stays open by choice: an O(edit-size) tree-sitter
+- **LSP:** UTF-16 position conversion for legacy servers (LSP 3.17
+  `positionEncoding` negotiation first, conversion after); rename across the
+  workspace via `kak-apply-changeset`; code actions.
+- **Proposals:** simultaneous ghosts (per-spec version stamps); the
+  persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
+  deviation).
+- **§9.3:** per-agent disk attribution ("disk/agent-X") and reload-as-rebase
+  against unsaved edits (killing the "file changed on disk" modal).
+- **Housekeeping:** stale session-registry reaping (§9.6).
+
+One micro-optimization stays open **by choice**: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix
-diff. **Deliberately deferred** — the prefix/suffix approach derives the edit
-from old-vs-new text, correct for *any* edit source and impossible to corrupt
-subtree reuse with a bad descriptor; raw deltas would trade that robustness
-for a constant-factor win on already-fast code. Worth doing only if profiling
-on very large buffers shows the scan to be a real cost, which it is not
-today.
+diff. The prefix/suffix approach derives the edit from old-vs-new text,
+correct for *any* edit source and impossible to corrupt subtree reuse with a
+bad descriptor; raw deltas would trade that robustness for a constant-factor
+win on already-fast code. Worth doing only if profiling on very large
+buffers shows the scan to be a real cost, which it is not today.
+
+Then: **phase 2** — the from-scratch thin core, the editor rewritten in the
+extension language, attempted only now that the API is proven (roadmap §
+"Phase 2").
