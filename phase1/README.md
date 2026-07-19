@@ -459,15 +459,29 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   didChange. UTF-16 positions, overlay diagnostics, and completion are the
   next layers.
 
+- **Incremental didChange from the edit ring** (`scheme.cc`, `lsp.scm` —
+  §6.2's headline promise, kept): sync no longer re-sends the buffer. The
+  journal choke point gained a second consumer — a per-buffer ring of
+  content-carrying edit records (`kak-track-edits`/`kak-edits-since`),
+  aligned 1:1 with version stamps, each already in apply-order coordinates —
+  which is exactly LSP `contentChanges` semantics, so record→event mapping is
+  positional, no rediffing. Continuity is self-checking: a reload or any
+  misalignment answers `'gap` and the client falls back to one full-text sync
+  and re-anchors — wrong deltas are impossible by construction. The fake
+  server now *applies* incremental events to its own document copy; test 34b
+  proves the reconstruction byte-identical to the buffer through a multi-line
+  insert, an interactive multicursor edit, and a cross-line replace. The
+  ring primitives are signed and granted to the `editor` profile — an agent
+  can consume the same content-carrying delta stream (§8.5 log-shipping).
+
 ## Next
 
-The transaction/journal/presence stories are complete and the LSP arc is
-open. Next layers on the LSP spine: incremental `didChange` from the
-transaction delta stream (the substrate exists; wiring it replaces full-text
-sync), UTF-16 position conversion for non-ASCII lines, in-buffer diagnostic
-rendering (wants §4.4 overlays or a range-specs bridge), references through
-the picker, and completion. From §9.3: per-agent disk attribution
-("disk/agent-X") and reload-as-rebase against unsaved edits.
+The LSP arc is open with incremental sync landed. Next layers: UTF-16
+position conversion for non-ASCII lines (LSP 3.17 `positionEncoding`
+negotiation first, conversion for legacy servers after), in-buffer
+diagnostic rendering (wants §4.4 overlays or a range-specs bridge),
+references through the picker, and completion. From §9.3: per-agent disk
+attribution ("disk/agent-X") and reload-as-rebase against unsaved edits.
 
 One micro-optimization stays open by choice: an O(edit-size) tree-sitter
 reparse consuming transaction deltas directly instead of the prefix/suffix

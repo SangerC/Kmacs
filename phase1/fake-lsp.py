@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """A deterministic fake language server for the phase-1 LSP e2e tests.
 
-Speaks real JSON-RPC over stdio with Content-Length framing. Behavior:
-- initialize          -> capabilities (full-text sync, definitionProvider)
-- textDocument/didOpen  -> publishDiagnostics: "opened v<version> len<len>"
-- textDocument/didChange-> publishDiagnostics: "synced v<version> len<len>"
+Speaks real JSON-RPC over stdio with Content-Length framing, and maintains
+real document state so incremental sync is genuinely exercised:
+- initialize            -> capabilities (INCREMENTAL sync, definitionProvider)
+- textDocument/didOpen  -> store text; publish "opened v<version> len<len>"
+- textDocument/didChange-> APPLY the contentChanges events to the stored
+                           text (range events spliced in order; a rangeless
+                           event replaces wholesale); publish
+                           "isynced v.. len.." (incremental) or
+                           "fsynced v.. len.." (full); if a dump path was
+                           given on argv, write the reconstructed text there
+                           so tests can prove byte-identity with the buffer
 - textDocument/definition -> one fixed location (file:///DEF/target.c 41:2)
-- shutdown            -> null result;  exit -> terminate
-Everything the tests assert flows through the same framing/parsing path a
-real server would use.
+- shutdown / exit       -> the polite goodbye
 """
 import json
 import sys
+
+DUMP = sys.argv[1] if len(sys.argv) > 1 else None
+docs = {}
 
 
 def read_msg():
@@ -44,6 +52,19 @@ def diag(uri, message):
                "severity": 1, "message": message}]}})
 
 
+def offset(text, pos):
+    lines = text.split("\n")
+    return sum(len(l) + 1 for l in lines[:pos["line"]]) + pos["character"]
+
+
+def apply_event(text, event):
+    if "range" not in event:
+        return event["text"]
+    start = offset(text, event["range"]["start"])
+    end = offset(text, event["range"]["end"])
+    return text[:start] + event["text"] + text[end:]
+
+
 while True:
     msg = read_msg()
     if msg is None:
@@ -51,16 +72,27 @@ while True:
     method = msg.get("method")
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": msg["id"],
-              "result": {"capabilities": {"textDocumentSync": 1,
+              "result": {"capabilities": {"textDocumentSync": 2,
                                           "definitionProvider": True},
                          "serverInfo": {"name": "fake-lsp"}}})
     elif method == "textDocument/didOpen":
         td = msg["params"]["textDocument"]
+        docs[td["uri"]] = td["text"]
         diag(td["uri"], "opened v%d len%d" % (td["version"], len(td["text"])))
     elif method == "textDocument/didChange":
         td = msg["params"]["textDocument"]
-        text = msg["params"]["contentChanges"][0]["text"]
-        diag(td["uri"], "synced v%d len%d" % (td["version"], len(text)))
+        uri = td["uri"]
+        text = docs.get(uri, "")
+        mode = "f"
+        for event in msg["params"]["contentChanges"]:
+            if "range" in event:
+                mode = "i"
+            text = apply_event(text, event)
+        docs[uri] = text
+        if DUMP:
+            with open(DUMP, "w") as f:
+                f.write(text)
+        diag(uri, "%ssynced v%d len%d" % (mode, td["version"], len(text)))
     elif method == "textDocument/definition":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": [{"uri": "file:///DEF/target.c",

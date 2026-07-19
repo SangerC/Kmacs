@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts 76 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 77 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -109,8 +109,11 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   handshake, request correlation, per-buffer diagnostics, definition jumps.
   `didOpen`/`didChange` are stamped with the same buffer version the
   transaction layer uses — one version-stamp story across editing and
-  language intelligence. v1 syncs full text; the transaction delta stream is
-  the designed upgrade path to incremental.
+  language intelligence. Sync is **incremental**: `didChange` events come
+  straight from the editor's own change stream (a content-carrying edit ring
+  at the journal choke point), no rediffing, with automatic full-text
+  fallback on any continuity gap — verified byte-identical against a
+  server's independent reconstruction.
 
 ### Workspaces (DESIGN §9)
 

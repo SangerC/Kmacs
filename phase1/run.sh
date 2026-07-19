@@ -875,7 +875,7 @@ else echo "  FAIL: post-reload recovery mismatch"; fails=$((fails + 1)); fi
 # the live buffer version from a real authored transaction, and
 # textDocument/definition round-trips through request/response correlation.
 printf 'int TODO;\nint main() { return 0; }\n' > "$tmp/lsp-code.c"
-printf '%s\n' "s7 %{(kak-lsp-start \"c\" \"python3 $here/fake-lsp.py\" \"/w\")}" | "$kak" -p "$S"
+printf '%s\n' "s7 %{(kak-lsp-start \"c\" \"python3 $here/fake-lsp.py $tmp/lsp-dump\" \"/w\")}" | "$kak" -p "$S"
 sleep 1.0
 printf '%s\n' "s7 %{(call-with-output-file \"$tmp/lsp-ready\" (lambda (p) (write (kak-lsp-ready \"c\") p)))}
 edit $tmp/lsp-code.c
@@ -888,18 +888,36 @@ printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
   (kak-lsp-definition \"c\" (lambda (loc)
     (call-with-output-file \"$tmp/lsp-def\" (lambda (p) (write loc p))))))} }" | "$kak" -p "$S"
 sleep 1.2
-printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
-  (call-with-output-file \"$tmp/lsp-d2\" (lambda (p) (write (kak-lsp-diagnostics \"c\") p)))
-  (kak-lsp-stop \"c\"))} }" | "$kak" -p "$S"
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(call-with-output-file \"$tmp/lsp-d2\" (lambda (p) (write (kak-lsp-diagnostics \"c\") p)))} }" | "$kak" -p "$S"
 sleep 0.5
 assert_eq "lsp handshake completed (initialize/initialized)" "#t" "$(cat "$tmp/lsp-ready" 2>/dev/null)"
 assert_eq "didOpen pushed diagnostics back through the event loop" \
     '((0 0 1 "opened v1 len35"))' "$(cat "$tmp/lsp-d1" 2>/dev/null)"
-# the didChange carried the buffer's LIVE version (1 -> 3: erase+insert)
-assert_eq "didChange full-sync stamped with the live buffer version" \
-    '((0 0 1 "synced v3 len35"))' "$(cat "$tmp/lsp-d2" 2>/dev/null)"
+# the didChange was INCREMENTAL (ring events, 'i' prefix) and carried the
+# buffer's LIVE version (1 -> 3: erase+insert)
+assert_eq "didChange incremental, stamped with the live buffer version" \
+    '((0 0 1 "isynced v3 len35"))' "$(cat "$tmp/lsp-d2" 2>/dev/null)"
 assert_eq "definition round-trips via request/response correlation" \
     '("/DEF/target.c" 41 2)' "$(cat "$tmp/lsp-def" 2>/dev/null)"
+# 34b. incremental sync, the hard cases: a multi-line insert, an interactive
+# multicursor edit, and a cross-line replace, all sent as ring events — then
+# the server's RECONSTRUCTED document (it applies the events to its own
+# stored text) must be byte-identical to the real buffer. §6.2's "didChange
+# falls out of the change stream, no rediffing", proven end to end.
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
+  (kak-apply-transaction \"claude\" #f (list (list 1 0 1 0 \"// hi\n// there\n\")))
+  (kak-replace-selections (list \"X\"))
+  (kak-apply-transaction \"claude\" #f (list (list 0 4 2 3 \"ZAP\")))
+  (kak-lsp-sync \"c\")
+  (call-with-output-file \"$tmp/lsp-text\" (lambda (p) (display (kak-buffer-text) p)))
+  (kak-lsp-stop \"c\"))} }" | "$kak" -p "$S"
+sleep 1.0
+if cmp -s "$tmp/lsp-text" "$tmp/lsp-dump"; then
+    echo "  ok: server reconstruction from incremental events is byte-identical"
+else
+    echo "  FAIL: incremental reconstruction mismatch:"
+    diff "$tmp/lsp-text" "$tmp/lsp-dump" | head -5; fails=$((fails + 1))
+fi
 
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3

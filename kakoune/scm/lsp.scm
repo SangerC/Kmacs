@@ -5,11 +5,16 @@
 ;; here is ordinary scheme over the signed FFI: the handshake state machine,
 ;; request/response correlation, buffer sync, diagnostics, definition.
 ;;
-;; v1 scope, honestly stated: one server per filetype per session; full-text
-;; sync (TextDocumentSyncKind.Full — the transaction log's delta stream is
-;; the designed upgrade path to incremental, §4.3/§6.3); diagnostics stored
-;; per uri and surfaced on demand; definition jumps. Server->client requests
-;; are answered with an empty result (enough for the servers v1 targets).
+;; Sync is INCREMENTAL when the server supports it (§6.2's promise, kept:
+;; didChange falls out of the editor's own change stream — kak-track-edits /
+;; kak-edits-since carry each edit with its text, in apply-order coordinates
+;; that are exactly LSP's contentChanges semantics, no rediffing). Any break
+;; in ring continuity (a reload, an untracked span) answers 'gap and the
+;; client falls back to one full-text sync, then re-anchors — wrong deltas
+;; are impossible by construction. Scope, honestly stated: one server per
+;; filetype per session; positions are byte offsets (correct for ASCII;
+;; UTF-16 conversion is the documented next layer); diagnostics stored per
+;; uri and surfaced on demand; server->client requests answered empty.
 ;;
 ;; JSON shape reminder: objects are alists of ("key" . value), arrays are
 ;; vectors, null is 'null.
@@ -81,6 +86,7 @@
     (hash-table-set! st 'next-id 1)
     (hash-table-set! st 'pending (make-hash-table))
     (hash-table-set! st 'diags (make-hash-table))
+    (hash-table-set! st 'synced (make-hash-table)) ; uri -> last synced version
     (hash-table-set! st 'ready #f)
     (hash-table-set! kmacs--lsp-state id st)
     (hash-table-set! kmacs--lsp-by-ft ft id)
@@ -113,34 +119,78 @@
            (hash-table-set! kmacs--lsp-by-ft ft #f)
            #t))))
 
-;; ---- buffer sync (full text, v1) ---------------------------------------
+;; ---- buffer sync: incremental from the edit ring, full-text fallback ----
 (define (kmacs--lsp-uri) (string-append "file://" (kak-buffer-name)))
 
+(define (kmacs--lsp-sync-kind id)   ; 1 = full, 2 = incremental
+  (let* ((st (hash-table-ref kmacs--lsp-state id))
+         (ts (and st (kmacs--lsp-get (hash-table-ref st 'caps) "textDocumentSync"))))
+    (cond ((integer? ts) ts)
+          ((pair? ts) (or (kmacs--lsp-get ts "change") 1))
+          (else 1))))
+
+(define (kmacs--lsp-pos line col)
+  (list (cons "line" line) (cons "character" col)))
+
+;; one ring record -> one LSP contentChanges event; both sides speak
+;; apply-order coordinates, so the mapping is positional, not computed
+(define (kmacs--lsp-edit->event e)
+  (if (equal? (car e) "insert")
+      (list (cons "range" (list (cons "start" (kmacs--lsp-pos (cadr e) (caddr e)))
+                                (cons "end" (kmacs--lsp-pos (cadr e) (caddr e)))))
+            (cons "text" (cadddr e)))
+      (list (cons "range" (list (cons "start" (kmacs--lsp-pos (cadr e) (caddr e)))
+                                (cons "end" (kmacs--lsp-pos (cadddr e) (list-ref e 4)))))
+            (cons "text" ""))))
+
+(define (kmacs--lsp-full-sync id uri)  ; full text; re-anchor the edit ring
+  (let ((v (kak-track-edits)))
+    (kmacs--lsp-notify id "textDocument/didChange"
+      (list (cons "textDocument"
+              (list (cons "uri" uri) (cons "version" v)))
+            (cons "contentChanges"
+              (vector (list (cons "text" (kak-buffer-text)))))))
+    (hash-table-set! (hash-table-ref (hash-table-ref kmacs--lsp-state id) 'synced)
+                     uri v)
+    #t))
+
 (define (kak-lsp-open ft)
-  "(kak-lsp-open ft) didOpen the current buffer (version = kak-buffer-version)"
+  "(kak-lsp-open ft) didOpen the current buffer; starts the edit ring the incremental sync consumes"
   (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
     (and id
-         (begin
+         (let ((v (kak-track-edits))) ; ring anchor == didOpen version
            (kmacs--lsp-notify id "textDocument/didOpen"
              (list (cons "textDocument"
                      (list (cons "uri" (kmacs--lsp-uri))
                            (cons "languageId" ft)
-                           (cons "version" (kak-buffer-version))
+                           (cons "version" v)
                            (cons "text" (kak-buffer-text))))))
+           (hash-table-set! (hash-table-ref (hash-table-ref kmacs--lsp-state id) 'synced)
+                            (kmacs--lsp-uri) v)
            #t))))
 
 (define (kak-lsp-sync ft)
-  "(kak-lsp-sync ft) didChange the current buffer, full text, stamped with its live version"
+  "(kak-lsp-sync ft) didChange the current buffer: incremental events from the edit ring when the server supports it, full text otherwise or on any ring gap"
   (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
     (and id
-         (begin
-           (kmacs--lsp-notify id "textDocument/didChange"
-             (list (cons "textDocument"
-                     (list (cons "uri" (kmacs--lsp-uri))
-                           (cons "version" (kak-buffer-version))))
-                   (cons "contentChanges"
-                     (vector (list (cons "text" (kak-buffer-text)))))))
-           #t))))
+         (let* ((uri (kmacs--lsp-uri))
+                (synced (hash-table-ref (hash-table-ref kmacs--lsp-state id) 'synced))
+                (last (hash-table-ref synced uri)))
+           (if (or (not last) (not (= (kmacs--lsp-sync-kind id) 2)))
+               (kmacs--lsp-full-sync id uri)
+               (let ((edits (kak-edits-since last)))
+                 (cond
+                   ((eq? edits 'gap) (kmacs--lsp-full-sync id uri))
+                   ((null? edits) #t) ; nothing changed since last sync
+                   (else
+                    (kmacs--lsp-notify id "textDocument/didChange"
+                      (list (cons "textDocument"
+                              (list (cons "uri" uri)
+                                    (cons "version" (kak-buffer-version))))
+                            (cons "contentChanges"
+                              (apply vector (map kmacs--lsp-edit->event edits)))))
+                    (hash-table-set! synced uri (kak-buffer-version))
+                    #t))))))))
 
 ;; ---- diagnostics ---------------------------------------------------------
 (define (kak-lsp-diagnostics ft)

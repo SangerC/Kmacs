@@ -750,11 +750,26 @@ initialize/initialized state machine, request/response correlation with
 continuation callbacks, per-uri diagnostic state, full-text `didOpen`/
 `didChange` stamped with the live `kak-buffer-version`, definition jumps,
 polite shutdown, and the `:lsp-*` command surface. Verified against a real
-JSON-RPC server process end to end (phase1 test 34). Scope honesty: v1 sync
-is full-text (`TextDocumentSyncKind.Full`); the transaction log's delta
-stream is the designed upgrade path to incremental `didChange` — the
-substrate exists, the wiring is future work, as are UTF-16 position
-conversion, overlays for in-buffer diagnostics, and completion.
+JSON-RPC server process end to end (phase1 test 34).
+
+*Also delivered: incremental `didChange` — the first bullet above, kept
+literally.* The coordinate-only transaction log cannot feed LSP inserts
+(they need the inserted *text*), so the §7.5 journal choke point gained a
+second consumer: a per-buffer **edit ring** of content-carrying records
+(`kak-track-edits` / `kak-edits-since`), aligned 1:1 with the buffer's
+version stamps. Each record is already in apply-order coordinates — exactly
+LSP's `contentChanges` semantics — so the mapping to events is positional,
+no rediffing. Continuity is self-checking: anything that bypasses the funnel
+(a reload) or misaligns the ring answers `'gap`, and the client falls back
+to one full-text sync and re-anchors — **wrong deltas are impossible by
+construction; at worst the answer is "resync"**. Proven end to end: the fake
+server *applies* the incremental events to its own stored document, and the
+reconstruction is byte-identical to the buffer through a multi-line insert,
+an interactive multicursor edit, and a cross-line replace (phase1 test 34b).
+Scope honesty: positions are byte offsets (right for ASCII and for a
+`positionEncoding: utf-8` negotiation; UTF-16 conversion for legacy servers
+is the next layer), along with overlays for in-buffer diagnostics and
+completion.
 
 ### 6.3 Designed with agents in mind
 

@@ -667,6 +667,50 @@ void journal_notify(Buffer& buffer, EditNotify ev, BufferCoord begin,
     catch (...) {} // journaling must never break editing
 }
 
+// ---- tracked edit rings (§6.2: didChange falls out of the change stream) --
+// The coordinate-only transaction log cannot feed LSP incremental sync —
+// insert events need the inserted TEXT. The journal choke point sees every
+// edit with content in hand, so a second consumer of the same hook keeps a
+// per-buffer ring of content-carrying edit records, aligned 1:1 with the
+// buffer's version stamps (each do_insert/do_erase is exactly one change).
+// Anything that bypasses the funnel (reload) or misaligns the ring marks a
+// GAP; consumers detect it and fall back to a full sync, so the ring can
+// never silently produce wrong deltas.
+
+struct EditRec { bool insert; BufferCoord begin; BufferCoord end; String text; };
+struct EditTrack { size_t base = 0; bool gap = false; std::vector<EditRec> recs; };
+
+std::map<std::string, EditTrack>& edit_tracks() // by buffer name; never destroyed
+{
+    static auto* m = new std::map<std::string, EditTrack>;
+    return *m;
+}
+
+void track_notify(Buffer& buffer, EditNotify ev, BufferCoord begin,
+                  BufferCoord end, StringView content)
+{
+    auto it = edit_tracks().find(std::string{buffer.name().c_str()});
+    if (it == edit_tracks().end() or it->second.gap)
+        return;
+    auto& t = it->second;
+    if (t.base + t.recs.size() != buffer.timestamp()) // a change bypassed the funnel
+    {
+        t.gap = true;
+        t.recs.clear();
+        return;
+    }
+    t.recs.push_back({ev == EditNotify::Insert, begin, end, String{content}});
+}
+
+// the single installed g_edit_notify handler (session lifetime): fan out to
+// the journal (§7.5, gates itself on journal_dir) and the edit rings (§6.2)
+void edit_notify(Buffer& buffer, EditNotify ev, BufferCoord begin,
+                 BufferCoord end, StringView content)
+{
+    journal_notify(buffer, ev, begin, end, content);
+    track_notify(buffer, ev, begin, end, content);
+}
+
 // the g_reload_notify observer (§9.3, disk is just another author): reload()
 // is the one path where content enters a buffer from OUTSIDE the editor — a
 // git checkout, a build step, another process writing the file. Its diff
@@ -686,6 +730,12 @@ void reload_notify(Buffer& buffer, size_t before)
     {
         if (buffer.timestamp() > before) // a forced reload may change nothing
             log_tx(buffer, before, "disk", "");
+        auto tracked = edit_tracks().find(std::string{buffer.name().c_str()});
+        if (tracked != edit_tracks().end()) // content bypassed the ring: gap
+        {
+            tracked->second.gap = true;
+            tracked->second.recs.clear();
+        }
         if (not journal_dir().empty())
         {
             auto it = journal_files().find(std::string{buffer.name().c_str()});
@@ -697,6 +747,60 @@ void reload_notify(Buffer& buffer, size_t before)
         }
     }
     catch (...) {} // observation must never break the reload
+}
+
+// (kak-track-edits) -> the current buffer version. Starts (or restarts) the
+// content-carrying edit ring for the current buffer; pair with
+// kak-edits-since to consume the deltas an incremental didChange needs.
+s7_pointer kak_track_edits(s7_scheme* sc, s7_pointer args)
+{
+    KAK_PRIMITIVE_BEGIN
+        Buffer& buffer = current_context(sc).buffer();
+        auto& t = edit_tracks()[std::string{buffer.name().c_str()}];
+        t.base = buffer.timestamp();
+        t.gap = false;
+        t.recs.clear();
+        return s7_make_integer(sc, (s7_int)t.base);
+    KAK_PRIMITIVE_END
+}
+
+// (kak-edits-since version) -> oldest-first list of content-carrying edits
+// for the current buffer — ("insert" line col text) / ("erase" sl sc el ec),
+// each in the coordinates of the buffer state it applied to (exactly LSP's
+// incremental contentChanges semantics) — or the symbol 'gap when the ring
+// cannot vouch for continuity (untracked, reload, misalignment): the caller
+// must then fall back to a full sync. Wrong deltas are impossible; at worst
+// the answer is "resync".
+s7_pointer kak_edits_since(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_integer(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-edits-since", 1, s7_car(args), "an integer");
+    KAK_PRIMITIVE_BEGIN
+        Buffer& buffer = current_context(sc).buffer();
+        auto it = edit_tracks().find(std::string{buffer.name().c_str()});
+        size_t since = (size_t)s7_integer(s7_car(args));
+        if (it == edit_tracks().end() or it->second.gap or since < it->second.base
+            or it->second.base + it->second.recs.size() != buffer.timestamp())
+            return s7_make_symbol(sc, "gap");
+        auto& t = it->second;
+        s7_pointer res = s7_nil(sc);
+        for (size_t i = t.recs.size(); i > since - t.base; --i)
+        {
+            auto& r = t.recs[i - 1];
+            s7_pointer item = r.insert
+                ? s7_list(sc, 4, make_str(sc, "insert"),
+                          s7_make_integer(sc, (int)r.begin.line),
+                          s7_make_integer(sc, (int)r.begin.column),
+                          make_str(sc, r.text))
+                : s7_list(sc, 5, make_str(sc, "erase"),
+                          s7_make_integer(sc, (int)r.begin.line),
+                          s7_make_integer(sc, (int)r.begin.column),
+                          s7_make_integer(sc, (int)r.end.line),
+                          s7_make_integer(sc, (int)r.end.column));
+            res = s7_cons(sc, item, res);
+        }
+        return res;
+    KAK_PRIMITIVE_END
 }
 
 // (kak-journal-enable [dir]) -> the journal directory. Installs the edit
@@ -712,8 +816,7 @@ s7_pointer kak_journal_enable(s7_scheme* sc, s7_pointer args)
                          Server::instance().session());
         if (not file_exists(dir))
             make_directory(dir, 0700);
-        journal_dir() = dir;
-        g_edit_notify = &journal_notify;
+        journal_dir() = dir; // the session-lifetime edit_notify hook gates on this
         return make_str(sc, dir);
     KAK_PRIMITIVE_END
 }
@@ -722,7 +825,6 @@ s7_pointer kak_journal_enable(s7_scheme* sc, s7_pointer args)
 s7_pointer kak_journal_disable(s7_scheme* sc, s7_pointer args)
 {
     KAK_PRIMITIVE_BEGIN
-        g_edit_notify = nullptr;
         journal_dir() = "";
         for (auto& [name, jf] : journal_files())
             fclose(jf.fp);
@@ -2737,6 +2839,9 @@ constexpr const char* bootstrap = R"scm(
   '("buffer-name" string "buffer name (the file path for file buffers)"))
 (kak-defsig "kak-journal-recover" "replay a write-ahead file and return the recovered buffer content, byte-identical to the buffer at crash time; works from any session" 'string #t
   '("wal-path" string "path to the journal file"))
+(kak-defsig "kak-track-edits" "start (or restart) the content-carrying edit ring for the current buffer; returns the buffer version it anchors to" 'integer #f)
+(kak-defsig "kak-edits-since" "content-carrying edits for the current buffer since a version, oldest first: (insert line col text) / (erase sl sc el ec) in apply-order coordinates (LSP incremental semantics); the symbol gap means continuity cannot be vouched for — do a full resync" 'list #f
+  '("version" integer "the version last synced"))
 (kak-defsig "kak-lsp-spawn" "spawn a language server coprocess speaking JSON-RPC over stdio; returns the connection id. Trusted infrastructure — process spawning is never granted to profiles" 'integer #t
   '("command" string "shell command starting the server"))
 (kak-defsig "kak-lsp-send" "frame and send a JSON-RPC message to a language server; the message is scheme data (objects are alists, arrays are vectors, 'null is null)" 'boolean #t
@@ -2848,7 +2953,7 @@ constexpr const char* bootstrap = R"scm(
             "kak-client-capability" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
             "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
             "kak-ts-set-highlighting" "kak-transactions" "kak-author-stats"
-            "kak-journal-path" "kak-journal-recover"))
+            "kak-journal-path" "kak-journal-recover" "kak-edits-since"))
 
 ;; stock profiles: readonly (observation + introspection) and editor
 ;; (edit surface, no shell/exec reach)
@@ -2868,7 +2973,8 @@ constexpr const char* bootstrap = R"scm(
     "kak-ts-languages" "kak-ts-parse" "kak-ts-query" "kak-ts-select"
     "kak-ts-node-at" "kak-ts-expand" "kak-ts-children"
     "kak-buffer-version" "kak-transactions" "kak-author-stats" "kak-apply-transaction"
-    "kak-rebase-transaction" "kak-apply-changeset"))
+    "kak-rebase-transaction" "kak-apply-changeset"
+    "kak-track-edits" "kak-edits-since"))
 
 ;; kakoune single-quoted strings escape ' by doubling it
 (define (kak-quote s)
@@ -2901,6 +3007,7 @@ s7_scheme* scheme_instance()
     {
         g_scheme = s7_init();
         g_reload_notify = &reload_notify; // §9.3: disk authorship is always on
+        g_edit_notify = &edit_notify;     // §7.5 journal + §6.2 edit rings
         auto define = [](const char* name, s7_function fn, s7_int req, s7_int opt, const char* doc) {
             s7_define_function(g_scheme, name, fn, req, opt, false, doc);
         };
@@ -2933,6 +3040,10 @@ s7_scheme* scheme_instance()
                "(kak-journal-path buffer-name) the WAL path for a buffer");
         define("kak-journal-recover", kak_journal_recover, 1, 0,
                "(kak-journal-recover wal-path) replay a WAL; returns the recovered buffer content");
+        define("kak-track-edits", kak_track_edits, 0, 0,
+               "(kak-track-edits) start the content-carrying edit ring for the current buffer; returns its version");
+        define("kak-edits-since", kak_edits_since, 1, 0,
+               "(kak-edits-since version) content-carrying edits since a version, or 'gap (resync needed)");
         define("kak-lsp-spawn", kak_lsp_spawn, 1, 0,
                "(kak-lsp-spawn command) spawn a language server coprocess; returns the connection id (§6)");
         define("kak-lsp-send", kak_lsp_send, 2, 0,
