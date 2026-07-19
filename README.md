@@ -21,8 +21,9 @@ bake-off ([phase0/](phase0/)).
 
 [phase2/](phase2/) is now the active from-scratch thin core. Its first Scheme
 editor image owns commands, late-bound keymaps, modes, hooks, options,
-registers, selections, and editing operators over a small native versioned
-transaction substrate. [kakoune/](kakoune/) remains the completed Phase 1
+registers, Unicode-safe selection movement, and composable editing operators
+over a small native versioned transaction substrate. [kakoune/](kakoune/)
+remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero

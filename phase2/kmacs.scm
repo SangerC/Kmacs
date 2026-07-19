@@ -7,4 +7,5 @@
 (kmacs-load "runtime")
 (kmacs-load "editor")
 (kmacs-load "editing")
+(kmacs-load "movement")
 (kmacs-load "stock")

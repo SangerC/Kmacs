@@ -144,6 +144,55 @@ static s7_pointer core_buffer_slice(s7_scheme *sc, s7_pointer args)
     return s7_make_string_with_length(sc, current->text + start, end - start);
 }
 
+static uint32_t decode_utf8(const unsigned char *text, size_t remaining, size_t *width)
+{
+    unsigned char a = text[0];
+    if (a < 0x80) {
+        *width = 1;
+        return a;
+    }
+    if (remaining >= 2 && a >= 0xC2 && a <= 0xDF && (text[1] & 0xC0) == 0x80) {
+        *width = 2;
+        return ((uint32_t)(a & 0x1F) << 6) | (uint32_t)(text[1] & 0x3F);
+    }
+    if (remaining >= 3 && (text[1] & 0xC0) == 0x80 && (text[2] & 0xC0) == 0x80 &&
+        ((a >= 0xE1 && a <= 0xEC) || (a >= 0xEE && a <= 0xEF) ||
+         (a == 0xE0 && text[1] >= 0xA0) || (a == 0xED && text[1] <= 0x9F))) {
+        *width = 3;
+        return ((uint32_t)(a & 0x0F) << 12) | ((uint32_t)(text[1] & 0x3F) << 6) |
+               (uint32_t)(text[2] & 0x3F);
+    }
+    if (remaining >= 4 && (text[1] & 0xC0) == 0x80 && (text[2] & 0xC0) == 0x80 &&
+        (text[3] & 0xC0) == 0x80 &&
+        ((a >= 0xF1 && a <= 0xF3) || (a == 0xF0 && text[1] >= 0x90) ||
+         (a == 0xF4 && text[1] <= 0x8F))) {
+        *width = 4;
+        return ((uint32_t)(a & 0x07) << 18) | ((uint32_t)(text[1] & 0x3F) << 12) |
+               ((uint32_t)(text[2] & 0x3F) << 6) | (uint32_t)(text[3] & 0x3F);
+    }
+    *width = 1;
+    return 0xFFFD;
+}
+
+static s7_pointer core_buffer_codepoints(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    s7_pointer result = s7_nil(sc);
+    size_t offset = 0;
+    while (offset < current->length) {
+        size_t width = 0;
+        uint32_t codepoint = decode_utf8((const unsigned char *)current->text + offset,
+                                         current->length - offset, &width);
+        result = s7_cons(sc,
+                         s7_list(sc, 3, s7_make_integer(sc, codepoint),
+                                 s7_make_integer(sc, (s7_int)offset),
+                                 s7_make_integer(sc, (s7_int)(offset + width))),
+                         result);
+        offset += width;
+    }
+    return s7_reverse(sc, result);
+}
+
 static int compare_edits(const void *left, const void *right)
 {
     const Edit *a = left;
@@ -315,6 +364,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return a string's byte length.");
     s7_define_function(sc, "core-buffer-slice", core_buffer_slice, 2, 0, false,
                        "Return the text in a half-open byte range.");
+    s7_define_function(sc, "core-buffer-codepoints", core_buffer_codepoints, 0, 0, false,
+                       "Return decoded (codepoint start-byte end-byte) records.");
     s7_define_function(sc, "core-apply-transaction", core_apply_transaction, 3, 0, false,
                        "Atomically apply (start end text) edits at an exact base version.");
     s7_define_function(sc, "core-undo", core_undo, 1, 0, false,

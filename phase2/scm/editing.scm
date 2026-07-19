@@ -7,7 +7,18 @@
                (integer? (car range)) (integer? (cadr range))
                (>= (car range) 0) (>= (cadr range) 0))
     (error 'invalid-selection "a selection must be two non-negative byte offsets"))
+  (let ((limit (core-byte-length (core-buffer-text))))
+    (when (or (> (car range) limit) (> (cadr range) limit))
+      (error 'invalid-selection "selection is outside the buffer")))
   (if (<= (car range) (cadr range)) range (list (cadr range) (car range))))
+
+(define (selection-range selection)
+  (if (<= (car selection) (cadr selection))
+      selection
+      (list (cadr selection) (car selection))))
+
+(define (selection-ranges)
+  (map selection-range *selections*))
 
 (define (insert-range range ranges)
   (cond ((null? ranges) (list range))
@@ -34,6 +45,13 @@
   *selections*)
 
 (define (selections) *selections*)
+
+(define (set-raw-selections selections)
+  (unless (and (list? selections) (not (null? selections)))
+    (error 'invalid-selection "the selection list must not be empty"))
+  (for-each normalize-range selections)
+  (set! *selections* selections)
+  *selections*)
 
 (define (replacement-list replacements)
   (let ((values (if (string? replacements)
@@ -62,7 +80,7 @@
 
 (define (apply-to-selections replacements author collapse?)
   (let* ((values (replacement-list replacements))
-         (ranges *selections*)
+         (ranges (selection-ranges))
          (next (ranges-after-replace ranges values collapse?)))
     (core-apply-transaction author (core-buffer-version)
                             (selection-edits ranges values))
@@ -82,7 +100,8 @@
   (core-buffer-version))
 
 (define (selected-texts)
-  (map (lambda (range) (core-buffer-slice (car range) (cadr range))) *selections*))
+  (map (lambda (range) (core-buffer-slice (car range) (cadr range)))
+       (selection-ranges)))
 
 (define (yank-selections)
   (set-register "\"" (selected-texts)))
@@ -100,4 +119,3 @@
 
 (define (undo . rest) (core-undo (if (null? rest) "interactive" (car rest))))
 (define (redo . rest) (core-redo (if (null? rest) "interactive" (car rest))))
-

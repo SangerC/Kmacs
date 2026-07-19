@@ -49,18 +49,26 @@ relocatable bootstrap for modules in `scm/`:
   validated options, multi-value registers, modes, and keymaps;
 - `editing.scm` owns selections, multicursor transforms, yank/delete/paste,
   insertion, and the Scheme-facing undo/redo policy;
+- `movement.scm` owns character, line, and word movement over decoded Unicode
+  records, including oriented extension selections;
 - `stock.scm` defines the initial normal/insert mode commands and mappings.
 
 The behavioral test drives the whole intended route—key input to a Scheme
 mode/keymap, through a re-definable Scheme command and editing operator, into
 one native transaction. Redefining a mapped command changes the next keypress
 without remapping it. Hook failures are contained so later hooks still run.
+Movement and operators are independent: `w` selects the next word and `d`
+deletes whatever is selected, so `w d` composes without an operator-specific
+native command. Character motion preserves UTF-8 byte boundaries and selection
+orientation; decoding is a narrow native storage service, while Scheme decides
+line, word, movement, and extension policy.
 
 This is not yet an interactive terminal editor. The batch host is retained as
-a deterministic image harness while command semantics grow. Next comes richer
-selection movement and operator composition, followed by the session event
-loop and client protocol; the persistent rope can replace snapshot copying
-behind the already-tested transaction API when workload demands it.
+a deterministic image harness while command semantics grow. Character, line,
+and next-word motion plus operator composition are now present. Next comes a
+session event loop and client protocol so this same image can serve more than a
+batch expression; the persistent rope can replace snapshot copying behind the
+already-tested transaction API when workload demands it.
 
 ## Bootstrap
 

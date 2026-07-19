@@ -137,4 +137,34 @@ assert_eq "image loading is runtime-relative" '"ok"' \
     "$(cd .. && phase2/bin/kmacs-core phase2/kmacs.scm '' \
         '(begin (define-command "cwd-proof" (lambda () "ok")) (execute-command "cwd-proof"))')"
 
+assert_eq "character movement preserves UTF-8 byte boundaries" \
+    '(((3 1)) ("é") ((1 3)))' \
+    "$(run aéx \
+        '(begin (set-selections (list (list 1 1)))
+                (handle-key "l") (handle-key "H")
+                (list (selections) (selected-texts) (selection-ranges)))')"
+
+assert_eq "line motions are Scheme policy over byte coordinates" \
+    '(((4 4)) ((7 7)))' \
+    "$(run 'abc
+def' \
+        '(begin (set-selections (list (list 5 5)))
+                (handle-key "0")
+                (let ((start (selections)))
+                  (handle-key "$")
+                  (list start (selections))))')"
+
+assert_eq "selection then operator composes through independent commands" \
+    '("one " ("two") ((4 4)) 1)' \
+    "$(run 'one two' \
+        '(begin (handle-key "w") (handle-key "w") (handle-key "d")
+                (list (core-buffer-text) (register "\"")
+                      (selections) (core-buffer-version)))')"
+
+assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' \
+    "$(run 'α, β2!' \
+        '(begin (set-selections (list (list 2 2)))
+                (select-next-word)
+                (list (car (selection-ranges)) (car (selected-texts))))')"
+
 printf 'phase2 scheme editor: ok\n'
