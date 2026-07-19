@@ -166,6 +166,8 @@
 (define-signature "open-file" "Open a file as a named buffer and switch to it." 'string #f 'edit
   '(path string "File path to open."))
 (define-signature "save-buffer" "Atomically save the current file-backed buffer." 'string #f 'edit)
+(define-signature "fork-buffer" "Fork the current snapshot without copying text and switch to it." 'string #f 'edit
+  '(name string "Unique name for the independent fork."))
 (define-signature "core-storage-stats"
   "Return live rope nodes, leaves, leaf bytes, and retained snapshots." 'list #f 'read)
 (define-signature "core-buffer-slice" "Return a half-open byte range." 'string #f 'read

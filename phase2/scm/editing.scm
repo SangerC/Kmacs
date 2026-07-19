@@ -27,6 +27,12 @@
     (restore-selection-context)
     name))
 
+(define (fork-buffer name)
+  (save-selection-context)
+  (let ((fork (core-buffer-fork name)))
+    (restore-selection-context)
+    fork))
+
 (define (save-buffer)
   (core-buffer-save))
 

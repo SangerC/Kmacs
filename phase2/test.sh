@@ -116,6 +116,19 @@ assert_eq "persistent rope structurally shares retained snapshots" \
              (list before-undo shared snapshots
                    (core-buffer-slice 2047 2050))))')"
 
+assert_eq "buffer forks share their root then diverge independently" \
+    '(#t "Xaaa" 1 "aaaa" 0)' \
+    "$(run "$large_buffer" \
+        '(let ((bytes-before (caddr (core-storage-stats))))
+           (fork-buffer "proposal")
+           (let ((shared (= bytes-before (caddr (core-storage-stats)))))
+             (replace-selection 0 1 "X")
+             (let ((fork-text (core-buffer-slice 0 4))
+                   (fork-version (core-buffer-version)))
+               (switch-buffer "*scratch*")
+               (list shared fork-text fork-version
+                     (core-buffer-slice 0 4) (core-buffer-version))))))')"
+
 assert_eq "named buffers keep independent text versions and history" \
     '(("*scratch*" "notes") "root" 0 "Note!" 1)' \
     "$(run root \

@@ -34,7 +34,7 @@ it there.
    buffer primitives support the first Scheme-defined editing command.
 2. **Editing kernel (done, first form):** selections, atomic transactions,
    undo/redo, authorship, exact-version rejection, and conflict-detecting stale
-   rebase run over persistent rope snapshots.
+   rebase run over persistent rope snapshots; named forks branch in O(1).
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
    a generated agent API projection over named shared buffers and per-client
@@ -301,6 +301,23 @@ and modified state, and the terminal status line shows `[+]` for unsaved work.
 
 The batch test opens a temporary file, edits and saves it, verifies exact bytes
 on disk, and proves a second open reuses the same clean named buffer.
+
+### Cheap buffer forks
+
+`fork-buffer` creates a named, independent buffer from the current immutable
+snapshot and switches only the requesting client to it. The new buffer begins
+at version zero with empty undo and transaction history. Its rope root is
+reference-counted rather than flattened or copied, so creating a fork is O(1)
+in buffer size. Later edits use copy-on-write rope construction: unchanged
+subtrees remain shared while versions, history, selections, and dirty state
+diverge independently.
+
+This is the native mechanism required by DESIGN §4.4's proposal-state model:
+an agent can work in a cheap branch, while Scheme policy can present a diff and
+choose whether to merge it. The signed `fork-buffer` surface requires edit
+authority. The storage regression forks a 4 KiB buffer, proves live leaf bytes
+do not increase at fork time, edits the fork, and verifies the source remains
+at its original text and version.
 
 ### Optimistic concurrency and rebase
 

@@ -361,6 +361,23 @@ static EditorBuffer *create_buffer(const char *name, const char *text, size_t le
     return buffer;
 }
 
+static EditorBuffer *fork_buffer(const char *name, EditorBuffer *source)
+{
+    if (find_buffer(name))
+        return NULL;
+    EditorBuffer *buffer = checked_realloc(NULL, sizeof(*buffer));
+    *buffer = (EditorBuffer){0};
+    buffer->name = copy_c_string(name);
+    buffer->snapshot = snapshot_from_rope(rope_retain(source->snapshot->root));
+    buffer->initial_length = source->snapshot->length;
+    if (buffer_count == buffer_capacity) {
+        buffer_capacity = buffer_capacity ? buffer_capacity * 2 : 8;
+        buffers = checked_realloc(buffers, buffer_capacity * sizeof(*buffers));
+    }
+    buffers[buffer_count++] = buffer;
+    return buffer;
+}
+
 static void snapshot_free(Snapshot *snapshot);
 static void stack_clear(Snapshot **stack, size_t *count);
 
@@ -592,6 +609,22 @@ static s7_pointer core_buffer_switch(s7_scheme *sc, s7_pointer args)
     EditorBuffer *buffer = find_buffer(s7_string(name));
     if (!buffer)
         return core_error(sc, "unknown-buffer", "buffer does not exist");
+    active_buffer = buffer;
+    if (active_client_buffer_slot)
+        *active_client_buffer_slot = buffer;
+    return s7_make_string(sc, buffer->name);
+}
+
+static s7_pointer core_buffer_fork(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-buffer-fork", 1, name, "a string");
+    if (s7_string_length(name) == 0)
+        return core_error(sc, "invalid-buffer-name", "buffer name must not be empty");
+    EditorBuffer *buffer = fork_buffer(s7_string(name), active_buffer);
+    if (!buffer)
+        return core_error(sc, "buffer-exists", "buffer name already exists");
     active_buffer = buffer;
     if (active_client_buffer_slot)
         *active_client_buffer_slot = buffer;
@@ -1037,6 +1070,8 @@ static void define_primitives(s7_scheme *sc)
                        "Create a named buffer without switching clients.");
     s7_define_function(sc, "core-buffer-switch", core_buffer_switch, 1, 0, false,
                        "Switch the requesting client to a named buffer.");
+    s7_define_function(sc, "core-buffer-fork", core_buffer_fork, 1, 0, false,
+                       "Fork the current immutable snapshot and switch the requesting client.");
     s7_define_function(sc, "core-buffer-open", core_buffer_open, 1, 0, false,
                        "Open a file into a named buffer and switch the requesting client.");
     s7_define_function(sc, "core-buffer-save", core_buffer_save, 0, 0, false,
