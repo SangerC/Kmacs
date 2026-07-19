@@ -22,7 +22,7 @@ bake-off ([phase0/](phase0/)).
 [kakoune/](kakoune/) is the fork tree with s7 Scheme compiled into the editor
 and a broad FFI on top. Everything below runs in-process and is covered by
 end-to-end tests: **upstream's 533-test suite still passes with zero
-regressions**, the phase-1 suite asserts 72 behaviors, and the MCP bridge
+regressions**, the phase-1 suite asserts 76 behaviors, and the MCP bridge
 suite drives the real agent protocol. Build and test with `make` / `make test`.
 
 ### The extension substrate
@@ -45,11 +45,11 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   injected world (safe base + granted primitives; everything else denied by an
   allowlist sweep that closes the confused-deputy escape). Profiles bind to
   client identity, so an agent connection is confined without its cooperation.
-- **Nine stock extensions**, autoloaded from [kakoune/scm/](kakoune/scm/) and
+- **Ten stock extensions**, autoloaded from [kakoune/scm/](kakoune/scm/) and
   written entirely in the extension language: interactive Magit-class
   `git-status`, menu pickers, cross-session shared registers, workspace
-  resolution + switcher, the agent roster, crash-recovery commands, and
-  tree-sitter objects + highlighting.
+  resolution + switcher, the agent roster, crash-recovery commands, the LSP
+  client, and tree-sitter objects + highlighting.
 
 ### AI as a first-class client (DESIGN §4)
 
@@ -99,6 +99,18 @@ suite drives the real agent protocol. Build and test with `make` / `make test`.
   in kakoune's registry, configured from scheme, reparsing incrementally
   (prefix/suffix diff → one `ts_tree_edit`) with the query compiled ahead of
   time. Verified byte-identical to a full parse after live edits.
+
+### Language intelligence (DESIGN §6)
+
+- **The LSP client, split the eglot way** — core owns the transport
+  (`kak-lsp-spawn` runs the server as a persistent coprocess; JSON-RPC framed
+  on the editor's own event loop; JSON ↔ scheme data directly), while the
+  whole protocol lives in [lsp.scm](kakoune/scm/lsp.scm), redefinable live:
+  handshake, request correlation, per-buffer diagnostics, definition jumps.
+  `didOpen`/`didChange` are stamped with the same buffer version the
+  transaction layer uses — one version-stamp story across editing and
+  language intelligence. v1 syncs full text; the transaction delta stream is
+  the designed upgrade path to incremental.
 
 ### Workspaces (DESIGN §9)
 

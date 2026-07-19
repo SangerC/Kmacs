@@ -439,15 +439,41 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   event became this dedicated hook — reload attribution needed the
   pre-reload version stamp, which the edit-record shape couldn't carry.
 
+- **The LSP client spine** (`scheme.cc` transport, `scm/lsp.scm` protocol,
+  DESIGN §6 — language intelligence begins): eglot's architecture, realized.
+  Core owns exactly what §6.2 assigns it — `kak-lsp-spawn` runs a language
+  server as a persistent coprocess (§8.5) with framed JSON-RPC replies
+  arriving on the editor's own event loop (§8.3), and JSON maps to s7 data
+  directly (objects↔alists, arrays↔vectors, null↔'null; kakoune's own json.cc
+  lacks null/floats so the converter is new). Everything with an opinion is
+  `lsp.scm`, live-redefinable scheme: the handshake state machine,
+  request/response correlation via continuation callbacks, per-uri diagnostic
+  state, full-text didOpen/didChange stamped with the live
+  `kak-buffer-version`, definition jumps, polite shutdown, and `:lsp-start`
+  / `:lsp-diagnostics` / `:lsp-definition` commands. Verified against a real
+  JSON-RPC server process (`fake-lsp.py`, deterministic) — phase1 test 34
+  asserts the handshake completes, didOpen pushes diagnostics back, didChange
+  carries the version a real authored transaction produced, and definition
+  round-trips through request correlation. v1 sync is full-text; the
+  transaction log's delta stream is the designed upgrade path to incremental
+  didChange. UTF-16 positions, overlay diagnostics, and completion are the
+  next layers.
+
 ## Next
 
-The transaction/journal and presence stories are complete. One documented
-micro-optimization remains open by choice: an O(edit-size) incremental reparse
-that consumes the transaction deltas directly instead of the current
-prefix/suffix diff. It is **deliberately deferred** — the prefix/suffix
-approach derives the tree-sitter edit from old-vs-new text, which makes it
-correct for *any* edit source and impossible to corrupt subtree reuse with a
-bad edit descriptor; consuming raw deltas would trade that robustness for a
-constant-factor win on already-fast, already-incremental code. The refinement
-is worth doing only if profiling on very large buffers shows the prefix/suffix
-scan to be a real cost, which it is not today.
+The transaction/journal/presence stories are complete and the LSP arc is
+open. Next layers on the LSP spine: incremental `didChange` from the
+transaction delta stream (the substrate exists; wiring it replaces full-text
+sync), UTF-16 position conversion for non-ASCII lines, in-buffer diagnostic
+rendering (wants §4.4 overlays or a range-specs bridge), references through
+the picker, and completion. From §9.3: per-agent disk attribution
+("disk/agent-X") and reload-as-rebase against unsaved edits.
+
+One micro-optimization stays open by choice: an O(edit-size) tree-sitter
+reparse consuming transaction deltas directly instead of the prefix/suffix
+diff. **Deliberately deferred** — the prefix/suffix approach derives the edit
+from old-vs-new text, correct for *any* edit source and impossible to corrupt
+subtree reuse with a bad descriptor; raw deltas would trade that robustness
+for a constant-factor win on already-fast code. Worth doing only if profiling
+on very large buffers shows the scan to be a real cost, which it is not
+today.

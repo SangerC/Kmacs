@@ -739,6 +739,23 @@ For the third time — after Magit-class UIs and the terminal viewer — a hard
 feature reduces to a test of the same primitive set. That convergence is the
 strongest evidence yet that the core API is shaped right.
 
+*Delivered, first form (phase 1): the client spine, split exactly as this
+section prescribes.* Core owns the transport: `kak-lsp-spawn` runs the server
+as a persistent coprocess (§8.5 fix 1) with replies arriving on the editor's
+own event loop (§8.3), `kak-lsp-send` frames JSON-RPC, and JSON converts to
+s7 data directly — objects are alists, arrays vectors, `null` is `'null`
+(kakoune's own json.cc lacks null/floats, which real traffic uses).
+Everything with an opinion is `scm/lsp.scm`, redefinable live: the
+initialize/initialized state machine, request/response correlation with
+continuation callbacks, per-uri diagnostic state, full-text `didOpen`/
+`didChange` stamped with the live `kak-buffer-version`, definition jumps,
+polite shutdown, and the `:lsp-*` command surface. Verified against a real
+JSON-RPC server process end to end (phase1 test 34). Scope honesty: v1 sync
+is full-text (`TextDocumentSyncKind.Full`); the transaction log's delta
+stream is the designed upgrade path to incremental `didChange` — the
+substrate exists, the wiring is future work, as are UTF-16 position
+conversion, overlays for in-buffer diagnostics, and completion.
+
 ### 6.3 Designed with agents in mind
 
 The headless test says agents emphatically need LSP — and today's editors

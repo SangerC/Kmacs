@@ -867,6 +867,40 @@ if cmp -s "$tmp/dk-expected" "$tmp/dk-recovered"; then
     echo "  ok: WAL re-baselined across the reload; recovery still byte-identical"
 else echo "  FAIL: post-reload recovery mismatch"; fails=$((fails + 1)); fi
 
+# 34. the LSP client spine (§6): a language server as a persistent coprocess
+# on the editor's event loop. Core owns the transport (spawn, Content-Length
+# framing, JSON<->scheme); scm/lsp.scm owns the protocol. Against a real
+# JSON-RPC server process (the deterministic fake in fake-lsp.py):
+# handshake completes, didOpen pushes diagnostics back, didChange carries
+# the live buffer version from a real authored transaction, and
+# textDocument/definition round-trips through request/response correlation.
+printf 'int TODO;\nint main() { return 0; }\n' > "$tmp/lsp-code.c"
+printf '%s\n' "s7 %{(kak-lsp-start \"c\" \"python3 $here/fake-lsp.py\" \"/w\")}" | "$kak" -p "$S"
+sleep 1.0
+printf '%s\n' "s7 %{(call-with-output-file \"$tmp/lsp-ready\" (lambda (p) (write (kak-lsp-ready \"c\") p)))}
+edit $tmp/lsp-code.c
+s7 %{(kak-lsp-open \"c\")}" | "$kak" -p "$S"
+sleep 1.0
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
+  (call-with-output-file \"$tmp/lsp-d1\" (lambda (p) (write (kak-lsp-diagnostics \"c\") p)))
+  (kak-apply-transaction \"claude\" (kak-buffer-version) (list (list 0 4 0 8 \"DONE\")))
+  (kak-lsp-sync \"c\")
+  (kak-lsp-definition \"c\" (lambda (loc)
+    (call-with-output-file \"$tmp/lsp-def\" (lambda (p) (write loc p))))))} }" | "$kak" -p "$S"
+sleep 1.2
+printf '%s\n' "evaluate-commands -buffer $tmp/lsp-code.c %{ s7 %{(begin
+  (call-with-output-file \"$tmp/lsp-d2\" (lambda (p) (write (kak-lsp-diagnostics \"c\") p)))
+  (kak-lsp-stop \"c\"))} }" | "$kak" -p "$S"
+sleep 0.5
+assert_eq "lsp handshake completed (initialize/initialized)" "#t" "$(cat "$tmp/lsp-ready" 2>/dev/null)"
+assert_eq "didOpen pushed diagnostics back through the event loop" \
+    '((0 0 1 "opened v1 len35"))' "$(cat "$tmp/lsp-d1" 2>/dev/null)"
+# the didChange carried the buffer's LIVE version (1 -> 3: erase+insert)
+assert_eq "didChange full-sync stamped with the live buffer version" \
+    '((0 0 1 "synced v3 len35"))' "$(cat "$tmp/lsp-d2" 2>/dev/null)"
+assert_eq "definition round-trips via request/response correlation" \
+    '("/DEF/target.c" 41 2)' "$(cat "$tmp/lsp-def" 2>/dev/null)"
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

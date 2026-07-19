@@ -17,6 +17,7 @@
 #include "register_manager.hh"
 #include "selection.hh"
 #include "string_utils.hh"
+#include "utf8.hh"
 #include "utils.hh"
 
 #include "s7.h"
@@ -26,7 +27,9 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <netdb.h>
+#include <csignal>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -837,6 +840,472 @@ s7_pointer kak_journal_recover(s7_scheme* sc, s7_pointer args)
             }
         }
         return make_str(sc, buffer_full_text(replay));
+    KAK_PRIMITIVE_END
+}
+
+// ---- the LSP transport (DESIGN §6, §8.5): JSON-RPC over the event loop ----
+// Language intelligence begins here. Per §6.2 the split is strict: CORE owns
+// the transport — spawn the server as a persistent coprocess (§8.5 fix 1),
+// frame and parse JSON-RPC (per-byte work, §8.4) — while the PROTOCOL lives
+// in the extension language (scm/lsp.scm decides what to send and how to
+// react). Messages arrive on kakoune's own event loop (§8.3: the hot path
+// never awaits the wire; replies dispatch into scheme like stream events).
+//
+// JSON maps to s7 directly — one conversion, no intermediate tree:
+//   object <-> alist of ("key" . value)     array <-> vector
+//   null   <-> 'null                        true/false <-> #t/#f
+//   number <-> integer or real              string <-> string
+// (kakoune's own json.cc lacks null/floats, which real LSP traffic uses, so
+// the converter lives here rather than patching the upstream parser.)
+
+struct JsonCursor
+{
+    const char* p;
+    const char* end;
+    void ws() { while (p < end and (*p == ' ' or *p == '\t' or *p == '\n' or *p == '\r')) ++p; }
+    [[noreturn]] void fail(const char* what) const
+    { throw runtime_error(format("json: {}", what)); }
+    char peek() const { if (p >= end) fail("truncated"); return *p; }
+    void expect(char c) { if (peek() != c) fail("unexpected character"); ++p; }
+    bool lit(const char* s)
+    {
+        size_t n = ::strlen(s);
+        if ((size_t)(end - p) >= n and memcmp(p, s, n) == 0) { p += n; return true; }
+        return false;
+    }
+    unsigned hex4()
+    {
+        if (end - p < 4) fail("truncated \\u escape");
+        unsigned v = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            char h = *p++;
+            v <<= 4;
+            if (h >= '0' and h <= '9') v += h - '0';
+            else if (h >= 'a' and h <= 'f') v += h - 'a' + 10;
+            else if (h >= 'A' and h <= 'F') v += h - 'A' + 10;
+            else fail("bad \\u escape");
+        }
+        return v;
+    }
+};
+
+// NOTE: callers must run this with s7 GC disabled — nested structures are
+// built through many allocations and intermediate nodes are not yet rooted
+s7_pointer json_to_s7(s7_scheme* sc, JsonCursor& c)
+{
+    c.ws();
+    char ch = c.peek();
+    if (ch == '{')
+    {
+        ++c.p;
+        c.ws();
+        if (c.peek() == '}') { ++c.p; return s7_nil(sc); }
+        s7_pointer obj = s7_nil(sc); // built reversed
+        while (true)
+        {
+            c.ws();
+            if (c.peek() != '"') c.fail("object key must be a string");
+            s7_pointer key = json_to_s7(sc, c);
+            c.ws();
+            c.expect(':');
+            s7_pointer val = json_to_s7(sc, c);
+            obj = s7_cons(sc, s7_cons(sc, key, val), obj);
+            c.ws();
+            if (c.peek() == ',') { ++c.p; continue; }
+            c.expect('}');
+            break;
+        }
+        return s7_reverse(sc, obj);
+    }
+    if (ch == '[')
+    {
+        ++c.p;
+        c.ws();
+        if (c.peek() == ']') { ++c.p; return s7_make_vector(sc, 0); }
+        std::vector<s7_pointer> items;
+        while (true)
+        {
+            items.push_back(json_to_s7(sc, c));
+            c.ws();
+            if (c.peek() == ',') { ++c.p; continue; }
+            c.expect(']');
+            break;
+        }
+        s7_pointer vec = s7_make_vector(sc, (s7_int)items.size());
+        for (size_t i = 0; i < items.size(); ++i)
+            s7_vector_set(sc, vec, (s7_int)i, items[i]);
+        return vec;
+    }
+    if (ch == '"')
+    {
+        ++c.p;
+        String out;
+        while (true)
+        {
+            if (c.p >= c.end) c.fail("unterminated string");
+            char x = *c.p++;
+            if (x == '"') break;
+            if (x != '\\') { out += x; continue; }
+            if (c.p >= c.end) c.fail("truncated escape");
+            char e = *c.p++;
+            switch (e)
+            {
+            case '"': out += '"'; break;
+            case '\\': out += '\\'; break;
+            case '/': out += '/'; break;
+            case 'n': out += '\n'; break;
+            case 't': out += '\t'; break;
+            case 'r': out += '\r'; break;
+            case 'b': out += '\b'; break;
+            case 'f': out += '\f'; break;
+            case 'u':
+            {
+                unsigned cp = c.hex4();
+                if (cp >= 0xD800 and cp <= 0xDBFF and c.end - c.p >= 6
+                    and c.p[0] == '\\' and c.p[1] == 'u')
+                {
+                    JsonCursor probe{c.p + 2, c.end};
+                    unsigned lo = probe.hex4();
+                    if (lo >= 0xDC00 and lo <= 0xDFFF)
+                    {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        c.p = probe.p;
+                    }
+                }
+                utf8::dump(std::back_inserter(out), (Codepoint)cp);
+                break;
+            }
+            default: c.fail("unknown escape");
+            }
+        }
+        return make_str(sc, out);
+    }
+    if (c.lit("true")) return s7_t(sc);
+    if (c.lit("false")) return s7_f(sc);
+    if (c.lit("null")) return s7_make_symbol(sc, "null");
+    const char* start = c.p;
+    if (ch == '-') ++c.p;
+    while (c.p < c.end and *c.p >= '0' and *c.p <= '9') ++c.p;
+    bool real = false;
+    if (c.p < c.end and *c.p == '.')
+    {
+        real = true;
+        ++c.p;
+        while (c.p < c.end and *c.p >= '0' and *c.p <= '9') ++c.p;
+    }
+    if (c.p < c.end and (*c.p == 'e' or *c.p == 'E'))
+    {
+        real = true;
+        ++c.p;
+        if (c.p < c.end and (*c.p == '+' or *c.p == '-')) ++c.p;
+        while (c.p < c.end and *c.p >= '0' and *c.p <= '9') ++c.p;
+    }
+    if (c.p == start or (ch == '-' and c.p == start + 1))
+        c.fail("expected a value");
+    String num{start, c.p};
+    if (real)
+        return s7_make_real(sc, strtod(num.c_str(), nullptr));
+    return s7_make_integer(sc, strtoll(num.c_str(), nullptr, 10));
+}
+
+void s7_to_json(s7_scheme* sc, s7_pointer v, String& out)
+{
+    if (s7_is_string(v))
+    {
+        out += '"';
+        StringView sv{s7_string(v), s7_string(v) + s7_string_length(v)};
+        for (char x : sv)
+        {
+            if (x == '"') out += "\\\"";
+            else if (x == '\\') out += "\\\\";
+            else if (x == '\n') out += "\\n";
+            else if (x == '\t') out += "\\t";
+            else if (x == '\r') out += "\\r";
+            else if ((unsigned char)x < 0x20)
+            {
+                char buf[8];
+                snprintf(buf, sizeof buf, "\\u%04x", (unsigned char)x);
+                out += buf;
+            }
+            else out += x;
+        }
+        out += '"';
+    }
+    else if (s7_is_boolean(v))
+        out += s7_boolean(sc, v) ? "true" : "false";
+    else if (s7_is_integer(v))
+        out += std::to_string((long long)s7_integer(v)).c_str();
+    else if (s7_is_real(v))
+    {
+        char buf[32];
+        snprintf(buf, sizeof buf, "%.17g", s7_real(v));
+        out += buf;
+    }
+    else if (s7_is_symbol(v) and StringView{s7_symbol_name(v)} == "null")
+        out += "null";
+    else if (s7_is_null(sc, v))
+        out += "{}"; // empty alist: the empty object
+    else if (s7_is_pair(v)) // alist -> object
+    {
+        out += '{';
+        bool first = true;
+        for (s7_pointer q = v; s7_is_pair(q); q = s7_cdr(q))
+        {
+            s7_pointer entry = s7_car(q);
+            if (not s7_is_pair(entry) or not s7_is_string(s7_car(entry)))
+                throw runtime_error("json: objects are alists of (\"key\" . value)");
+            if (not first) out += ',';
+            first = false;
+            s7_to_json(sc, s7_car(entry), out);
+            out += ':';
+            s7_to_json(sc, s7_cdr(entry), out);
+        }
+        out += '}';
+    }
+    else if (s7_is_vector(v)) // vector -> array
+    {
+        out += '[';
+        s7_int len = s7_vector_length(v);
+        for (s7_int i = 0; i < len; ++i)
+        {
+            if (i > 0) out += ',';
+            s7_to_json(sc, s7_vector_ref(sc, v, i), out);
+        }
+        out += ']';
+    }
+    else
+        throw runtime_error("json: unserializable value (use alist/vector/string/number/boolean/'null)");
+}
+
+struct LspConn
+{
+    pid_t pid = -1;
+    int to_child = -1;   // requests are written here (the server's stdin)
+    int from_child = -1; // the watcher fd (the server's stdout)
+    std::string inbuf;
+    std::unique_ptr<FDWatcher> watcher;
+    bool dead = false;
+};
+
+std::map<int, LspConn>& lsp_conns() // keyed by from_child fd; never destroyed
+{
+    static auto* m = new std::map<int, LspConn>;
+    return *m;
+}
+
+void lsp_write_all(int fd, StringView data)
+{
+    const char* p = data.data();
+    size_t left = (size_t)(int)data.length();
+    while (left > 0)
+    {
+        ssize_t n = ::write(fd, p, left);
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            throw runtime_error(format("lsp: write failed: {}", strerror(errno)));
+        }
+        p += n;
+        left -= (size_t)n;
+    }
+}
+
+// parse one framed body and hand it to scheme (kmacs--lsp-dispatch), in an
+// empty context like stream events; errors are logged, never thrown — there
+// is no caller on the event loop to catch them
+void lsp_dispatch_message(int fd, const std::string& body)
+{
+    Context empty_context{Context::EmptyContextFlag{}};
+    Context* prev = g_context;
+    g_context = &empty_context;
+    auto restore = on_scope_end([prev] { g_context = prev; });
+    try
+    {
+        s7_gc_on(g_scheme, false); // json_to_s7 builds unrooted intermediates
+        JsonCursor c{body.data(), body.data() + body.size()};
+        s7_pointer msg = json_to_s7(g_scheme, c);
+        s7_int loc = s7_gc_protect(g_scheme, msg);
+        s7_gc_on(g_scheme, true);
+        auto unprotect = on_scope_end([loc] { s7_gc_unprotect_at(g_scheme, loc); });
+        s7_pointer res = s7_call(g_scheme, s7_name_to_value(g_scheme, "kmacs--lsp-dispatch"),
+                                 s7_list(g_scheme, 2, s7_make_integer(g_scheme, fd), msg));
+        if (s7_is_string(res) and s7_string(res)[0] != '\0')
+            write_to_debug_buffer(format("s7 lsp: {}", s7_string(res)));
+    }
+    catch (std::exception& e)
+    {
+        s7_gc_on(g_scheme, true);
+        write_to_debug_buffer(format("s7 lsp: bad message: {}", e.what()));
+    }
+}
+
+// drain complete Content-Length frames from the connection's buffer; the
+// connection is re-looked-up after every dispatch because a handler may
+// legally kill the connection mid-drain
+void lsp_pump(int fd)
+{
+    while (true)
+    {
+        auto it = lsp_conns().find(fd);
+        if (it == lsp_conns().end() or it->second.dead)
+            return;
+        std::string& buf = it->second.inbuf;
+        size_t hdr_end = buf.find("\r\n\r\n");
+        if (hdr_end == std::string::npos)
+            return;
+        size_t cl = buf.find("Content-Length:");
+        if (cl == std::string::npos or cl > hdr_end)
+        {
+            write_to_debug_buffer("s7 lsp: frame without Content-Length; dropping buffer");
+            buf.clear();
+            return;
+        }
+        long len = strtol(buf.c_str() + cl + 15, nullptr, 10);
+        size_t body_start = hdr_end + 4;
+        if (len < 0 or buf.size() < body_start + (size_t)len)
+            return; // incomplete: wait for more bytes
+        std::string body = buf.substr(body_start, (size_t)len);
+        buf.erase(0, body_start + (size_t)len);
+        lsp_dispatch_message(fd, body);
+    }
+}
+
+void lsp_teardown(LspConn& conn) // close + reap; idempotent
+{
+    if (conn.dead)
+        return;
+    conn.dead = true;
+    conn.watcher->disable();
+    if (conn.to_child >= 0) { ::close(conn.to_child); conn.to_child = -1; }
+    if (conn.from_child >= 0) { ::close(conn.from_child); conn.from_child = -1; }
+    if (conn.pid > 0)
+    {
+        if (waitpid(conn.pid, nullptr, WNOHANG) == 0)
+        {
+            kill(conn.pid, SIGTERM);
+            if (waitpid(conn.pid, nullptr, WNOHANG) == 0)
+            {
+                kill(conn.pid, SIGKILL);
+                waitpid(conn.pid, nullptr, 0); // KILL guarantees prompt exit
+            }
+        }
+        conn.pid = -1;
+    }
+}
+
+// (kak-lsp-spawn command) -> connection id. Spawns the server as a
+// persistent coprocess with piped stdin/stdout (stderr -> /dev/null);
+// replies arrive on the editor's event loop as framed JSON-RPC messages
+// dispatched to the handler registered with kak-lsp-on-message.
+s7_pointer kak_lsp_spawn(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_string(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-lsp-spawn", 1, s7_car(args), "a string");
+    KAK_PRIMITIVE_BEGIN
+        for (auto it = lsp_conns().begin(); it != lsp_conns().end();) // reap outside dispatch
+            it = it->second.dead ? lsp_conns().erase(it) : std::next(it);
+        int to_child[2], from_child[2];
+        if (pipe(to_child) != 0)
+            return kak_error(sc, "kak-lsp-spawn: pipe failed");
+        if (pipe(from_child) != 0)
+        {
+            ::close(to_child[0]); ::close(to_child[1]);
+            return kak_error(sc, "kak-lsp-spawn: pipe failed");
+        }
+        pid_t pid = fork();
+        if (pid < 0)
+        {
+            ::close(to_child[0]); ::close(to_child[1]);
+            ::close(from_child[0]); ::close(from_child[1]);
+            return kak_error(sc, "kak-lsp-spawn: fork failed");
+        }
+        if (pid == 0)
+        {
+            dup2(to_child[0], 0);
+            dup2(from_child[1], 1);
+            int devnull = open("/dev/null", O_WRONLY);
+            if (devnull >= 0)
+                dup2(devnull, 2);
+            ::close(to_child[0]); ::close(to_child[1]);
+            ::close(from_child[0]); ::close(from_child[1]);
+            execl("/bin/sh", "sh", "-c", s7_string(s7_car(args)), (char*)nullptr);
+            _exit(127);
+        }
+        ::close(to_child[0]);
+        ::close(from_child[1]);
+        int fd = from_child[0];
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        auto& conn = lsp_conns()[fd];
+        conn.pid = pid;
+        conn.to_child = to_child[1];
+        conn.from_child = fd;
+        conn.watcher = std::make_unique<FDWatcher>(fd, FdEvents::Read, EventMode::Normal,
+            [fd](FDWatcher& watcher, FdEvents, EventMode)
+            {
+                char buf[16384];
+                ssize_t n = read(fd, buf, sizeof buf);
+                if (n > 0)
+                {
+                    auto it = lsp_conns().find(fd);
+                    if (it != lsp_conns().end())
+                    {
+                        it->second.inbuf.append(buf, (size_t)n);
+                        lsp_pump(fd);
+                    }
+                }
+                else if (n == 0) // server exited
+                {
+                    auto it = lsp_conns().find(fd);
+                    if (it != lsp_conns().end())
+                        lsp_teardown(it->second);
+                    Context empty_context{Context::EmptyContextFlag{}};
+                    Context* prev = g_context;
+                    g_context = &empty_context;
+                    auto restore = on_scope_end([prev] { g_context = prev; });
+                    s7_pointer res = s7_call(g_scheme,
+                        s7_name_to_value(g_scheme, "kmacs--lsp-closed"),
+                        s7_list(g_scheme, 1, s7_make_integer(g_scheme, fd)));
+                    if (s7_is_string(res) and s7_string(res)[0] != '\0')
+                        write_to_debug_buffer(format("s7 lsp: {}", s7_string(res)));
+                }
+            });
+        return s7_make_integer(sc, fd);
+    KAK_PRIMITIVE_END
+}
+
+// (kak-lsp-send id message) -> #t. message is the s7 shape of a JSON-RPC
+// payload (alist object); it is framed with Content-Length and written to
+// the server's stdin.
+s7_pointer kak_lsp_send(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_integer(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-lsp-send", 1, s7_car(args), "an integer");
+    KAK_PRIMITIVE_BEGIN
+        auto it = lsp_conns().find((int)s7_integer(s7_car(args)));
+        if (it == lsp_conns().end() or it->second.dead)
+            return kak_error(sc, "kak-lsp-send: no such connection");
+        String body;
+        s7_to_json(sc, s7_cadr(args), body);
+        String frame = format("Content-Length: {}\r\n\r\n{}", (int)body.length(), body);
+        lsp_write_all(it->second.to_child, frame);
+        return s7_t(sc);
+    KAK_PRIMITIVE_END
+}
+
+// (kak-lsp-kill id) -> #t. Transport teardown (the polite protocol goodbye —
+// shutdown/exit — is the extension's job before calling this).
+s7_pointer kak_lsp_kill(s7_scheme* sc, s7_pointer args)
+{
+    if (not s7_is_integer(s7_car(args)))
+        return s7_wrong_type_arg_error(sc, "kak-lsp-kill", 1, s7_car(args), "an integer");
+    KAK_PRIMITIVE_BEGIN
+        auto it = lsp_conns().find((int)s7_integer(s7_car(args)));
+        if (it == lsp_conns().end())
+            return s7_f(sc);
+        lsp_teardown(it->second);
+        return s7_t(sc);
     KAK_PRIMITIVE_END
 }
 
@@ -1868,6 +2337,35 @@ constexpr const char* bootstrap = R"scm(
       "")
     (lambda (type info) (kmacs--error->string type info))))
 
+;; LSP transport dispatch (§6): the core delivers each framed JSON-RPC
+;; message (as scheme data: alists/vectors) to the handler registered for
+;; the connection. Handlers run on the event loop in an empty context;
+;; errors are logged to *debug*, never thrown into the loop. On server exit
+;; the handler receives the symbol 'closed.
+(define kmacs--lsp-handlers (make-hash-table))
+
+(define (kak-lsp-on-message id func)
+  "(kak-lsp-on-message id func) register (func message) for a connection's incoming messages; 'closed on exit"
+  (hash-table-set! kmacs--lsp-handlers id func)
+  #t)
+
+(define (kmacs--lsp-dispatch id msg)
+  (catch #t
+    (lambda ()
+      (let ((h (hash-table-ref kmacs--lsp-handlers id)))
+        (when h (h msg)))
+      "")
+    (lambda (type info) (kmacs--error->string type info))))
+
+(define (kmacs--lsp-closed id)
+  (catch #t
+    (lambda ()
+      (let ((h (hash-table-ref kmacs--lsp-handlers id)))
+        (when h (h 'closed)))
+      (hash-table-set! kmacs--lsp-handlers id #f)
+      "")
+    (lambda (type info) (kmacs--error->string type info))))
+
 ;; cross-client steering: clients are addressable within the session, so
 ;; an agent client can drive what a human client displays ("show me this"
 ;; -> the buffer appears in your window). Gated by capabilities later.
@@ -2239,6 +2737,16 @@ constexpr const char* bootstrap = R"scm(
   '("buffer-name" string "buffer name (the file path for file buffers)"))
 (kak-defsig "kak-journal-recover" "replay a write-ahead file and return the recovered buffer content, byte-identical to the buffer at crash time; works from any session" 'string #t
   '("wal-path" string "path to the journal file"))
+(kak-defsig "kak-lsp-spawn" "spawn a language server coprocess speaking JSON-RPC over stdio; returns the connection id. Trusted infrastructure — process spawning is never granted to profiles" 'integer #t
+  '("command" string "shell command starting the server"))
+(kak-defsig "kak-lsp-send" "frame and send a JSON-RPC message to a language server; the message is scheme data (objects are alists, arrays are vectors, 'null is null)" 'boolean #t
+  '("id" integer "connection id from kak-lsp-spawn")
+  '("message" list "the JSON-RPC payload as an alist"))
+(kak-defsig "kak-lsp-kill" "tear down a language server connection (send shutdown/exit first for a polite goodbye)" 'boolean #t
+  '("id" integer "connection id"))
+(kak-defsig "kak-lsp-on-message" "register a handler called with each incoming message for a connection ('closed on server exit)" 'boolean #t
+  '("id" integer "connection id")
+  '("func" procedure "(func message)"))
 (kak-defsig "kak-show-location" "make a client display a file at a line, centered" 'boolean #f
   '("client" string "target client name")
   '("file" string "file path to display")
@@ -2425,6 +2933,12 @@ s7_scheme* scheme_instance()
                "(kak-journal-path buffer-name) the WAL path for a buffer");
         define("kak-journal-recover", kak_journal_recover, 1, 0,
                "(kak-journal-recover wal-path) replay a WAL; returns the recovered buffer content");
+        define("kak-lsp-spawn", kak_lsp_spawn, 1, 0,
+               "(kak-lsp-spawn command) spawn a language server coprocess; returns the connection id (§6)");
+        define("kak-lsp-send", kak_lsp_send, 2, 0,
+               "(kak-lsp-send id message) frame and send a JSON-RPC message (alist object) to the server");
+        define("kak-lsp-kill", kak_lsp_kill, 1, 0,
+               "(kak-lsp-kill id) tear down a language server connection");
         define("kmacs--register-command", kmacs_register_command, 1, 0,
                "(kmacs--register-command name) internal: C half of kak-define-command");
         define("kak-spawn-stream", kak_spawn_stream, 1, 0,
