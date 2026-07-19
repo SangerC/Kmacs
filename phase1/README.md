@@ -565,6 +565,16 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   files lands atomically in both, recorded as one authored `cs-N` changeset.
   Single-instance today; per-server fan-out is the multi-root extension.
 
+- **LSP code actions** (`lsp.scm` — reuses the rename machinery):
+  `:lsp-code-action` requests `textDocument/codeAction` over the cursor range
+  (buffer diagnostics as context), lists the actions in the picker, and
+  applies the selected one's `WorkspaceEdit` through the shared
+  `kmacs--lsp-apply-workspace-edit` → `kak-apply-changeset` path authored
+  `"code-action"`. Quickfixes/refactors are atomic, revertible edits like any
+  other. Verified (test 36b): the server's actions are listed and applying
+  one lands its edit via the changeset path. `command`-form actions
+  (executeCommand) are v1-noted, not run.
+
 ## Phase-1 status: the thesis is demonstrated
 
 Every architectural claim phase 1 set out to prove is now built and
@@ -603,8 +613,9 @@ sync, diagnostic anchoring, completion staleness, and proposal rebase.
 Phase 1's remaining work is small and incremental, not architectural:
 
 - **LSP:** UTF-16 position conversion for legacy servers (LSP 3.17
-  `positionEncoding` negotiation first, conversion after); code actions;
-  multi-instance rename fan-out (single-instance rename is done).
+  `positionEncoding` negotiation first, conversion after); `executeCommand`
+  for command-form code actions; multi-instance rename/reference fan-out
+  (single-instance is done).
 - **Proposals:** simultaneous ghosts (per-spec version stamps); the
   persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
   deviation).

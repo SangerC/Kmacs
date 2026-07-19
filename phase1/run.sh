@@ -1119,6 +1119,23 @@ case "$(cat "$tmp/rn-cs" 2>/dev/null)" in
   *'("lsp-rename" "cs-'*) echo "  ok: rename recorded as one authored cross-file changeset";;
   *) echo "  FAIL: rename changeset log: $(cat "$tmp/rn-cs" 2>/dev/null)"; fails=$((fails + 1));;
 esac
+# 36b. code actions: textDocument/codeAction over the cursor range; the
+# server's actions land in a list, and applying one runs its WorkspaceEdit
+# through the same authored-changeset path as rename.
+printf '%s\n' "evaluate-commands -buffer $tmp/rn-a.c %{ s7 %{(kak-lsp-code-actions \"c\" (lambda (actions)
+  (call-with-output-file \"$tmp/ca-list\" (lambda (p) (write (map car actions) p)))
+  (kak-lsp-apply-action (cdr (car actions)))))} }" | "$kak" -p "$S"
+sleep 1.0
+printf '%s\n' "evaluate-commands -buffer $tmp/rn-a.c %{ s7 %{(call-with-output-file \"$tmp/ca-text\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$S"
+sleep 0.4
+case "$(cat "$tmp/ca-list" 2>/dev/null)" in
+  *"Replace leading token with FIXED"*"Server-side command action"*) echo "  ok: code actions listed from the server";;
+  *) echo "  FAIL: code action list: $(cat "$tmp/ca-list" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+case "$(cat "$tmp/ca-text" 2>/dev/null)" in
+  FIXED*) echo "  ok: applying a code action lands its edit via the changeset path";;
+  *) echo "  FAIL: code action apply: $(cat "$tmp/ca-text" 2>/dev/null)"; fails=$((fails + 1));;
+esac
 printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$S"
 sleep 0.3
 

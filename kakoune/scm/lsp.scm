@@ -386,6 +386,52 @@
              (lambda (result) (k (kmacs--lsp-workspace-edit result))))
            #t))))
 
+;; apply a WorkspaceEdit (from rename, code action, …) as one atomic
+;; changeset authored `author`: open every target, then kak-apply-changeset.
+(define (kmacs--lsp-apply-workspace-edit author files)
+  (when (pair? files)
+    (for-each (lambda (f) (kak-exec (string-append "edit " (kak-quote (car f))))) files)
+    (kak-apply-changeset author (map (lambda (f) (list (car f) #f (cadr f))) files))))
+
+;; ---- code actions ----------------------------------------------------------
+;; textDocument/codeAction over the cursor range, with the buffer's stored
+;; diagnostics as context. Results (CodeAction | Command) go in the picker;
+;; selecting one applies its WorkspaceEdit through the shared changeset path
+;; (§4.3) — quickfixes and refactors land as authored, revertible edits.
+(define (kmacs--lsp-raw-diags id uri)
+  (let* ((st (hash-table-ref kmacs--lsp-state id))
+         (d (and st (hash-table-ref (hash-table-ref st 'diags) uri))))
+    (if (vector? d) d (vector))))
+
+(define (kak-lsp-code-actions ft k)
+  "(kak-lsp-code-actions ft k) code actions over the cursor range; k gets a list of (title . action)"
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+    (and id
+         (let* ((pos (car (kak-selection-ranges)))
+                (uri (kmacs--lsp-uri))
+                (here (list (cons "line" (caddr pos)) (cons "character" (cadddr pos)))))
+           (kmacs--lsp-request id "textDocument/codeAction"
+             (list (cons "textDocument" (list (cons "uri" uri)))
+                   (cons "range" (list (cons "start" here) (cons "end" here)))
+                   (cons "context" (list (cons "diagnostics" (kmacs--lsp-raw-diags id uri)))))
+             (lambda (result)
+               (k (if (vector? result)
+                      (map (lambda (a) (cons (or (kmacs--lsp-get a "title") "action") a))
+                           (vector->list result))
+                      ()))))
+           #t))))
+
+;; apply a selected action: its `edit` (WorkspaceEdit) lands as a changeset.
+;; A pure-`command` action (server-side executeCommand) is v1-noted, not run.
+(define (kak-lsp-apply-action a)
+  "(kak-lsp-apply-action a) apply a code action's WorkspaceEdit as one authored changeset"
+  (let ((edit (kmacs--lsp-get a "edit")))
+    (if edit
+        (kmacs--lsp-apply-workspace-edit "code-action" (kmacs--lsp-workspace-edit edit))
+        (kak-exec (string-append "echo "
+          (kak-quote (string-append "code action '" (or (kmacs--lsp-get a "title") "?")
+                                    "' needs executeCommand (not in v1)")))))))
+
 ;; ---- completion -------------------------------------------------------------
 ;; Kakoune's own insert-completion machinery does the heavy lifting: we
 ;; declare a `completions` option, add it to the buffer's completers, and
@@ -507,6 +553,11 @@
   '("ft" string "kakoune filetype")
   '("new-name" string "the new symbol name")
   '("k" procedure "(k files)"))
+(kak-defsig "kak-lsp-code-actions" "code actions over the cursor range; the callback receives a list of (title . action)" 'boolean #t
+  '("ft" string "kakoune filetype")
+  '("k" procedure "(k actions)"))
+(kak-defsig "kak-lsp-apply-action" "apply a code action's WorkspaceEdit as one authored changeset" 'integer #t
+  '("a" list "a code action object"))
 (kak-defsig "kak-lsp-complete" "request completion at the cursor; kakoune's insert menu shows the result when it arrives" 'boolean #f
   '("ft" string "kakoune filetype"))
 (for-each kmacs--wrap-contract!
@@ -591,14 +642,26 @@
   (lambda (new-name)
     (kak-lsp-rename (kak-option "filetype") new-name
       (lambda (files)
-        (when (pair? files)
-          ;; open each target so the changeset can reach it by buffer name
-          (for-each (lambda (f) (kak-exec (string-append "edit " (kak-quote (car f)))))
-                    files)
-          ;; base-version #f: apply unchecked (v1) — atomicity/rollback still
-          ;; hold; per-file staleness checking waits on documentChanges versions
-          (kak-apply-changeset "lsp-rename"
-            (map (lambda (f) (list (car f) #f (cadr f))) files)))))))
+        ;; base-version #f: apply unchecked (v1) — atomicity/rollback still
+        ;; hold; per-file staleness checking waits on documentChanges versions
+        (kmacs--lsp-apply-workspace-edit "lsp-rename" files)))))
+
+;; :lsp-code-action — offer the server's actions over the cursor range in the
+;; picker; selecting one applies its edit as an authored changeset
+(kak-define-command "lsp-code-action"
+  (lambda ()
+    (let ((client (kak-current-client)))
+      (kak-lsp-code-actions (kak-option "filetype")
+        (lambda (actions)
+          (cond
+            ((equal? client "") #f)
+            ((null? actions) (kak-exec "echo no code actions here"))
+            (else
+             (kak-picker client
+               (map (lambda (entry)
+                      (list (car entry)
+                            (let ((a (cdr entry))) (lambda () (kak-lsp-apply-action a)))))
+                    actions)))))))))
 
 ;; :lsp-hover — the server's hover text in an info box
 (kak-define-command "lsp-hover"

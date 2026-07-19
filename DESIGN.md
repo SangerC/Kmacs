@@ -827,8 +827,18 @@ pending reply narrows the menu rather than corrupting it: the fourth payoff
 of version = timestamp. An `InsertIdle` hook (scheme, three lines) triggers
 requests whenever the buffer's filetype has a live server. Verified with
 real key events through the json UI: type, idle, menu option painted, no
-explicit call anywhere. Still open in the arc: UTF-16 positions for legacy
-servers.
+explicit call anywhere.
+
+*Also delivered: code actions* (§6.3.4's "code actions … through the same
+transactional path"). `:lsp-code-action` requests `textDocument/codeAction`
+over the cursor range with the buffer's stored diagnostics as context,
+offers the returned actions in the §5 picker, and — on select — lands the
+action's `WorkspaceEdit` through the very same `kak-apply-changeset` path as
+rename (authored `"code-action"`, atomic, revertible). Quickfixes and
+refactors are agent-and-human edits like any other. Verified against a real
+server (phase1 test 36b). Pure-`command` actions (server-side
+`executeCommand`) are noted, not yet run — v1 handles the `edit` form. Still
+open in the arc: UTF-16 positions for legacy servers.
 
 ### 6.3 Designed with agents in mind
 

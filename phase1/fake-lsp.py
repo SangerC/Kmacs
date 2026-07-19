@@ -123,6 +123,18 @@ while True:
                                         "end": {"line": 0, "character": 4}},
                               "newText": new}]}
                   for uri in sorted(docs)]}})
+    elif method == "textDocument/codeAction":
+        uri = msg["params"]["textDocument"]["uri"]
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": [
+            {"title": "Replace leading token with FIXED",
+             "kind": "quickfix",
+             "edit": {"documentChanges": [
+                 {"textDocument": {"uri": uri, "version": None},
+                  "edits": [{"range": {"start": {"line": 0, "character": 0},
+                                       "end": {"line": 0, "character": 4}},
+                             "newText": "FIXED"}]}]}},
+            {"title": "Server-side command action",
+             "command": {"title": "run", "command": "fake.doThing"}}]})
     elif method == "textDocument/hover":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"contents": {"kind": "markdown",
