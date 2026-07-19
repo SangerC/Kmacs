@@ -24,3 +24,7 @@
 (define (repeat value count)
   (if (= count 0) '() (cons value (repeat value (- count 1)))))
 
+(define (remove-value value values)
+  (cond ((null? values) '())
+        ((equal? value (car values)) (remove-value value (cdr values)))
+        (else (cons (car values) (remove-value value (cdr values))))))

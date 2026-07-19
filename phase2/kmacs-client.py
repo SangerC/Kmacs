@@ -3,6 +3,7 @@
 
 import socket
 import sys
+import os
 
 
 def read_exact(connection: socket.socket, count: int) -> bytes:
@@ -15,22 +16,35 @@ def read_exact(connection: socket.socket, count: int) -> bytes:
     return bytes(chunks)
 
 
+def request(connection: socket.socket, kind: str, payload: str) -> str:
+    encoded = payload.encode()
+    connection.sendall(f"{kind} {len(encoded)}\n".encode() + encoded)
+    header = bytearray()
+    while not header.endswith(b"\n"):
+        header.extend(read_exact(connection, 1))
+    response_kind, raw_length = header[:-1].decode().split(" ", 1)
+    if response_kind != "OK":
+        raise RuntimeError(f"unexpected response: {header!r}")
+    return read_exact(connection, int(raw_length)).decode()
+
+
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"usage: {sys.argv[0]} <socket-path> <scheme-expression>", file=sys.stderr)
+    arguments = sys.argv[1:]
+    name = f"cli-{os.getpid()}"
+    if len(arguments) == 4 and arguments[0] == "--client":
+        name = arguments[1]
+        arguments = arguments[2:]
+    if len(arguments) != 2:
+        print(
+            f"usage: {sys.argv[0]} [--client NAME] <socket-path> <scheme-expression>",
+            file=sys.stderr,
+        )
         return 2
-    payload = sys.argv[2].encode()
-    request = f"EVAL {len(payload)}\n".encode() + payload
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.connect(sys.argv[1])
-        connection.sendall(request)
-        header = bytearray()
-        while not header.endswith(b"\n"):
-            header.extend(read_exact(connection, 1))
-        kind, raw_length = header[:-1].decode().split(" ", 1)
-        if kind != "OK":
-            raise RuntimeError(f"unexpected response: {header!r}")
-        result = read_exact(connection, int(raw_length)).decode()
+        connection.connect(arguments[0])
+        if request(connection, "HELLO", name) != "#t":
+            raise RuntimeError("session rejected client identity")
+        result = request(connection, "EVAL", arguments[1])
     print(result)
     return 0
 

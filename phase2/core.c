@@ -40,6 +40,7 @@ static size_t log_count;
 static size_t log_capacity;
 static s7_int buffer_version;
 static bool server_running = true;
+static const char *current_client_name;
 
 static void *checked_realloc(void *ptr, size_t size)
 {
@@ -367,6 +368,12 @@ static s7_pointer core_stop(s7_scheme *sc, s7_pointer args)
     return s7_t(sc);
 }
 
+static s7_pointer core_current_client(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return current_client_name ? s7_make_string(sc, current_client_name) : s7_f(sc);
+}
+
 static void define_primitives(s7_scheme *sc)
 {
     s7_define_function(sc, "core-buffer-text", core_buffer_text, 0, 0, false,
@@ -389,6 +396,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return (version author kind) entries in commit order.");
     s7_define_function(sc, "core-stop", core_stop, 0, 0, false,
                        "Request a clean stop of the current session event loop.");
+    s7_define_function(sc, "core-current-client", core_current_client, 0, 0, false,
+                       "Return the identity bound to the request currently being evaluated.");
 }
 
 static void cleanup(void)
@@ -438,7 +447,9 @@ static int run_batch(const char *image, const char *initial_text, const char *ex
     s7_scheme *sc = load_image(image, initial_text);
     if (!sc)
         return 1;
+    current_client_name = "batch";
     char *rendered = evaluate(sc, expression);
+    current_client_name = NULL;
     puts(rendered);
     free(rendered);
     cleanup();
@@ -452,9 +463,11 @@ static int run_batch(const char *image, const char *initial_text, const char *ex
 typedef struct {
     int fd;
     char *input;
+    char *name;
     size_t length;
     size_t capacity;
     size_t expected;
+    enum { FRAME_NONE, FRAME_HELLO, FRAME_EVAL } frame;
 } SessionClient;
 
 static bool write_all(int fd, const char *data, size_t length)
@@ -481,6 +494,35 @@ static bool send_result(int fd, const char *result)
            write_all(fd, result, length);
 }
 
+static void notify_client(s7_scheme *sc, const char *procedure_name, const char *name)
+{
+    s7_pointer procedure = s7_name_to_value(sc, procedure_name);
+    if (procedure != s7_undefined(sc) && s7_is_procedure(procedure))
+        s7_call(sc, procedure, s7_list(sc, 1, s7_make_string(sc, name)));
+}
+
+static bool client_name_available(s7_scheme *sc, const char *name)
+{
+    s7_pointer procedure = s7_name_to_value(sc, "client-name-available?");
+    if (procedure == s7_undefined(sc) || !s7_is_procedure(procedure))
+        return true;
+    return s7_boolean(sc, s7_call(sc, procedure,
+                                  s7_list(sc, 1, s7_make_string(sc, name))));
+}
+
+static bool valid_client_name(const char *name, size_t length)
+{
+    if (!length || length > 128)
+        return false;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char c = (unsigned char)name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'))
+            return false;
+    }
+    return true;
+}
+
 static void consume_input(SessionClient *client, size_t count)
 {
     memmove(client->input, client->input + count, client->length - count);
@@ -502,32 +544,60 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
             header[header_length] = '\0';
             size_t expected = 0;
             char extra = '\0';
-            if (sscanf(header, "EVAL %zu%c", &expected, &extra) != 1 || expected == 0 ||
-                expected > MAX_FRAME_SIZE)
+            int eval_fields = sscanf(header, "EVAL %zu%c", &expected, &extra);
+            int hello_fields = sscanf(header, "HELLO %zu%c", &expected, &extra);
+            if (eval_fields == 1)
+                client->frame = FRAME_EVAL;
+            else if (hello_fields == 1)
+                client->frame = FRAME_HELLO;
+            else
+                return false;
+            if (expected == 0 || expected > MAX_FRAME_SIZE ||
+                (client->frame == FRAME_EVAL && !client->name) ||
+                (client->frame == FRAME_HELLO && client->name))
                 return false;
             client->expected = expected;
             consume_input(client, header_length + 1);
         }
         if (client->length < client->expected)
             return true;
-        char *expression = checked_realloc(NULL, client->expected + 1);
-        memcpy(expression, client->input, client->expected);
-        expression[client->expected] = '\0';
+        size_t payload_length = client->expected;
+        char *payload = checked_realloc(NULL, payload_length + 1);
+        memcpy(payload, client->input, payload_length);
+        payload[payload_length] = '\0';
         consume_input(client, client->expected);
         client->expected = 0;
-        char *result = evaluate(sc, expression);
-        free(expression);
-        bool sent = send_result(client->fd, result);
-        free(result);
+        bool sent = false;
+        if (client->frame == FRAME_HELLO) {
+            if (!valid_client_name(payload, payload_length) ||
+                !client_name_available(sc, payload)) {
+                free(payload);
+                return false;
+            }
+            client->name = payload;
+            notify_client(sc, "client-connected", client->name);
+            sent = send_result(client->fd, "#t");
+        } else {
+            current_client_name = client->name;
+            char *result = evaluate(sc, payload);
+            current_client_name = NULL;
+            free(payload);
+            sent = send_result(client->fd, result);
+            free(result);
+        }
+        client->frame = FRAME_NONE;
         if (!sent)
             return false;
     }
 }
 
-static void close_client(SessionClient *client)
+static void close_client(SessionClient *client, s7_scheme *sc)
 {
+    if (client->name)
+        notify_client(sc, "client-disconnected", client->name);
     close(client->fd);
     free(client->input);
+    free(client->name);
     *client = (SessionClient){.fd = -1};
 }
 
@@ -597,18 +667,18 @@ static int run_server(const char *image, const char *initial_text, const char *s
                 continue;
             short events = descriptors[i + 1].revents;
             if (events & (POLLERR | POLLNVAL)) {
-                close_client(&clients[i]);
+                close_client(&clients[i], sc);
                 continue;
             }
             if (!(events & POLLIN)) {
                 if (events & POLLHUP)
-                    close_client(&clients[i]);
+                    close_client(&clients[i], sc);
                 continue;
             }
             char chunk[4096];
             ssize_t count = read(clients[i].fd, chunk, sizeof(chunk));
             if (count <= 0) {
-                close_client(&clients[i]);
+                close_client(&clients[i], sc);
                 continue;
             }
             size_t needed = clients[i].length + (size_t)count;
@@ -619,13 +689,13 @@ static int run_server(const char *image, const char *initial_text, const char *s
             memcpy(clients[i].input + clients[i].length, chunk, (size_t)count);
             clients[i].length = needed;
             if (!process_client(&clients[i], sc))
-                close_client(&clients[i]);
+                close_client(&clients[i], sc);
         }
     }
 
     for (size_t i = 0; i < MAX_CLIENTS; ++i)
         if (clients[i].fd >= 0)
-            close_client(&clients[i]);
+            close_client(&clients[i], sc);
     close(listener);
     unlink(socket_path);
     cleanup();

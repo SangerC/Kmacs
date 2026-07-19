@@ -8,6 +8,7 @@
 (define *keymaps* '())
 (define *mode* "normal")
 (define *messages* '())
+(define *clients* '())
 
 (define (message text)
   (set! *messages* (cons text *messages*))
@@ -15,6 +16,21 @@
 
 (define (messages) (reverse *messages*))
 (define (clear-messages) (set! *messages* '()))
+
+(define (clients) (reverse *clients*))
+
+(define (client-name-available? name)
+  (if (member name *clients*) #f #t))
+
+(define (client-connected name)
+  (set! *clients* (cons name (remove-value name *clients*)))
+  (run-hook "client-connected" name)
+  name)
+
+(define (client-disconnected name)
+  (set! *clients* (remove-value name *clients*))
+  (run-hook "client-disconnected" name)
+  name)
 
 (define (define-command name procedure . rest)
   (unless (procedure? procedure)

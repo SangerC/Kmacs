@@ -195,8 +195,8 @@ if [ ! -S "$session_socket" ]; then
     exit 1
 fi
 
-assert_eq "session client helper speaks framed protocol" '"abc"' \
-    "$(./kmacs-client.py "$session_socket" '(core-buffer-text)')"
+assert_eq "session client helper binds an explicit identity" '"helper"' \
+    "$(./kmacs-client.py --client helper "$session_socket" '(core-current-client)')"
 
 python3 - "$session_socket" <<'PY'
 import socket
@@ -204,9 +204,9 @@ import sys
 
 path = sys.argv[1]
 
-def frame(expression):
-    payload = expression.encode()
-    return f"EVAL {len(payload)}\n".encode() + payload
+def frame(kind, payload_text):
+    payload = payload_text.encode()
+    return f"{kind} {len(payload)}\n".encode() + payload
 
 def receive(client):
     header = bytearray()
@@ -231,22 +231,44 @@ second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 first.connect(path)
 second.connect(path)
 
-first.sendall(frame('(define-command "shared" (lambda () "from-first"))'))
+first.sendall(frame("HELLO", "first"))
+second.sendall(frame("HELLO", "second"))
+assert receive(first) == '#t'
+assert receive(second) == '#t'
+
+first.sendall(frame("EVAL", '(list (core-current-client) (clients))'))
+assert receive(first) == '("first" ("first" "second"))'
+
+unauthenticated = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+unauthenticated.connect(path)
+unauthenticated.sendall(frame("EVAL", '(core-buffer-text)'))
+assert unauthenticated.recv(1) == b""
+unauthenticated.close()
+
+duplicate = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+duplicate.connect(path)
+duplicate.sendall(frame("HELLO", "first"))
+assert duplicate.recv(1) == b""
+duplicate.close()
+
+first.sendall(frame("EVAL", '(define-command "shared" (lambda () "from-first"))'))
 assert receive(first) == '"shared"'
 
-request = frame('(execute-command "shared")')
+request = frame("EVAL", '(execute-command "shared")')
 second.sendall(request[:5])
 second.sendall(request[5:])
 assert receive(second) == '"from-first"'
 
-second.sendall(frame('(begin (set-selections (list (list 1 2))) '
-                     '(replace-selections "X" "second") (core-buffer-text))'))
+second.sendall(frame("EVAL", '(begin (set-selections (list (list 1 2))) '
+                              '(replace-selections "X" (core-current-client)) '
+                              '(core-buffer-text))'))
 assert receive(second) == '"aXc"'
 
-first.sendall(frame('(list (core-buffer-text) (core-buffer-version) (core-transactions))'))
+first.sendall(frame("EVAL", '(list (core-buffer-text) (core-buffer-version) '
+                             '(core-transactions))'))
 assert receive(first) == '("aXc" 1 ((1 "second" "edit")))'
 
-first.sendall(frame('(core-stop)'))
+first.sendall(frame("EVAL", '(core-stop)'))
 assert receive(first) == '#t'
 first.close()
 second.close()
