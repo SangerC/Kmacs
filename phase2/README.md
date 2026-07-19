@@ -158,9 +158,32 @@ asserts direct-call contract failures, and proves a readonly client cannot use
 
 The initial signed surface covers buffer reads, byte slices, presence,
 selections, selection mutation, word selection, and lifecycle control. Growing
-the surface is now declarative; the next bridge step maps MCP `tools/list` to
+the surface is now declarative. The MCP adapter below maps `tools/list` to
 `tool-schemas` and `tools/call` to `invoke-tool` over the existing framed
-session.
+session without another API definition.
+
+## MCP adapter
+
+`kmacs-mcp.py` is the first external consumer of the signed Phase 2 API. It
+speaks newline-delimited MCP JSON-RPC over stdio and keeps one identity-bound
+connection to the editor session:
+
+```sh
+KMACS_SOCKET=/tmp/kmacs.sock KMACS_CLIENT=agent phase2/kmacs-mcp.py
+```
+
+`tools/list` returns the live connection-filtered `tool-schemas`; `tools/call`
+orders named JSON arguments according to that schema, converts them to Scheme
+data, and calls `invoke-tool`. The adapter contains no hand-maintained tool
+list or editor-operation switch. Unknown, hidden, malformed, contract-failing,
+and capability-denied calls become MCP tool errors.
+
+`mcp-test.sh` drives two real bridges against one server. The readonly bridge
+sees and invokes buffer reads but cannot see or call `set_selections`; the
+editor bridge receives that schema and successfully invokes it. This closes
+the Phase 2 version of Phase 1's “one API, two consumers” loop: the Scheme image
+and MCP agents execute the same signed procedures under the same connection
+authority.
 
 ## Bootstrap
 
