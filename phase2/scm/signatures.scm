@@ -155,6 +155,12 @@
 
 (define-signature "core-buffer-text" "Return the current buffer text." 'string #f 'read)
 (define-signature "core-buffer-version" "Return the current monotonic version." 'integer #f 'read)
+(define-signature "core-buffer-name" "Return the requesting client's buffer name." 'string #f 'read)
+(define-signature "core-buffer-names" "Return all named buffers." 'list-of-string #f 'read)
+(define-signature "core-buffer-create" "Create a named buffer without switching clients." 'string #f 'edit
+  '(name string "Unique buffer name.") '(text string "Initial buffer contents."))
+(define-signature "switch-buffer" "Switch the requesting client to a named buffer." 'string #f 'edit
+  '(name string "Existing buffer name."))
 (define-signature "core-storage-stats"
   "Return live rope nodes, leaves, leaf bytes, and retained snapshots." 'list #f 'read)
 (define-signature "core-buffer-slice" "Return a half-open byte range." 'string #f 'read

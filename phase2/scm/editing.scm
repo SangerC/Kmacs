@@ -1,6 +1,25 @@
 ;;; Selection policy and editing operators over native atomic transactions.
 
 (define *selections* '((0 0)))
+(define *selection-states* '())
+
+(define (selection-context-key)
+  (string-append (or (core-current-client) "batch") "\n" (core-buffer-name)))
+
+(define (save-selection-context)
+  (set! *selection-states*
+        (put-entry (selection-context-key) *selections* *selection-states*)))
+
+(define (restore-selection-context)
+  (set! *selections*
+        (or (get-entry (selection-context-key) *selection-states*) '((0 0))))
+  *selections*)
+
+(define (switch-buffer name)
+  (save-selection-context)
+  (core-buffer-switch name)
+  (restore-selection-context)
+  name)
 
 (define (normalize-range range)
   (unless (and (list? range) (= (length range) 2)

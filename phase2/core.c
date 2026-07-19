@@ -51,18 +51,42 @@ typedef struct {
     size_t resulting_length;
 } LogEntry;
 
-static Snapshot *current;
-static Snapshot **undo_stack;
-static size_t undo_count;
-static size_t undo_capacity;
-static Snapshot **redo_stack;
-static size_t redo_count;
-static size_t redo_capacity;
-static LogEntry *log_entries;
-static size_t log_count;
-static size_t log_capacity;
-static s7_int buffer_version;
-static size_t initial_buffer_length;
+typedef struct {
+    char *name;
+    Snapshot *snapshot;
+    Snapshot **undos;
+    size_t undo_length;
+    size_t undo_space;
+    Snapshot **redos;
+    size_t redo_length;
+    size_t redo_space;
+    LogEntry *history;
+    size_t history_length;
+    size_t history_space;
+    s7_int version;
+    size_t initial_length;
+} EditorBuffer;
+
+static EditorBuffer **buffers;
+static size_t buffer_count;
+static size_t buffer_capacity;
+static EditorBuffer *active_buffer;
+static EditorBuffer **active_client_buffer_slot;
+static EditorBuffer *last_changed_buffer;
+static size_t session_change_serial;
+
+#define current (active_buffer->snapshot)
+#define undo_stack (active_buffer->undos)
+#define undo_count (active_buffer->undo_length)
+#define undo_capacity (active_buffer->undo_space)
+#define redo_stack (active_buffer->redos)
+#define redo_count (active_buffer->redo_length)
+#define redo_capacity (active_buffer->redo_space)
+#define log_entries (active_buffer->history)
+#define log_count (active_buffer->history_length)
+#define log_capacity (active_buffer->history_space)
+#define buffer_version (active_buffer->version)
+#define initial_buffer_length (active_buffer->initial_length)
 static bool server_running = true;
 static const char *current_client_name;
 static const char *current_client_profile;
@@ -296,6 +320,51 @@ static const char *snapshot_text(Snapshot *snapshot)
     return snapshot->flattened;
 }
 
+static EditorBuffer *find_buffer(const char *name)
+{
+    for (size_t i = 0; i < buffer_count; ++i)
+        if (strcmp(buffers[i]->name, name) == 0)
+            return buffers[i];
+    return NULL;
+}
+
+static EditorBuffer *create_buffer(const char *name, const char *text, size_t length)
+{
+    if (find_buffer(name))
+        return NULL;
+    EditorBuffer *buffer = checked_realloc(NULL, sizeof(*buffer));
+    *buffer = (EditorBuffer){0};
+    buffer->name = copy_c_string(name);
+    buffer->snapshot = snapshot_new(text, length);
+    buffer->initial_length = length;
+    if (buffer_count == buffer_capacity) {
+        buffer_capacity = buffer_capacity ? buffer_capacity * 2 : 8;
+        buffers = checked_realloc(buffers, buffer_capacity * sizeof(*buffers));
+    }
+    buffers[buffer_count++] = buffer;
+    return buffer;
+}
+
+static void snapshot_free(Snapshot *snapshot);
+static void stack_clear(Snapshot **stack, size_t *count);
+
+static void destroy_buffer(EditorBuffer *buffer)
+{
+    snapshot_free(buffer->snapshot);
+    stack_clear(buffer->undos, &buffer->undo_length);
+    stack_clear(buffer->redos, &buffer->redo_length);
+    free(buffer->undos);
+    free(buffer->redos);
+    for (size_t i = 0; i < buffer->history_length; ++i) {
+        free(buffer->history[i].author);
+        free(buffer->history[i].kind);
+        free(buffer->history[i].deltas);
+    }
+    free(buffer->history);
+    free(buffer->name);
+    free(buffer);
+}
+
 static void snapshot_free(Snapshot *snapshot)
 {
     if (!snapshot)
@@ -351,6 +420,52 @@ static s7_pointer core_buffer_version(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
     return s7_make_integer(sc, buffer_version);
+}
+
+static s7_pointer core_buffer_name(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return s7_make_string(sc, active_buffer->name);
+}
+
+static s7_pointer core_buffer_names(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    s7_pointer result = s7_nil(sc);
+    for (size_t i = buffer_count; i > 0; --i)
+        result = s7_cons(sc, s7_make_string(sc, buffers[i - 1]->name), result);
+    return result;
+}
+
+static s7_pointer core_buffer_create(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    s7_pointer text = s7_cadr(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-buffer-create", 1, name, "a string");
+    if (!s7_is_string(text))
+        return s7_wrong_type_arg_error(sc, "core-buffer-create", 2, text, "a string");
+    if (s7_string_length(name) == 0)
+        return core_error(sc, "invalid-buffer-name", "buffer name must not be empty");
+    EditorBuffer *buffer = create_buffer(s7_string(name), s7_string(text),
+                                         (size_t)s7_string_length(text));
+    if (!buffer)
+        return core_error(sc, "buffer-exists", "buffer name already exists");
+    return s7_make_string(sc, buffer->name);
+}
+
+static s7_pointer core_buffer_switch(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-buffer-switch", 1, name, "a string");
+    EditorBuffer *buffer = find_buffer(s7_string(name));
+    if (!buffer)
+        return core_error(sc, "unknown-buffer", "buffer does not exist");
+    active_buffer = buffer;
+    if (active_client_buffer_slot)
+        *active_client_buffer_slot = buffer;
+    return s7_make_string(sc, buffer->name);
 }
 
 static s7_pointer core_storage_stats(s7_scheme *sc, s7_pointer args)
@@ -550,6 +665,8 @@ static s7_pointer commit_edits(s7_scheme *sc, const char *author, Edit *edits,
     stack_clear(redo_stack, &redo_count);
     current = next;
     buffer_version++;
+    last_changed_buffer = active_buffer;
+    session_change_serial++;
     log_change(author, "edit", deltas, count);
     free(deltas);
     return s7_make_integer(sc, buffer_version);
@@ -662,6 +779,8 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
     size_t old_length = current->length;
     current = undo_stack[--undo_count];
     buffer_version++;
+    last_changed_buffer = active_buffer;
+    session_change_serial++;
     Delta delta = {0, old_length, current->length};
     log_change(s7_string(author), "undo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
@@ -678,6 +797,8 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
     size_t old_length = current->length;
     current = redo_stack[--redo_count];
     buffer_version++;
+    last_changed_buffer = active_buffer;
+    session_change_serial++;
     Delta delta = {0, old_length, current->length};
     log_change(s7_string(author), "redo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
@@ -722,6 +843,14 @@ static void define_primitives(s7_scheme *sc)
                        "Return the current immutable buffer snapshot as text.");
     s7_define_function(sc, "core-buffer-version", core_buffer_version, 0, 0, false,
                        "Return the monotonically increasing buffer version.");
+    s7_define_function(sc, "core-buffer-name", core_buffer_name, 0, 0, false,
+                       "Return the current client's buffer name.");
+    s7_define_function(sc, "core-buffer-names", core_buffer_names, 0, 0, false,
+                       "Return all named buffers in creation order.");
+    s7_define_function(sc, "core-buffer-create", core_buffer_create, 2, 0, false,
+                       "Create a named buffer without switching clients.");
+    s7_define_function(sc, "core-buffer-switch", core_buffer_switch, 1, 0, false,
+                       "Switch the requesting client to a named buffer.");
     s7_define_function(sc, "core-storage-stats", core_storage_stats, 0, 0, false,
                        "Return live rope nodes, leaves, leaf bytes, and snapshots.");
     s7_define_function(sc, "core-byte-length", core_byte_length, 1, 0, false,
@@ -750,23 +879,18 @@ static void define_primitives(s7_scheme *sc)
 
 static void cleanup(void)
 {
-    snapshot_free(current);
-    stack_clear(undo_stack, &undo_count);
-    stack_clear(redo_stack, &redo_count);
-    free(undo_stack);
-    free(redo_stack);
-    for (size_t i = 0; i < log_count; ++i) {
-        free(log_entries[i].author);
-        free(log_entries[i].kind);
-        free(log_entries[i].deltas);
-    }
-    free(log_entries);
+    for (size_t i = 0; i < buffer_count; ++i)
+        destroy_buffer(buffers[i]);
+    free(buffers);
+    buffers = NULL;
+    buffer_count = 0;
+    buffer_capacity = 0;
+    active_buffer = NULL;
 }
 
 static s7_scheme *load_image(const char *image, const char *initial_text)
 {
-    initial_buffer_length = strlen(initial_text);
-    current = snapshot_new(initial_text, initial_buffer_length);
+    active_buffer = create_buffer("*scratch*", initial_text, strlen(initial_text));
     s7_scheme *sc = s7_init();
     define_primitives(sc);
     const char *slash = strrchr(image, '/');
@@ -799,7 +923,10 @@ static int run_batch(const char *image, const char *initial_text, const char *ex
         return 1;
     current_client_name = "batch";
     current_client_profile = "trusted";
+    EditorBuffer *batch_buffer = active_buffer;
+    active_client_buffer_slot = &batch_buffer;
     char *rendered = evaluate(sc, expression);
+    active_client_buffer_slot = NULL;
     current_client_name = NULL;
     current_client_profile = NULL;
     puts(rendered);
@@ -817,6 +944,7 @@ typedef struct {
     char *input;
     char *name;
     char *profile;
+    EditorBuffer *buffer;
     size_t length;
     size_t capacity;
     size_t expected;
@@ -976,6 +1104,8 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
             }
             client->name = payload;
             client->profile = copy_c_string(profile);
+            client->buffer = buffers[0];
+            active_buffer = client->buffer;
             notify_client_connected(sc, client->name, client->profile);
             sent = send_result(client->fd, "OK", "#t");
         } else if (client->frame == FRAME_WATCH) {
@@ -987,12 +1117,15 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
             client->watching = true;
             sent = send_result(client->fd, "OK", "#t");
         } else {
+            active_buffer = client->buffer;
+            active_client_buffer_slot = &client->buffer;
             current_client_name = client->name;
             current_client_profile = client->profile;
             bool success = false;
             char *result = evaluate_session(sc, payload, &success);
             current_client_name = NULL;
             current_client_profile = NULL;
+            active_client_buffer_slot = NULL;
             free(payload);
             sent = send_result(client->fd, success ? "OK" : "ERR", result);
             free(result);
@@ -1003,10 +1136,10 @@ static bool process_client(SessionClient *client, s7_scheme *sc)
     }
 }
 
-static bool send_version_event(SessionClient *client)
+static bool send_version_event(SessionClient *client, EditorBuffer *buffer)
 {
     char version[64];
-    int length = snprintf(version, sizeof(version), "%lld", (long long)buffer_version);
+    int length = snprintf(version, sizeof(version), "%lld", (long long)buffer->version);
     return length > 0 && send_result(client->fd, "EVENT", version);
 }
 
@@ -1116,13 +1249,14 @@ static int run_server(const char *image, const char *initial_text, const char *s
             }
             memcpy(clients[i].input + clients[i].length, chunk, (size_t)count);
             clients[i].length = needed;
-            s7_int version_before = buffer_version;
+            size_t serial_before = session_change_serial;
             if (!process_client(&clients[i], sc))
                 close_client(&clients[i], sc);
-            if (buffer_version != version_before) {
+            if (session_change_serial != serial_before && last_changed_buffer) {
                 for (size_t watcher = 0; watcher < MAX_CLIENTS; ++watcher) {
                     if (clients[watcher].fd >= 0 && clients[watcher].watching &&
-                        !send_version_event(&clients[watcher]))
+                        clients[watcher].buffer == last_changed_buffer &&
+                        !send_version_event(&clients[watcher], last_changed_buffer))
                         close_client(&clients[watcher], sc);
                 }
             }

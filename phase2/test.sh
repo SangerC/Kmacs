@@ -116,6 +116,19 @@ assert_eq "persistent rope structurally shares retained snapshots" \
              (list before-undo shared snapshots
                    (core-buffer-slice 2047 2050))))')"
 
+assert_eq "named buffers keep independent text versions and history" \
+    '(("*scratch*" "notes") "root" 0 "Note!" 1)' \
+    "$(run root \
+        '(begin
+           (core-buffer-create "notes" "note")
+           (switch-buffer "notes")
+           (core-apply-transaction "agent" 0 (list (list 0 1 "N") (list 4 4 "!")))
+           (switch-buffer "*scratch*")
+           (let ((root-text (core-buffer-text)) (root-version (core-buffer-version)))
+             (switch-buffer "notes")
+             (list (core-buffer-names) root-text root-version
+                   (core-buffer-text) (core-buffer-version))))')"
+
 assert_eq "undo and redo restore snapshots but advance versions" \
     '("aXc" 3 ((1 "agent" "edit") (2 "human" "undo") (3 "human" "redo")))' \
     "$(run abc \
@@ -327,6 +340,25 @@ assert receive(second) == '#t'
 
 first.sendall(frame("EVAL", '(list (core-current-client) (clients))'))
 assert receive(first) == '("first" ("first" "second"))'
+
+first.sendall(frame("EVAL", '(begin (core-buffer-create "notes" "note") '
+                             '(switch-buffer "notes") '
+                             '(set-selections (list (list 0 1))) '
+                             '(list (core-buffer-name) (core-buffer-text) (selections)))'))
+assert receive(first) == '("notes" "note" ((0 1)))'
+second.sendall(frame("EVAL", '(list (core-buffer-name) (core-buffer-text) (selections))'))
+assert receive(second) == '("*scratch*" "abc" ((0 0)))'
+second.sendall(frame("EVAL", '(begin (switch-buffer "notes") '
+                              '(set-selections (list (list 1 2))) '
+                              '(replace-selections "O" "second") '
+                              '(list (core-buffer-text) (selections)))'))
+assert receive(second) == '("nOte" ((1 2)))'
+first.sendall(frame("EVAL", '(list (core-buffer-text) (selections) (core-buffer-version))'))
+assert receive(first) == '("nOte" ((0 1)) 1)'
+first.sendall(frame("EVAL", '(switch-buffer "*scratch*")'))
+second.sendall(frame("EVAL", '(switch-buffer "*scratch*")'))
+assert receive(first) == '"*scratch*"'
+assert receive(second) == '"*scratch*"'
 
 unauthenticated = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 unauthenticated.connect(path)

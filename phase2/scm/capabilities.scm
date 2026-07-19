@@ -65,7 +65,8 @@
 (define-capability-profile
   "readonly"
   '(core-buffer-text core-buffer-version core-buffer-slice
-    core-buffer-codepoints core-current-client core-current-profile
+    core-buffer-codepoints core-buffer-name core-buffer-names
+    core-current-client core-current-profile
     core-storage-stats
     clients client-profile selections selection-ranges selected-texts
     mode option register messages command-names command-documentation
@@ -75,12 +76,13 @@
 (define-capability-profile
   "editor"
   '(core-buffer-text core-buffer-version core-buffer-slice
-    core-buffer-codepoints core-current-client core-current-profile
+    core-buffer-codepoints core-buffer-name core-buffer-names core-buffer-create
+    core-current-client core-current-profile
     core-storage-stats
     core-apply-transaction core-rebase-transaction
     core-undo core-redo core-transactions core-stop
     clients client-profile selections selection-ranges selected-texts
-    set-selections replace-selections insert-text replace-selection
+    set-selections replace-selections insert-text replace-selection switch-buffer
     yank-selections delete-selections paste-register undo redo
     move-characters move-line-boundary select-next-word
     mode set-mode option set-option register set-register messages
@@ -92,9 +94,12 @@
 (define (session-evaluate expression)
   (catch #t
     (lambda ()
+      (restore-selection-context)
       (let ((profile (core-current-profile)))
-        (list #t
-              (if (or (not profile) (string=? profile "trusted"))
-                  (eval-string expression)
-                  (eval-string expression (capability-environment profile))))))
+        (let ((result
+                (if (or (not profile) (string=? profile "trusted"))
+                    (eval-string expression)
+                    (eval-string expression (capability-environment profile)))))
+          (save-selection-context)
+          (list #t result))))
     (lambda error (list #f error))))

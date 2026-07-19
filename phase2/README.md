@@ -36,7 +36,8 @@ it there.
    rebase run over persistent rope snapshots.
 3. **Server (done, first form):** one event loop, session socket, multiple
    identity-bound and capability-confined clients, contained error frames, and
-   a generated agent API projection.
+   a generated agent API projection over named shared buffers and per-client
+   views.
 4. **Viewer (in progress):** terminal input, Scheme-rendered state, selection
    painting, server-pushed external-edit redraw, and full redraw are present;
    incremental grid damage remains.
@@ -238,6 +239,25 @@ and cached only when a consumer requests it, never as the edit representation.
 snapshots. The test inserts one byte into a 4 KiB buffer and proves both undo
 snapshots together retain only 4,097 leaf bytes, then verifies undo/redo return
 the edited bytes exactly.
+
+### Named buffers and client views
+
+The native buffer manager owns stable named buffer objects. Each object has an
+independent rope root, monotonic version, transaction/delta history, and
+undo/redo stacks. `core-buffer-create` adds a buffer without moving anyone;
+`switch-buffer` changes only the requesting connection's current-buffer
+pointer. Text and history are shared when clients view the same named buffer.
+
+Selections remain Scheme policy and are stored by `(client identity, buffer)`.
+The session evaluation boundary restores that context before each request and
+saves it afterward, so two clients can edit the same buffer with independent
+oriented selections. The rendered view and terminal status include the current
+buffer name. Version events are routed only to subscribers currently viewing
+the buffer that changed.
+
+Tests create and edit an independent `notes` buffer, prove the scratch buffer's
+text/version/history remain untouched, show switching one connection does not
+move another, then demonstrate shared text with client-local selections.
 
 ### Optimistic concurrency and rebase
 

@@ -29,7 +29,9 @@ client in an injected Scheme world. Typed Scheme signatures generate runtime
 contracts, live documentation, and an authority-filtered agent tool schema from
 one declaration. Versioned transactions now reject stale writes or forward-map
 non-conflicting stale edits through the complete delta history; immutable rope
-snapshots structurally share unchanged text across edits and undo. A thin MCP
+snapshots structurally share unchanged text across edits and undo. Named
+buffers carry independent histories while connections retain per-buffer views
+and selections. A thin MCP
 stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state
