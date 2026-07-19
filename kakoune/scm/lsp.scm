@@ -271,12 +271,15 @@
             (else (loop (cdr ds) acc))))))
 
 ;; ---- definition -----------------------------------------------------------
+(define (kmacs--lsp-uri->path uri)   ; file:///a -> /a ; other uris pass through
+  (if (and (string? uri) (> (length uri) 7) (string=? (substring uri 0 7) "file://"))
+      (substring uri 7)
+      uri))
+
 (define (kmacs--lsp-location->list loc)   ; -> (path line col), 0-based
   (let ((uri (kmacs--lsp-get loc "uri")))
     (and uri
-         (list (if (and (> (length uri) 7) (string=? (substring uri 0 7) "file://"))
-                   (substring uri 7)
-                   uri)
+         (list (kmacs--lsp-uri->path uri)
                (kmacs--lsp-ref loc "range" "start" "line")
                (kmacs--lsp-ref loc "range" "start" "character")))))
 
@@ -338,6 +341,49 @@
                (k (and (pair? result)
                        (let ((text (kmacs--lsp-hover-text (kmacs--lsp-get result "contents"))))
                          (and (> (length text) 0) text))))))
+           #t))))
+
+;; ---- rename: a WorkspaceEdit landing as one atomic changeset ---------------
+;; The convergence capstone (§6.3.4 / §9.2): textDocument/rename returns a
+;; WorkspaceEdit — edits across many files — and it applies through the SAME
+;; kak-apply-changeset an agent uses: all-or-nothing across buffers, authored
+;; "lsp-rename", reviewable and revertible like any transaction. LSP TextEdit
+;; ranges are 0-based end-exclusive — exactly the transaction edit shape — so
+;; no coordinate translation. WorkspaceEdit has two encodings; documentChanges
+;; (newer, ordered, versioned) is preferred, `changes` (uri->edits alist) is
+;; the fallback.
+(define (kmacs--lsp-textedit->tx e)   ; LSP TextEdit -> (sl sc el ec text)
+  (list (kmacs--lsp-ref e "range" "start" "line")
+        (kmacs--lsp-ref e "range" "start" "character")
+        (kmacs--lsp-ref e "range" "end" "line")
+        (kmacs--lsp-ref e "range" "end" "character")
+        (or (kmacs--lsp-get e "newText") "")))
+
+(define (kmacs--lsp-workspace-edit result)   ; -> list of (path (tx-edit...))
+  (let ((dc (and (pair? result) (kmacs--lsp-get result "documentChanges")))
+        (ch (and (pair? result) (kmacs--lsp-get result "changes"))))
+    (cond
+      ((vector? dc)
+       (map (lambda (entry)
+              (list (kmacs--lsp-uri->path (kmacs--lsp-ref entry "textDocument" "uri"))
+                    (map kmacs--lsp-textedit->tx
+                         (vector->list (kmacs--lsp-get entry "edits")))))
+            (vector->list dc)))
+      ((pair? ch)   ; alist: ("file://..." . TextEdit[])
+       (map (lambda (kv)
+              (list (kmacs--lsp-uri->path (car kv))
+                    (map kmacs--lsp-textedit->tx (vector->list (cdr kv)))))
+            ch))
+      (else ()))))
+
+(define (kak-lsp-rename ft new-name k)
+  "(kak-lsp-rename ft new-name k) rename the symbol at the cursor; k gets a list of (path edits), edits as (sl sc el ec text)"
+  (let ((id (hash-table-ref kmacs--lsp-by-ft ft)))
+    (and id
+         (begin
+           (kmacs--lsp-request id "textDocument/rename"
+             (append (kmacs--lsp-cursor-params) (list (cons "newName" new-name)))
+             (lambda (result) (k (kmacs--lsp-workspace-edit result))))
            #t))))
 
 ;; ---- completion -------------------------------------------------------------
@@ -457,6 +503,10 @@
 (kak-defsig "kak-lsp-hover" "hover text at the cursor; the callback receives a string or #f" 'boolean #t
   '("ft" string "kakoune filetype")
   '("k" procedure "(k text)"))
+(kak-defsig "kak-lsp-rename" "rename the symbol at the cursor; the callback receives a list of (path edits) to apply as one changeset" 'boolean #t
+  '("ft" string "kakoune filetype")
+  '("new-name" string "the new symbol name")
+  '("k" procedure "(k files)"))
 (kak-defsig "kak-lsp-complete" "request completion at the cursor; kakoune's insert menu shows the result when it arrives" 'boolean #f
   '("ft" string "kakoune filetype"))
 (for-each kmacs--wrap-contract!
@@ -531,6 +581,24 @@
                            (let ((l loc) (c client))
                              (lambda () (kak-show-location c (car l) (+ 1 (cadr l)))))))
                    locs))))))))
+
+;; :lsp-rename <new-name> — rename the symbol everywhere as ONE atomic
+;; changeset. Every affected file is opened, then kak-apply-changeset lands
+;; the whole WorkspaceEdit all-or-nothing (a stale part rejects the lot);
+;; authored "lsp-rename", so it is one reviewable, revertible unit in the
+;; transaction log — the §9.2 cross-repo-rename payoff, driven by LSP.
+(kak-define-command "lsp-rename"
+  (lambda (new-name)
+    (kak-lsp-rename (kak-option "filetype") new-name
+      (lambda (files)
+        (when (pair? files)
+          ;; open each target so the changeset can reach it by buffer name
+          (for-each (lambda (f) (kak-exec (string-append "edit " (kak-quote (car f)))))
+                    files)
+          ;; base-version #f: apply unchecked (v1) — atomicity/rollback still
+          ;; hold; per-file staleness checking waits on documentChanges versions
+          (kak-apply-changeset "lsp-rename"
+            (map (lambda (f) (list (car f) #f (cadr f))) files)))))))
 
 ;; :lsp-hover — the server's hover text in an info box
 (kak-define-command "lsp-hover"

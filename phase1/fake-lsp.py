@@ -112,6 +112,17 @@ while True:
                   {"label": "kmacs_alpha", "detail": "int",
                    "insertText": "kmacs_alpha"},
                   {"label": "kmacs_beta", "detail": "void"}]}})
+    elif method == "textDocument/rename":
+        # rename every open document's leading token [0,0)-(0,4) to newName,
+        # as a documentChanges WorkspaceEdit — proves cross-file atomicity
+        new = msg["params"]["newName"]
+        send({"jsonrpc": "2.0", "id": msg["id"],
+              "result": {"documentChanges": [
+                  {"textDocument": {"uri": uri, "version": None},
+                   "edits": [{"range": {"start": {"line": 0, "character": 0},
+                                        "end": {"line": 0, "character": 4}},
+                              "newText": new}]}
+                  for uri in sorted(docs)]}})
     elif method == "textDocument/hover":
         send({"jsonrpc": "2.0", "id": msg["id"],
               "result": {"contents": {"kind": "markdown",

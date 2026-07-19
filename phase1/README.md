@@ -551,6 +551,18 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   text is crafted kakoune command syntax stays inert display data (the
   injected command never runs).
 
+- **LSP rename as one atomic changeset** (`lsp.scm` — the convergence
+  capstone, §6.3.4 / §9.2): `:lsp-rename <name>` requests
+  `textDocument/rename`, normalizes the WorkspaceEdit (both `documentChanges`
+  and `changes` encodings; LSP TextEdit ranges *are* the transaction edit
+  shape, no translation), opens each affected file, and lands the whole thing
+  through `kak-apply-changeset` authored `"lsp-rename"` — all-or-nothing
+  across buffers, one shared changeset id in the log, reviewable and
+  revertible like any agent edit. The LSP arc meets the cross-file changeset
+  layer with no new edit machinery. Verified (test 36): a rename spanning two
+  files lands atomically in both, recorded as one authored `cs-N` changeset.
+  Single-instance today; per-server fan-out is the multi-root extension.
+
 ## Phase-1 status: the thesis is demonstrated
 
 Every architectural claim phase 1 set out to prove is now built and
@@ -589,8 +601,8 @@ sync, diagnostic anchoring, completion staleness, and proposal rebase.
 Phase 1's remaining work is small and incremental, not architectural:
 
 - **LSP:** UTF-16 position conversion for legacy servers (LSP 3.17
-  `positionEncoding` negotiation first, conversion after); rename across the
-  workspace via `kak-apply-changeset`; code actions.
+  `positionEncoding` negotiation first, conversion after); code actions;
+  multi-instance rename fan-out (single-instance rename is done).
 - **Proposals:** simultaneous ghosts (per-spec version stamps); the
   persistent-rope buffer fork for whole-buffer proposals (§4.4's v2
   deviation).

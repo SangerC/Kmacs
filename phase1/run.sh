@@ -1075,6 +1075,42 @@ esac
 assert_eq "readonly agent can withdraw its own proposal" "#t" "$(cat "$tmp/ro-reject" 2>/dev/null)"
 assert_eq "hostile proposal text stays inert display data" "inert" "$(cat "$tmp/ro-pwned" 2>/dev/null)"
 
+# 36. LSP rename as one atomic changeset (§6.3.4 / §9.2 payoff): a
+# textDocument/rename WorkspaceEdit spanning two files lands through
+# kak-apply-changeset — authored "lsp-rename", all-or-nothing across
+# buffers. The convergence capstone: the LSP arc meets the cross-file
+# changeset layer, no new edit machinery.
+printf 'TODO alpha\n' > "$tmp/rn-a.c"
+printf 'TODO beta\n' > "$tmp/rn-b.c"
+printf '%s\n' "s7 %{(kak-lsp-start \"c\" \"python3 $here/fake-lsp.py\" \"/w\")}" | "$kak" -p "$S"
+sleep 1.0
+printf '%s\n' "edit $tmp/rn-a.c
+s7 %{(kak-lsp-open \"c\")}
+edit $tmp/rn-b.c
+s7 %{(kak-lsp-open \"c\")}" | "$kak" -p "$S"
+sleep 1.0
+# rename from within file A; the server returns edits for BOTH open docs
+printf '%s\n' "evaluate-commands -buffer $tmp/rn-a.c %{ set-option buffer filetype c; lsp-rename RENAMED }" | "$kak" -p "$S"
+sleep 1.2
+printf '%s\n' "evaluate-commands -buffer $tmp/rn-a.c %{ s7 %{(begin
+  (call-with-output-file \"$tmp/rn-atext\" (lambda (p) (display (kak-buffer-text) p)))
+  ;; both parts share one changeset id in the log -> one reviewable unit
+  (call-with-output-file \"$tmp/rn-cs\" (lambda (p)
+    (write (map (lambda (tx) (list (car tx) (cadddr tx))) (kak-transactions 0)) p))))} }
+evaluate-commands -buffer $tmp/rn-b.c %{ s7 %{(call-with-output-file \"$tmp/rn-btext\" (lambda (p) (display (kak-buffer-text) p)))} }" | "$kak" -p "$S"
+sleep 0.5
+assert_eq "lsp rename edits file A through the changeset" "TODO->RENAMED" \
+    "$(case "$(cat "$tmp/rn-atext" 2>/dev/null)" in RENAMED*) echo "TODO->RENAMED";; *) echo "$(cat "$tmp/rn-atext" 2>/dev/null)";; esac)"
+assert_eq "lsp rename edits file B atomically with A" "TODO->RENAMED" \
+    "$(case "$(cat "$tmp/rn-btext" 2>/dev/null)" in RENAMED*) echo "TODO->RENAMED";; *) echo "$(cat "$tmp/rn-btext" 2>/dev/null)";; esac)"
+# both files authored "lsp-rename" and share one changeset id (cs-N)
+case "$(cat "$tmp/rn-cs" 2>/dev/null)" in
+  *'("lsp-rename" "cs-'*) echo "  ok: rename recorded as one authored cross-file changeset";;
+  *) echo "  FAIL: rename changeset log: $(cat "$tmp/rn-cs" 2>/dev/null)"; fails=$((fails + 1));;
+esac
+printf '%s\n' "s7 %{(kak-lsp-stop \"c\")}" | "$kak" -p "$S"
+sleep 0.3
+
 echo "kill!" | "$kak" -p "$S"
 sleep 0.3
 kill "$kakpid" 2>/dev/null

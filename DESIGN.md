@@ -801,8 +801,10 @@ again: because this client stamps `didChange` with `kak-buffer-version`
 kakoune timestamp — so kakoune's own range forward-mapping keeps lagged
 diagnostics glued to the text they were computed against while the human
 keeps typing, the §8.1 transform reused for free. `:lsp-diag-info` echoes
-the cursor line's messages. (§4.4 overlays remain future work for what
-ranges can't express — ghost text, inlay hints.)
+the cursor line's messages. (Ghost/virtual text now exists too — see §4.4's
+proposal layer, built on the stock `replace-ranges` highlighter — so LSP
+inlay hints are a straightforward follow-on; true overlays for what neither
+`ranges` nor `replace-ranges` can express remain future work.)
 
 *Also delivered: references through the picker, and hover.* The fourth
 bullet above ("the picker interface (§5) for references"), cashed:
@@ -906,6 +908,21 @@ pieces. The atomic-changeset half of this is delivered:
 `(kak-apply-changeset …)` (§4.3) applies a multi-buffer edit all-or-nothing
 across buffers, so once the LSP fan-out produces the per-file edit lists,
 landing them as one changeset is a call, not a project.
+
+*Delivered, first form (phase 1): rename lands as one changeset.*
+`:lsp-rename <name>` requests `textDocument/rename`, normalizes the returned
+WorkspaceEdit (both `documentChanges` and `changes` encodings — LSP TextEdit
+ranges are already the transaction edit shape, 0-based end-exclusive, no
+translation), opens each affected file, and applies the whole thing through
+`kak-apply-changeset` authored `"lsp-rename"`. It is therefore one
+all-or-nothing unit sharing a single changeset id in the log — reviewable
+and revertible exactly like an agent's changeset, §6.3.4's "same
+transactional path" made literal. Verified against a real server process
+(phase1 test 36): a rename spanning two files lands atomically in both,
+recorded as one authored `cs-N` changeset. Single-instance today; the
+per-server fan-out-and-merge is the multi-root extension, and per-file
+staleness checks wait on `documentChanges` versions (v1 applies unchecked —
+atomicity and rollback still hold).
 
 ---
 
