@@ -62,7 +62,8 @@ not leak into another's. Command messages are client-targeted, while genuinely
 session-wide async notices remain visible to every client with independent
 clear cursors. Same-version view events follow that ownership too, avoiding
 spurious peer repaints and waking async menu owners even when another buffer is
-active.
+active; session-wide roster and async-notice events explicitly fan out to every
+live viewer.
 Subprocess output now runs through that same nonblocking event loop into
 Scheme-owned job state, hooks, and line-stream continuations, with process
 creation kept trusted-only and callback failures contained. A Scheme

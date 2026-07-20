@@ -116,6 +116,7 @@ extern const TSLanguage *tree_sitter_scheme(void);
 struct SessionClient;
 static struct SessionClient *session_clients;   /* live table, set by the server loop */
 static s7_pointer core_client_view_changed(s7_scheme *sc, s7_pointer args);
+static s7_pointer core_all_views_changed(s7_scheme *sc, s7_pointer args);
 
 #define current (active_buffer->snapshot)
 #define undo_stack (active_buffer->undos)
@@ -2572,6 +2573,8 @@ static void define_primitives(s7_scheme *sc)
                        "Notify subscribed viewers that non-text rendered state changed.");
     s7_define_function(sc, "core-client-view-changed", core_client_view_changed, 1, 0, false,
                        "Notify one client that its non-text rendered state changed.");
+    s7_define_function(sc, "core-all-views-changed", core_all_views_changed, 0, 0, false,
+                       "Notify every client that session-wide rendered state changed.");
     s7_define_function(sc, "core-current-client", core_current_client, 0, 0, false,
                        "Return the identity bound to the request currently being evaluated.");
     s7_define_function(sc, "core-current-profile", core_current_profile, 0, 0, false,
@@ -2716,6 +2719,23 @@ static s7_pointer core_client_view_changed(s7_scheme *sc, s7_pointer args)
         }
     }
     return s7_f(sc);
+}
+
+static s7_pointer core_all_views_changed(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!session_clients)
+        return s7_f(sc);
+    bool found = false;
+    for (size_t i = 0; i < MAX_CLIENTS; ++i) {
+        if (session_clients[i].fd < 0)
+            continue;
+        session_clients[i].view_pending = true;
+        found = true;
+    }
+    if (found)
+        session_change_serial++;
+    return s7_make_boolean(sc, found);
 }
 
 static bool write_all(int fd, const char *data, size_t length)

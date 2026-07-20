@@ -200,7 +200,10 @@ state uses a separate targeted pending bit: modes, private messages, picker
 movement, and completion movement wake only their owning client, even when two
 viewers share the buffer. Async callbacks may target the captured identity
 without depending on whichever buffer happened to be active when output
-arrived. Startup-only dirty marks are cleared before accepting clients because
+arrived. Session-wide state uses the same pending mechanism across every live
+client: roster presence and ownerless async notices repaint viewers even when
+they are on different buffers. The event regression proves both targeted and
+all-client delivery. Startup-only dirty marks are cleared before accepting clients because
 their first render already contains the complete initialized state.
 
 ## Asynchronous jobs

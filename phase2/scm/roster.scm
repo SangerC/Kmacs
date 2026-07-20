@@ -20,7 +20,7 @@
          (fields (or (get-entry client *presence*) '())))
     (set! *presence*
           (put-entry client (put-entry (canonical-name key) value fields) *presence*))
-    (core-view-changed)
+    (notify-all-views)
     value))
 
 (define (presence name)
@@ -29,7 +29,7 @@
 (define (forget-presence)
   (let ((client (requesting-client)))
     (set! *presence* (remove-key client *presence*))
-    (core-view-changed)
+    (notify-all-views)
     client))
 
 ;; the roster joins every live client with its profile, derived edit activity,

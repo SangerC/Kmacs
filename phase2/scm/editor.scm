@@ -13,10 +13,13 @@
 (define *clients* '())
 (define *client-profiles* '())
 
+(define (notify-all-views)
+  (unless (core-all-views-changed) (core-view-changed)))
+
 (define (notify-view-owner owner)
   (if (and owner (not (string=? owner "batch")))
       (core-client-view-changed owner)
-      (core-view-changed)))
+      (notify-all-views)))
 
 (define (message-for owner text)
   (set! *message-sequence* (+ *message-sequence* 1))
