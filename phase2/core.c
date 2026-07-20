@@ -128,7 +128,8 @@ static size_t rope_leaf_bytes_live;
 
 #define MAX_JOBS 32
 typedef struct {
-    int fd;
+    int fd;         /* stdout read end */
+    int in_fd;      /* stdin write end, or -1 for a plain (write-less) job */
     pid_t pid;
     s7_int id;
     bool output_closed;
@@ -1556,8 +1557,103 @@ static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
     if (flags >= 0)
         (void)fcntl(descriptors[0], F_SETFL, flags | O_NONBLOCK);
     s7_int id = next_job_id++;
-    jobs[slot] = (AsyncJob){descriptors[0], pid, id, false};
+    jobs[slot] = (AsyncJob){.fd = descriptors[0], .in_fd = -1, .pid = pid, .id = id};
     return s7_make_integer(sc, id);
+}
+
+static bool write_all(int fd, const char *data, size_t length);
+
+/* A long-lived subprocess with a writable stdin and a clean stdout: the
+   transport a request/response protocol (LSP) needs. stdout is delivered on the
+   same job-output path as core-spawn-job, so Scheme frames it; stderr is left
+   inherited so a server's logs are visible without corrupting the stdout
+   stream. */
+static s7_pointer core_spawn_process(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer command = s7_car(args);
+    if (!s7_is_string(command))
+        return s7_wrong_type_arg_error(sc, "core-spawn-process", 1, command, "a string");
+    size_t slot = 0;
+    while (slot < MAX_JOBS && jobs[slot].pid > 0)
+        ++slot;
+    if (slot == MAX_JOBS)
+        return core_error(sc, "job-limit", "too many asynchronous jobs");
+    int out_pipe[2];
+    int in_pipe[2];
+    if (pipe(out_pipe) < 0)
+        return core_error(sc, "process-error", strerror(errno));
+    if (pipe(in_pipe) < 0) {
+        int saved = errno;
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        return core_error(sc, "process-error", strerror(saved));
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        int saved = errno;
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        return core_error(sc, "process-error", strerror(saved));
+    }
+    if (pid == 0) {
+        dup2(in_pipe[0], STDIN_FILENO);
+        dup2(out_pipe[1], STDOUT_FILENO);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
+        _exit(127);
+    }
+    close(out_pipe[1]);
+    close(in_pipe[0]);
+    int flags = fcntl(out_pipe[0], F_GETFL, 0);
+    if (flags >= 0)
+        (void)fcntl(out_pipe[0], F_SETFL, flags | O_NONBLOCK);
+    s7_int id = next_job_id++;
+    jobs[slot] = (AsyncJob){.fd = out_pipe[0], .in_fd = in_pipe[1], .pid = pid, .id = id};
+    return s7_make_integer(sc, id);
+}
+
+static AsyncJob *find_job(s7_int id)
+{
+    for (size_t i = 0; i < MAX_JOBS; ++i)
+        if (jobs[i].pid > 0 && jobs[i].id == id)
+            return &jobs[i];
+    return NULL;
+}
+
+static s7_pointer core_job_write(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer id_value = s7_car(args);
+    s7_pointer data = s7_cadr(args);
+    if (!s7_is_integer(id_value))
+        return s7_wrong_type_arg_error(sc, "core-job-write", 1, id_value, "an integer");
+    if (!s7_is_string(data))
+        return s7_wrong_type_arg_error(sc, "core-job-write", 2, data, "a string");
+    AsyncJob *job = find_job(s7_integer(id_value));
+    if (!job)
+        return core_error(sc, "unknown-job", "no such job");
+    if (job->in_fd < 0)
+        return core_error(sc, "no-stdin", "job has no writable input");
+    size_t length = (size_t)s7_string_length(data);
+    if (!write_all(job->in_fd, s7_string(data), length))
+        return core_error(sc, "process-error", strerror(errno));
+    return s7_make_integer(sc, (s7_int)length);
+}
+
+static s7_pointer core_job_kill(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer id_value = s7_car(args);
+    if (!s7_is_integer(id_value))
+        return s7_wrong_type_arg_error(sc, "core-job-kill", 1, id_value, "an integer");
+    AsyncJob *job = find_job(s7_integer(id_value));
+    if (!job)
+        return s7_f(sc);
+    kill(job->pid, SIGTERM);
+    return s7_t(sc);
 }
 
 static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
@@ -1711,6 +1807,12 @@ static void define_primitives(s7_scheme *sc)
                        "Return the server-assigned capability profile for the current request.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
                        "Spawn a shell job whose output is delivered on the server event loop.");
+    s7_define_function(sc, "core-spawn-process", core_spawn_process, 1, 0, false,
+                       "Spawn a long-lived shell process with writable stdin and clean stdout.");
+    s7_define_function(sc, "core-job-write", core_job_write, 2, 0, false,
+                       "Write bytes to a spawned process's stdin; return the byte count.");
+    s7_define_function(sc, "core-job-kill", core_job_kill, 1, 0, false,
+                       "Terminate a spawned job; #f if the id is not live.");
     s7_define_function(sc, "core-capture", core_capture, 1, 0, false,
                        "Run a shell command to completion; return (exit-code merged-output).");
     s7_define_function(sc, "core-steer-client", core_steer_client, 2, 0, false,
@@ -2095,8 +2197,10 @@ static void reap_jobs(s7_scheme *sc)
             read_job_output(&jobs[i], sc);
         int status = WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) :
                      WIFSIGNALED(wait_status) ? 128 + WTERMSIG(wait_status) : 1;
+        if (jobs[i].in_fd >= 0)
+            close(jobs[i].in_fd);
         notify_job(sc, jobs[i].id, "", 0, true, status);
-        jobs[i] = (AsyncJob){.fd = -1};
+        jobs[i] = (AsyncJob){.fd = -1, .in_fd = -1};
     }
 }
 
@@ -2110,8 +2214,10 @@ static void stop_jobs(void)
             continue;
         if (jobs[i].fd >= 0)
             close(jobs[i].fd);
+        if (jobs[i].in_fd >= 0)
+            close(jobs[i].in_fd);
         (void)waitpid(jobs[i].pid, NULL, 0);
-        jobs[i] = (AsyncJob){.fd = -1};
+        jobs[i] = (AsyncJob){.fd = -1, .in_fd = -1};
     }
 }
 
@@ -2289,6 +2395,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
 
 int main(int argc, char **argv)
 {
+    signal(SIGPIPE, SIG_IGN);
     if (argc == 4)
         return run_batch(argv[1], argv[2], argv[3]);
     if (argc == 5 && strcmp(argv[1], "--server") == 0)

@@ -124,6 +124,39 @@ assert final == '(#t #t #t #t #t #t #t #t)', final
 client.close()
 PY
 
+# Bidirectional transport: a long-lived process with writable stdin. `cat`
+# echoes what we write, proving stdin write + clean stdout read on the event
+# loop; job-kill then terminates it. This is the LSP transport substrate.
+proc_id=$(./kmacs-client.py --client echo-runner "$socket_path" '(spawn-process "cat")')
+test "$proc_id" -gt 0
+./kmacs-client.py --client echo-writer "$socket_path" \
+    "(job-write $proc_id \"ping
+\")" >/dev/null
+attempt=0
+echo_state=
+while [ "$attempt" -lt 100 ]; do
+    echo_state=$(./kmacs-client.py --client echo-observer "$socket_path" \
+        "(car (job-state $proc_id))")
+    [ "$echo_state" != '"ping
+"' ] || break
+    sleep 0.02
+    attempt=$((attempt + 1))
+done
+test "$echo_state" = '"ping
+"'
+killed=$(./kmacs-client.py --client echo-killer "$socket_path" "(job-kill $proc_id)")
+test "$killed" = '#t'
+attempt=0
+done_state=
+while [ "$attempt" -lt 100 ]; do
+    done_state=$(./kmacs-client.py --client echo-done "$socket_path" \
+        "(cadr (job-state $proc_id))")
+    [ "$done_state" != '#t' ] || break
+    sleep 0.02
+    attempt=$((attempt + 1))
+done
+test "$done_state" = '#t'
+
 ./kmacs-client.py --client stopper "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"
 server_pid=

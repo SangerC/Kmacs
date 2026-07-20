@@ -216,6 +216,23 @@ confinement is present, but OS peer authentication and encrypted remote
 transport are not. The typed tool-schema projection proven in Phase 1 sits
 above this framing next.
 
+#### Bidirectional transport
+
+`spawn-job` is stdout-only with stderr merged in, which suits fire-and-forget
+commands but cannot carry a request/response protocol. `spawn-process` adds the
+missing half: a long-lived child with a **writable stdin** (`job-write`) and a
+**clean stdout** (stderr is left inherited so a server's logs stay visible
+without corrupting the byte stream), plus `job-kill` to terminate one process.
+Output arrives on the very same `job-output` path as `spawn-job`, so a Scheme
+framing layer consumes it exactly as `spawn-line-job` consumes lines. This is
+the transport substrate the LSP client will sit on (see
+[`lsp-plan.md`](lsp-plan.md)); the three procedures are Tier-A trusted like the
+other spawn primitives, absent from MCP schemas and denied to confined
+profiles. The async test spawns `cat`, writes a line, reads the identical line
+back off the event loop, and kills the process — proving the round trip with no
+protocol server involved. `SIGPIPE` is ignored process-wide so a server dying
+mid-write cannot fell the editor.
+
 ### Synchronous capture and the git extension
 
 `core-capture` runs a shell command to completion and returns

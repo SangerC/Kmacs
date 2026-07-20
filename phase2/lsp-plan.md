@@ -30,6 +30,13 @@ Phase-1 `lsp.scm` sits on these native FFI calls. Mapping each to Phase 2:
 
 ## Native gap (the only hard core work): bidirectional framed transport
 
+**DONE (step 1).** `spawn-process` / `job-write` / `job-kill` are implemented in
+`core.c` (`core-spawn-process`/`core-job-write`/`core-job-kill`) with Scheme
+wrappers in `jobs.scm`, signed Tier-A trusted. The child gets a writable stdin
+and a clean stdout (stderr inherited, not merged), output flows on the existing
+`job-output` hook, and `SIGPIPE` is ignored process-wide. `async-test.sh` proves
+the `cat` echo round trip. The rest of this section is the original rationale.
+
 Today's `AsyncJob` (`core.c`): one fd = stdout with stderr `dup2`'d onto it, no
 stdin, chunk delivery via the `job-output` hook, killed only en masse at
 shutdown. LSP cannot use it because:
@@ -172,8 +179,9 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 
 ## Suggested implementation order
 
-1. Native: bidirectional transport (spawn-3-fd, `core-job-write`,
-   `core-job-kill`) + a raw echo test (spawn `cat`, write, read it back).
+1. ~~Native: bidirectional transport (spawn-3-fd, `core-job-write`,
+   `core-job-kill`) + a raw echo test (spawn `cat`, write, read it back).~~
+   **DONE** — `spawn-process`/`job-write`/`job-kill`, `async-test.sh` echo case.
 2. `scm/json.scm` + tests (round-trip, awkward inputs).
 3. `scm/lsp-frame.scm` (Content-Length framing over chunks) + test.
 4. `scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.

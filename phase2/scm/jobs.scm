@@ -11,6 +11,17 @@
 (define (job-state id)
   (or (get-entry id *jobs*) (error 'unknown-job "unknown asynchronous job")))
 
+;; A long-lived process with a writable stdin, for request/response protocols
+;; (the LSP transport). Output accumulates on the same job-output path as
+;; spawn-job, so a framing layer consumes it exactly like spawn-line-job.
+(define (spawn-process command)
+  (let ((id (core-spawn-process command)))
+    (set! *jobs* (put-entry id (list "" #f #f) *jobs*))
+    id))
+
+(define (job-write id data) (core-job-write id data))
+(define (job-kill id) (core-job-kill id))
+
 (define (split-job-lines text)
   (let loop ((characters (string->list text)) (current '()) (lines '()))
     (cond ((null? characters)
