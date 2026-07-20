@@ -1032,6 +1032,12 @@ Highlighting was the ambitious half — grafting into kakoune's C++
 `Highlighter` render pipeline under the §8.4 hot-path budget; structural
 selection was delivered first as the lower-risk, founding-thesis payoff.
 
+*Phase 2 refinement:* exact transaction deltas now remove the per-delta source
+copy from incremental replay. All edits in one transaction are applied to the
+tree in descending original coordinates, their cached source is rebuilt once,
+and multiline replacement points are derived directly from inserted bytes.
+Observable counters and fresh-parse equivalence tests cover the optimization.
+
 *Also delivered: structural text objects.* `(kak-ts-expand)` /
 `(kak-ts-children)` / `(kak-ts-node-at)` make the tree an *interactive*
 editing surface: expand grows each selection to the smallest containing

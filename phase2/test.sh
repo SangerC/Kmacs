@@ -728,7 +728,7 @@ assert_eq "tree-sitter children split a function into named parts" \
                 (list (ts-children "c") (selections)))')"
 
 assert_eq "tree-sitter incrementally replays deltas and matches a fresh full parse" \
-    '((("id" "identifier" 4 5) ("id" "identifier" 11 12)) (1 1 1 1) #t)' \
+    '((("id" "identifier" 4 5) ("id" "identifier" 11 12)) (1 1 1 1 1) #t)' \
     "$(run 'int a;' \
         '(begin (ts-query "c" "(identifier) @id")
                 (core-apply-transaction "human" 0 (list (list 6 6 " int b;")))
@@ -738,6 +738,25 @@ assert_eq "tree-sitter incrementally replays deltas and matches a fresh full par
                   (core-buffer-create "fresh-syntax" text)
                   (switch-buffer "fresh-syntax")
                   (list incremental status
+                        (equal? incremental (ts-query "c" "(identifier) @id")))))')"
+
+assert_eq "tree-sitter rebuilds cached source once for a multi-edit transaction" \
+    '((1 1 1 3 1) #t)' \
+    "$(run 'int a;
+int b;
+int c;' \
+        '(begin (ts-query "c" "(identifier) @id")
+                (core-apply-transaction
+                  "human" 0
+                  (list (list 4 5 "alpha\n")
+                        (list 11 12 "beta")
+                        (list 18 19 "gamma")))
+                (let ((incremental (ts-query "c" "(identifier) @id"))
+                      (status (ts-status "c"))
+                      (text (core-buffer-text)))
+                  (core-buffer-create "fresh-multi-syntax" text)
+                  (switch-buffer "fresh-multi-syntax")
+                  (list status
                         (equal? incremental (ts-query "c" "(identifier) @id")))))')"
 
 assert_eq "tree-sitter highlighting is Scheme-configured neutral byte spans" \
@@ -773,7 +792,7 @@ assert_eq "buffer filetype routing is independent across named buffers" \
                   (list (buffer-filetype) other)))')"
 
 assert_eq "forked buffers inherit syntax routing and then parse incrementally" \
-    '("c" ((1 4 "type" "type")) (1 1 1 1))' \
+    '("c" ((1 4 "type" "type")) (1 1 1 1 1))' \
     "$(run 'int x;' \
         '(begin
            (set-buffer-filetype "c")
@@ -784,7 +803,7 @@ assert_eq "forked buffers inherit syntax routing and then parse incrementally" \
                  (ts-status "c")))')"
 
 assert_eq "proposal branches inherit source syntax and highlighting" \
-    '("c" ((0 3 "type" "type")) (1 1 0 0))' \
+    '("c" ((0 3 "type" "type")) (1 1 0 0 0))' \
     "$(run 'int x;' \
         '(begin
            (set-buffer-filetype "c")

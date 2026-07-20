@@ -435,8 +435,12 @@ Trees are cached per buffer, grammar, and public version together with the exact
 source snapshot they describe. Later requests replay content-bearing history as
 `TSInputEdit`s—adjusting coordinates when several edits share one transaction
 base—then reparse with the edited old tree for subtree reuse. `ts-status`
-exposes cached version and full/incremental counters for verification; the test
-proves an incremental query matches a fresh full parse of identical bytes.
+exposes cached version and full/incremental counters for verification. Multi-edit
+transactions apply tree edits from the end of their shared original coordinate
+space and rebuild the cached source only once, rather than copying the entire
+buffer after every delta; inserted-newline points come directly from each
+replacement. Tests prove both the one-rebuild invariant and that incremental
+queries match a fresh full parse of identical bytes.
 Highlight policy is live Scheme data: `ts-set-highlighting` registers a query
 and `(capture face)` mappings, while `ts-highlight-enable` chooses a configured
 grammar per named buffer. The native service caches the last compiled query per

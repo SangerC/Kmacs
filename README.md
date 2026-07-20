@@ -112,7 +112,9 @@ multi-selection, node-at, parent expansion, and named-child selection now run as
 Scheme policy over those native byte-range services.
 Per-buffer/version trees now replay exact transaction deltas through
 `TSInputEdit` and reuse unchanged subtrees; equivalence tests compare the
-incremental captures with a fresh full parse.
+incremental captures with a fresh full parse. Multi-edit transactions apply
+those tree edits in their shared original coordinate space and rebuild the
+cached source once per transaction instead of once per delta.
 Scheme-configured tree-sitter highlight queries now produce neutral byte/face
 spans in the render model, backed by compiled-query reuse; the terminal viewer
 paints them with selection precedence and row-damage compatibility.
