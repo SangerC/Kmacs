@@ -616,6 +616,24 @@ assert_eq "json distinguishes empty object from empty array both ways" \
     '("{}" "[]" () #())' \
     "$(run x '(list (json-serialize (quote ())) (json-serialize (vector)) (json-parse "{}") (json-parse "[]"))')"
 
+# Content-Length framing (scm/lsp-frame.scm): cut complete frames out of the
+# byte stream, retaining a partial tail across chunks, ignoring extra headers.
+assert_eq "lsp framing cuts one complete Content-Length message" '("{}" "rest")' \
+    "$(run x '(let ((r (lsp--extract-frame "Content-Length: 2\r\n\r\n{}rest"))) (list (car r) (cdr r)))')"
+assert_eq "lsp framing returns false on an incomplete body" '#f' \
+    "$(run x '(lsp--extract-frame "Content-Length: 5\r\n\r\nab")')"
+assert_eq "lsp framing reassembles a message split across chunks" '("[1,2,3]" "{}")' \
+    "$(run x '(begin (define got (list))
+                     (set! *frame-jobs* (put-entry 99 (cons (lambda (m) (set! got (append got (list m)))) "") *frame-jobs*))
+                     (dispatch-frames 99 "Content-Length: 7\r\n\r\n[1," #f 0)
+                     (dispatch-frames 99 "2,3]Content-Length: 2\r\n\r\n{}" #f 0)
+                     got)')"
+assert_eq "lsp framing skips extra headers and signals closed at exit" '("{}" closed)' \
+    "$(run x '(begin (define got (list))
+                     (set! *frame-jobs* (put-entry 5 (cons (lambda (m) (set! got (append got (list m)))) "") *frame-jobs*))
+                     (dispatch-frames 5 "Content-Length: 2\r\nContent-Type: x\r\n\r\n{}" #t 0)
+                     got)')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

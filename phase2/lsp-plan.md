@@ -74,11 +74,16 @@ fds on the existing one, one spawn fn, two tiny primitives), plus registration.
 
 These are new `scm/` modules, built over the raw transport. None needs core work.
 
-1. **Content-Length framing** (`scm/lsp-frame.scm`): a continuation layer like
-   `spawn-line-job`, but it accumulates stdout chunks and cuts on
-   `Content-Length: N\r\n\r\n` + N bytes instead of newlines. Emits one complete
-   JSON payload string per message. Retains a partial tail across chunks. This
-   is the direct analogue of `dispatch-job-lines` in `jobs.scm`.
+1. **Content-Length framing** (`scm/lsp-frame.scm`): **DONE (step 3).**
+   `spawn-frame-job` accumulates stdout chunks and cuts on
+   `Content-Length: N\r\n\r\n` + N bytes; the handler gets each payload string
+   and the symbol `'closed` at exit. Extra headers (e.g. `Content-Type`) are
+   skipped, header names matched case-insensitively, and a partial tail is
+   retained across chunks. It uses `core-spawn-process` directly, and
+   `job-output` now only buffers explicitly-registered jobs so a long-lived
+   server does not grow an unbounded string. `test.sh` covers the pure framing
+   (single cut, incomplete body, chunk reassembly, extra header + `'closed`);
+   `async-test.sh` proves the real-process wiring.
 
 2. **JSON** (`scm/json.scm`): **DONE (step 2).** `json-parse` and
    `json-serialize`, objects = alists of `("key" . value)`, arrays = vectors,
@@ -184,7 +189,7 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    `core-job-kill`) + a raw echo test (spawn `cat`, write, read it back).~~
    **DONE** — `spawn-process`/`job-write`/`job-kill`, `async-test.sh` echo case.
 2. ~~`scm/json.scm` + tests (round-trip, awkward inputs).~~ **DONE.**
-3. `scm/lsp-frame.scm` (Content-Length framing over chunks) + test.
+3. ~~`scm/lsp-frame.scm` (Content-Length framing over chunks) + test.~~ **DONE.**
 4. `scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.
 5. `scm/lsp.scm` handshake + `didOpen` + **full-text** `didChange` + diagnostics
    store; prove against a real small server (e.g. a stub or `pylsp`/`gopls` if

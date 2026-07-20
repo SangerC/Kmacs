@@ -78,10 +78,12 @@
     (spawn-line-job command (lambda (line) (append-job-buffer-line key line)))))
 
 (define (job-output id chunk done status)
-  (let* ((state (or (get-entry id *jobs*) (list "" #f #f)))
-         (next (list (string-append (car state) chunk) done status)))
-    (set! *jobs* (put-entry id next *jobs*))
-    (run-hook "job-output" id chunk done status)
-    next))
+  ;; Only jobs explicitly registered in *jobs* accumulate their raw output;
+  ;; framed/streamed jobs (spawn-frame-job) run the hook without buffering, so
+  ;; a long-lived server does not grow an unbounded string here.
+  (let ((state (get-entry id *jobs*)))
+    (when state
+      (set! *jobs* (put-entry id (list (string-append (car state) chunk) done status) *jobs*)))
+    (run-hook "job-output" id chunk done status)))
 
 (add-hook "job-output" dispatch-job-lines)

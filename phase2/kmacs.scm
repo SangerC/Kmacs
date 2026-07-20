@@ -17,6 +17,7 @@
 (kmacs-load "git")
 (kmacs-load "stock")
 (kmacs-load "jobs")
+(kmacs-load "lsp-frame")
 (kmacs-load "journal")
 (kmacs-load "proposals")
 (kmacs-load "capabilities")

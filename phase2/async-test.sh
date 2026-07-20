@@ -146,6 +146,27 @@ test "$echo_state" = '"ping
 "'
 killed=$(./kmacs-client.py --client echo-killer "$socket_path" "(job-kill $proc_id)")
 test "$killed" = '#t'
+
+# Content-Length framing over a real process on the event loop: one frame, then
+# a second frame emitted after a pause, must reassemble to two payloads. Proves
+# spawn-frame-job wiring end to end, not just the pure framing logic in test.sh.
+./kmacs-client.py --client frame-runner "$socket_path" \
+    '(begin
+       (set-register "frames" (list))
+       (spawn-frame-job
+         "printf '\''Content-Length: 2\r\n\r\n{}'\''; sleep 0.2; printf '\''Content-Length: 7\r\n\r\n[1,2,3]'\''"
+         (lambda (msg)
+           (unless (eq? msg (quote closed))
+             (set-register "frames" (append (register "frames") (list msg)))))))' >/dev/null
+attempt=0
+frames_state=
+while [ "$attempt" -lt 100 ]; do
+    frames_state=$(./kmacs-client.py --client frame-observer "$socket_path" '(register "frames")')
+    [ "$frames_state" != '("{}" "[1,2,3]")' ] || break
+    sleep 0.02
+    attempt=$((attempt + 1))
+done
+test "$frames_state" = '("{}" "[1,2,3]")'
 attempt=0
 done_state=
 while [ "$attempt" -lt 100 ]; do
