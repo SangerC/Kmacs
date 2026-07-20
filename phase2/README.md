@@ -115,6 +115,8 @@ relocatable bootstrap for modules in `scm/`:
   navigation, and selection over the shared mode/keymap dispatch;
 - `git.scm` owns the stock Magit-style git status buffer: capture parsing,
   cursor-to-file mapping, and stage/unstage/refresh over `core-capture`;
+- `lsp.scm` owns the language-server protocol state machine: handshake,
+  request/response correlation, buffer sync, and the diagnostics store;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;
@@ -269,6 +271,33 @@ status buffer, navigates two lines to the first entry, stages it through the
 `s` key, and verifies the porcelain code flips from ` M` to `M `. A second case
 proves a readonly profile reads the entries but is denied both `git-status` and
 `core-capture`.
+
+### Language server client
+
+The LSP client (DESIGN §6) is migrating in layers, each a separate Scheme
+module so the core learns nothing about the protocol (full scoping in
+[`lsp-plan.md`](lsp-plan.md)). The transport is `spawn-process`; `lsp-frame.scm`
+cuts `Content-Length` frames off its stdout; `json.scm` parses payloads; and
+`lsp-position.scm` maps between LSP `(line, character)` and byte offsets under
+the negotiated utf-8/utf-16 encoding. Over those, `lsp.scm` owns the protocol
+state machine: the `initialize`/`initialized` handshake with position-encoding
+negotiation, request/response correlation through stored continuations,
+`didOpen`, full-text `didChange`, and a per-uri diagnostics store. One server
+per filetype (v1); the server->client requests it does not implement are
+answered empty.
+
+Authority splits along the plan's line: spawning a server runs a binary, so
+`lsp-register-server`, `lsp-start`, and `lsp-stop` are Tier-A trusted — absent
+from MCP schemas and denied to confined profiles, so an agent cannot launch an
+arbitrary process. The read surface (`lsp-diagnostics`, `lsp-ready?`,
+`lsp-encoding`) is read authority and reaches readonly agents and MCP, so
+language intelligence is visible to agents even though control is not;
+`lsp-open`/`lsp-sync` are edit authority. `lsp-test.sh` drives a hermetic fake
+server (`fake-lsp.py`): it completes the handshake, negotiates utf-8, opens a
+file, and reads back the published diagnostic, then proves a readonly client
+can read that diagnostic but is denied `lsp-stop`. Definitions, hover,
+references, incremental sync, diagnostics rendering in the view, and workspace
+edits are the following layers.
 
 ### Cross-client steering
 

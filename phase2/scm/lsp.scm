@@ -1,0 +1,175 @@
+;;; LSP protocol state machine (DESIGN §6). The transport (spawn-frame-job),
+;;; framing (lsp-frame), JSON (json), and coordinates (lsp-position) are each
+;;; separate; this module owns the protocol itself: the handshake, request and
+;;; response correlation, buffer synchronization, and the diagnostics store. It
+;;; is all Scheme policy over the byte transport, so the core stays
+;;; language-agnostic. Scope (v1): one server per filetype; full-text sync;
+;;; diagnostics stored per uri and read on demand; server->client requests
+;;; answered empty. Definitions, hover, references, incremental sync, and
+;;; workspace edits are later layers (see lsp-plan.md).
+;;;
+;;; JSON shape reminder (json.scm): objects are alists of ("key" . value),
+;;; arrays are vectors, null is 'null.
+
+(define *lsp-by-ft* '())                ; filetype -> connection id
+(define *lsp-servers* '())              ; filetype -> server command
+(define *lsp-state* '())                ; connection id -> state alist
+
+;; --- json navigation --------------------------------------------------------
+(define (jget object key)
+  (and (pair? object) (let ((entry (assoc key object))) (and entry (cdr entry)))))
+
+(define (jref object . keys)             ; nested lookup: (jref msg "params" "uri")
+  (let loop ((current object) (remaining keys))
+    (if (or (null? remaining) (not current))
+        current
+        (loop (jget current (car remaining)) (cdr remaining)))))
+
+;; --- per-connection state (a mutable alist held in *lsp-state*) --------------
+(define (lsp-connection id) (get-entry id *lsp-state*))
+(define (lsp-get id key)
+  (let ((state (lsp-connection id))) (and state (get-entry key state))))
+(define (lsp-put! id key value)
+  (let ((state (lsp-connection id)))
+    (when state (set! *lsp-state* (put-entry id (put-entry key value state) *lsp-state*)))))
+
+(define (lsp-id-of ft) (get-entry ft *lsp-by-ft*))
+
+;; --- framed send ------------------------------------------------------------
+(define (lsp-send id message)
+  (let ((payload (json-serialize message)))
+    (job-write id (string-append "Content-Length: " (number->string (string-length payload))
+                                 "\r\n\r\n" payload))))
+
+(define (lsp-notify id method params)
+  (lsp-send id (list (cons "jsonrpc" "2.0") (cons "method" method) (cons "params" params))))
+
+(define (lsp-request id method params k)
+  (let ((rid (or (lsp-get id "next-id") 1)))
+    (lsp-put! id "next-id" (+ rid 1))
+    (lsp-put! id "pending" (put-entry rid k (or (lsp-get id "pending") '())))
+    (lsp-send id (list (cons "jsonrpc" "2.0") (cons "id" rid)
+                       (cons "method" method) (cons "params" params)))
+    rid))
+
+;; --- incoming dispatch (payload already parsed, or the symbol 'closed) -------
+(define (lsp-on-message id message)
+  (cond
+    ((eq? message 'closed)
+     (set! *lsp-state* (remove-key id *lsp-state*)))
+    ;; a response to one of our requests -> fire the stored continuation
+    ((and (jget message "id") (or (assoc "result" message) (assoc "error" message)))
+     (let* ((rid (jget message "id"))
+            (pending (or (lsp-get id "pending") '()))
+            (k (get-entry rid pending)))
+       (when k
+         (lsp-put! id "pending" (remove-key rid pending))
+         (k (jget message "result")))))
+    ;; the server publishes diagnostics -> store them per uri
+    ((equal? (jget message "method") "textDocument/publishDiagnostics")
+     (let* ((params (jget message "params"))
+            (uri (jget params "uri"))
+            (diagnostics (jget params "diagnostics")))
+       (lsp-put! id "diags" (put-entry uri diagnostics (or (lsp-get id "diags") '())))
+       (core-view-changed)))
+    ;; any other server->client request -> answer empty (v1: no capability behind it)
+    ((and (jget message "id") (jget message "method"))
+     (lsp-send id (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
+                        (cons "result" 'null))))
+    (else #f)))
+
+;; --- lifecycle --------------------------------------------------------------
+(define (lsp-register-server ft command)
+  (set! *lsp-servers* (put-entry ft command *lsp-servers*))
+  ft)
+
+(define (lsp-uri)
+  (string-append "file://" (or (core-buffer-path) (core-buffer-name))))
+
+;; spawn + initialize the server for a filetype; returns the connection id. The
+;; command is explicit and this is trusted-only, so a confined client cannot
+;; launch an arbitrary binary — the editor starts servers, agents consume them.
+;; the frame layer hands us raw payload strings and the symbol 'closed; parse
+;; JSON here so lsp-on-message works on scheme data
+(define (lsp-receive id payload)
+  (lsp-on-message id (if (eq? payload 'closed) 'closed (json-parse payload))))
+
+(define (lsp-start ft command root)
+  (let ((id #f))
+    (set! id (spawn-frame-job command (lambda (payload) (lsp-receive id payload))))
+    (set! *lsp-state*
+          (put-entry id
+                     (list (cons "next-id" 1) (cons "pending" '())
+                           (cons "diags" '()) (cons "synced" '())
+                           (cons "ready" #f) (cons "root" root)
+                           (cons "encoding" "utf-16"))
+                     *lsp-state*))
+    (set! *lsp-by-ft* (put-entry ft id *lsp-by-ft*))
+    (lsp-request id "initialize"
+      (list (cons "processId" 'null)
+            (cons "rootUri" (string-append "file://" root))
+            ;; offer utf-8 first (modern default; then byte columns need no
+            ;; conversion). A server that falls back to utf-16 is recorded and
+            ;; lsp-position converts per line.
+            (cons "capabilities"
+              (list (cons "general"
+                (list (cons "positionEncodings" (vector "utf-8" "utf-16")))))))
+      (lambda (result)
+        (lsp-put! id "caps" (jget result "capabilities"))
+        (lsp-put! id "encoding" (or (jref result "capabilities" "positionEncoding") "utf-16"))
+        (lsp-notify id "initialized" '())
+        (lsp-put! id "ready" #t)))
+    id))
+
+(define (lsp-ready? ft)
+  (let ((id (lsp-id-of ft))) (and id (lsp-get id "ready") #t)))
+
+(define (lsp-encoding ft)
+  (let ((id (lsp-id-of ft))) (and id (lsp-get id "encoding"))))
+
+(define (lsp-stop ft)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (begin
+           (lsp-request id "shutdown" 'null
+             (lambda (result) (lsp-notify id "exit" 'null) (job-kill id)))
+           (set! *lsp-by-ft* (remove-key ft *lsp-by-ft*))
+           #t))))
+
+;; --- buffer sync (v1: full text) --------------------------------------------
+(define (lsp-open ft)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (let ((uri (lsp-uri)) (version (core-buffer-version)))
+           (lsp-notify id "textDocument/didOpen"
+             (list (cons "textDocument"
+               (list (cons "uri" uri) (cons "languageId" ft)
+                     (cons "version" version) (cons "text" (core-buffer-text))))))
+           (lsp-put! id "synced" (put-entry uri version (or (lsp-get id "synced") '())))
+           #t))))
+
+(define (lsp-sync ft)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (let ((uri (lsp-uri)) (version (core-buffer-version)))
+           (lsp-notify id "textDocument/didChange"
+             (list (cons "textDocument" (list (cons "uri" uri) (cons "version" version)))
+                   (cons "contentChanges"
+                     (vector (list (cons "text" (core-buffer-text)))))))
+           (lsp-put! id "synced" (put-entry uri version (or (lsp-get id "synced") '())))
+           #t))))
+
+;; --- diagnostics ------------------------------------------------------------
+;; stored diagnostics for the current buffer as (line character severity
+;; message), 0-based — the read surface agents and the viewer consume
+(define (lsp-diagnostics ft)
+  (let ((id (lsp-id-of ft)))
+    (if (not id) '()
+        (let ((diagnostics (get-entry (lsp-uri) (or (lsp-get id "diags") '()))))
+          (if (not (vector? diagnostics)) '()
+              (map (lambda (d)
+                     (list (jref d "range" "start" "line")
+                           (jref d "range" "start" "character")
+                           (jget d "severity")
+                           (jget d "message")))
+                   (vector->list diagnostics)))))))

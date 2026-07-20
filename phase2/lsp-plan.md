@@ -101,15 +101,15 @@ These are new `scm/` modules, built over the raw transport. None needs core work
    `test.sh` covers line/column mapping, round-trips, the astral utf-16-vs-utf-8
    difference, and column clamping past the line end.
 
-4. **Protocol** (`scm/lsp.scm`): ports almost verbatim from Phase 1 —
-   per-connection state hash-tables, `next-id`, pending-continuation map,
-   handshake (`initialize`/`initialized`, positionEncoding negotiation),
-   `didOpen`/`didChange`, diagnostics store per uri, and the request builders +
-   response parsers for definition, references, hover, completion, workspace
-   symbols, rename, code actions. The async callback wiring becomes:
-   `job-output` chunk → framing → JSON parse → `lsp-handle`. The multi-instance
-   fan-out (§6.4 scatter-gather across servers of one filetype) is pure Scheme
-   and ports as-is.
+4. **Protocol** (`scm/lsp.scm`): **step 5 DONE (lifecycle + diagnostics).**
+   Per-connection state is an alist in `*lsp-state*`; `next-id`, a
+   pending-continuation map, the `initialize`/`initialized` handshake with
+   positionEncoding negotiation, `didOpen`, full-text `didChange`, and a per-uri
+   diagnostics store are implemented and tested against a fake server. The async
+   wiring is `job-output` chunk → `lsp-frame` → `lsp-receive` (JSON parse) →
+   `lsp-on-message`. **Still to port (steps 6+):** definition, references,
+   hover, completion, workspace symbols, rename, code actions, and the
+   multi-instance fan-out (§6.4).
 
 5. **Presentation** (in `scm/lsp.scm` + `view.scm`): see next section.
 
@@ -195,10 +195,10 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 2. ~~`scm/json.scm` + tests (round-trip, awkward inputs).~~ **DONE.**
 3. ~~`scm/lsp-frame.scm` (Content-Length framing over chunks) + test.~~ **DONE.**
 4. ~~`scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.~~ **DONE.**
-5. `scm/lsp.scm` handshake + `didOpen` + **full-text** `didChange` + diagnostics
-   store; prove against a real small server (e.g. a stub or `pylsp`/`gopls` if
-   present) with a session test: open a file with a known error, receive
-   `publishDiagnostics`, read them back.
+5. ~~`scm/lsp.scm` handshake + `didOpen` + **full-text** `didChange` +
+   diagnostics store; prove against a small server with a session test.~~
+   **DONE** — `lsp-test.sh` drives `fake-lsp.py`: handshake, utf-8 negotiation,
+   didOpen, diagnostic read-back, and readonly confinement.
 6. Read features: definition (→ steer), hover (→ message), references/symbols
    (→ picker).
 7. `render-view` diagnostics field + viewer painting with edit forward-mapping.

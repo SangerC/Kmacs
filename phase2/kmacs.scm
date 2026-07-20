@@ -15,6 +15,7 @@
 (kmacs-load "roster")
 (kmacs-load "picker")
 (kmacs-load "git")
+(kmacs-load "lsp")
 (kmacs-load "stock")
 (kmacs-load "jobs")
 (kmacs-load "lsp-frame")

@@ -26,6 +26,7 @@ test: $(BIN)
 	./journal-test.sh
 	./disk-test.sh
 	./merge-test.sh
+	./lsp-test.sh
 
 clean:
 	rm -rf bin
