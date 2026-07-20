@@ -80,6 +80,9 @@ part and next rope snapshot preflights before any live buffer changes, all parts
 share authorship and a changeset history identity, and viewers of every affected
 buffer are notified. Journal-enabled parts remain rejected pending WAL group
 commit records.
+The group-WAL design is now explicitly scoped around one durable session ledger;
+duplicating commit markers across buffer WALs is correctly rejected as
+non-atomic.
 LSP rename now consumes that boundary: Scheme normalizes either WorkspaceEdit
 encoding and lands multi-file results as one `lsp-rename` changeset. A tested
 edit-before-response race makes one stale target reject every part.

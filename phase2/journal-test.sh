@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 test_tmp=$(mktemp -d)
 socket_path=$test_tmp/session.sock
 journal_path=$test_tmp/recovery.wal
+other_journal=$test_tmp/other.wal
 corrupt_path=$test_tmp/corrupt.wal
 invalid_path=$test_tmp/invalid.wal
 server_log=$test_tmp/server.log
@@ -16,7 +17,7 @@ cleanup() {
         wait "$server_pid" 2>/dev/null || true
     fi
     rm -f "$socket_path" "$journal_path" "$corrupt_path" "$invalid_path" \
-          "$server_log" "$test_tmp/live.out"
+          "$other_journal" "$server_log" "$test_tmp/live.out"
     rmdir "$test_tmp" 2>/dev/null || true
 }
 trap cleanup EXIT HUP INT TERM
@@ -40,6 +41,29 @@ test -S "$socket_path"
        (list (core-buffer-text) (core-buffer-version)))" \
     >"$test_tmp/live.out"
 test "$(sed -n '1p' "$test_tmp/live.out")" = '("XbcDEF!" 4)'
+
+# Separate per-buffer WAL commit markers cannot provide group atomicity. Until
+# the session commit-ledger design lands, reject before writing or mutating any
+# part and keep both buffers byte/version identical.
+changeset_rejected=$(./kmacs-client.py --client writer "$socket_path" \
+    "(begin
+       (core-buffer-create \"other\" \"other\")
+       (switch-buffer \"other\")
+       (journal-enable \"$other_journal\")
+       (let ((result
+               (catch #t
+                 (lambda ()
+                   (apply-changeset \"group\"
+                     (list (list \"*scratch*\" 4 (list (list 0 1 \"Q\")))
+                           (list \"other\" 0 (list (list 0 1 \"R\")))))
+                   \"applied\")
+                 (lambda failure \"journal-group-unsupported\"))))
+         (let ((other-text (core-buffer-text)) (other-version (core-buffer-version)))
+           (switch-buffer \"*scratch*\")
+           (list result (core-buffer-text) (core-buffer-version)
+                 other-text other-version))))")
+test "$changeset_rejected" = \
+    '("journal-group-unsupported" "XbcDEF!" 4 "other" 0)'
 
 kill -9 "$server_pid"
 wait "$server_pid" 2>/dev/null || true
@@ -76,6 +100,7 @@ invalid_result=$(bin/kmacs-core kmacs.scm '' \
 test "$invalid_result" = '("rejected" ("*scratch*"))'
 
 trap - EXIT HUP INT TERM
-rm -f "$journal_path" "$corrupt_path" "$invalid_path" "$server_log" "$test_tmp/live.out"
+rm -f "$journal_path" "$other_journal" "$corrupt_path" "$invalid_path" \
+      "$server_log" "$test_tmp/live.out"
 rmdir "$test_tmp"
 printf 'phase2 crash journal: ok\n'

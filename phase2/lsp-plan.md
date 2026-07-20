@@ -264,6 +264,8 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     wake viewers of every changed buffer. Journal-enabled buffers are rejected
     until the WAL has an explicit group-commit record, preserving honest crash
     semantics.
+    [`changeset-wal-plan.md`](changeset-wal-plan.md) specifies the required
+    single session-ledger commit point and recovery matrix.
 15. ~~WorkspaceEdit normalization + rename~~ **DONE.** Scheme accepts both
     `documentChanges` and `changes`, opens targets, converts ranges against each
     file under the negotiated encoding, and preserves response/synchronized

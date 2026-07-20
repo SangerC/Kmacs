@@ -377,6 +377,9 @@ instead of only watchers of the final part. The first form deliberately rejects
 journal-enabled buffers. Independent WAL records could recover only half a
 changeset after a crash; support waits for an explicit prepare/group-commit WAL
 format rather than weakening the atomicity claim.
+The required prepare/commit protocol and crash matrix are specified in
+[`changeset-wal-plan.md`](changeset-wal-plan.md); notably, per-buffer commit
+markers are insufficient because a crash can occur between their fsyncs.
 
 LSP rename is the first changeset consumer. Scheme normalizes both
 `WorkspaceEdit.documentChanges` and `WorkspaceEdit.changes`, opens each target,
