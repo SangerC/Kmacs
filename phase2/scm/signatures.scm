@@ -355,8 +355,11 @@
 (define-signature "ts-current-highlight-spans" "Return neutral (start end face capture) highlight spans." 'list #f 'read)
 (define-signature "ts-register-filetype" "Route a filetype name to a registered tree-sitter grammar." 'string #f 'edit
   '(filetype string "Editor filetype name.") '(language string "Registered grammar name."))
+(define-signature "ts-register-extension" "Route a filename extension to a registered syntax filetype." 'string #f 'edit
+  '(extension string "Filename extension without a dot.") '(filetype string "Registered filetype name."))
 (define-signature "set-buffer-filetype" "Set the current buffer's filetype and enable its configured highlighting." 'string #f 'edit
   '(filetype string "Registered filetype name."))
+(define-signature "infer-buffer-filetype" "Infer syntax from the current buffer path, returning an empty string when unmatched." 'string #f 'edit)
 (define-signature "buffer-filetype" "Return the current buffer's filetype or an empty string." 'string #f 'read)
 (define-signature "ts-current-language" "Return the grammar routed from the current buffer's filetype." 'string #f 'read)
 (define-signature "syntax-select" "Select query captures using the current buffer's inferred grammar." 'integer #f 'edit

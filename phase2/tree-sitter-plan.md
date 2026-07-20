@@ -43,7 +43,9 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
 6. **Filetype routing (done):** Scheme maps filetypes to grammars and stores a
    filetype per named buffer. Setting it enables the configured highlighter;
    `syntax-select`, `syntax-node-at`, `syntax-expand`, and `syntax-children`
-   infer the grammar, preserving the Phase 1 policy boundary.
+   infer the grammar, preserving the Phase 1 policy boundary. An extensible,
+   case-insensitive filename-extension registry activates C and Scheme syntax
+   automatically when file-backed buffers open.
 
 Phase 2 currently references the single vendored source under
 `kakoune/src/tree-sitter`; this avoids duplicating third-party code during the

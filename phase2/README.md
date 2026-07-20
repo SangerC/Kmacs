@@ -399,7 +399,9 @@ visual precedence. Tests cover exact C spans, movement after an edit, and
 terminal styling.
 Grammar routing is likewise Scheme-owned and buffer-local. Filetypes map to
 registered grammars; `set-buffer-filetype` selects the current buffer's route
-and enables its highlighter. `syntax-select`, `syntax-node-at`, `syntax-expand`,
+and `open-file` infers that route from a case-insensitive extension registry
+(`c`/`h` and `scm`/`ss` by default) and enables its highlighter.
+`syntax-select`, `syntax-node-at`, `syntax-expand`,
 and `syntax-children` infer that grammar, so interactive policy does not leak a
 language argument into every command. Tests prove two named buffers retain
 independent routes.

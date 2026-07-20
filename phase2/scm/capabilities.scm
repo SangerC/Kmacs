@@ -118,7 +118,8 @@
     lsp-code-action-picker
     ts-languages ts-parse ts-query ts-node-at ts-status ts-select ts-expand ts-children
     ts-set-highlighting ts-highlight-enable ts-highlight-disable ts-current-highlight-spans
-    ts-register-filetype set-buffer-filetype buffer-filetype ts-current-language
+    ts-register-filetype ts-register-extension set-buffer-filetype infer-buffer-filetype
+    buffer-filetype ts-current-language
     syntax-select syntax-expand syntax-children syntax-node-at
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command

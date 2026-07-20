@@ -695,6 +695,16 @@ assert_eq "buffer filetype routing is independent across named buffers" \
                   (switch-buffer "*scratch*")
                   (list (buffer-filetype) other)))')"
 
+syntax_file_test=$(mktemp /tmp/kmacs-syntax-XXXXXX.C)
+printf '%s' 'int main(void) { return 0; }' >"$syntax_file_test"
+assert_eq "opening a file infers syntax and enables highlighting" \
+    '("c" "c" ((0 3 "type" "type") (4 8 "function" "function") (9 13 "type" "type") (17 23 "keyword" "keyword") (24 25 "value" "value")))' \
+    "$(run '' \
+        "(begin (open-file \"$syntax_file_test\")
+                (list (buffer-filetype) (ts-current-language)
+                      (ts-current-highlight-spans)))")"
+rm "$syntax_file_test"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

@@ -41,6 +41,7 @@
   (save-selection-context)
   (let ((name (core-buffer-open path)))
     (restore-selection-context)
+    (infer-buffer-filetype)
     name))
 
 (define (fork-buffer name)

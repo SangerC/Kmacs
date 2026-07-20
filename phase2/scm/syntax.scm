@@ -112,12 +112,35 @@
 ;;; commands infer their grammar instead of requiring language arguments.
 (define *ts-filetypes* '())             ; filetype -> grammar
 (define *ts-buffer-filetypes* '())      ; buffer -> filetype
+(define *ts-extensions* '())            ; lowercase extension -> filetype
 
 (define (ts-register-filetype filetype language)
   (unless (member language (ts-languages))
     (error 'unknown-grammar "cannot route to an unregistered grammar"))
   (set! *ts-filetypes* (put-entry filetype language *ts-filetypes*))
   language)
+
+(define (ts-register-extension extension filetype)
+  (unless (get-entry filetype *ts-filetypes*)
+    (error 'unknown-filetype "cannot route extension to an unknown filetype"))
+  (let ((key (list->string (map char-downcase (string->list extension)))))
+    (set! *ts-extensions* (put-entry key filetype *ts-extensions*))
+    filetype))
+
+(define (path-extension path)
+  (let loop ((i (- (string-length path) 1)))
+    (cond ((< i 0) "")
+          ((char=? (string-ref path i) #\/) "")
+          ((char=? (string-ref path i) #\.)
+           (list->string
+             (map char-downcase
+                  (string->list (substring path (+ i 1) (string-length path))))))
+          (else (loop (- i 1))))))
+
+(define (infer-buffer-filetype)
+  (let* ((path (core-buffer-path))
+         (filetype (and path (get-entry (path-extension path) *ts-extensions*))))
+    (if filetype (set-buffer-filetype filetype) "")))
 
 (define (set-buffer-filetype filetype)
   (let ((language (get-entry filetype *ts-filetypes*)))
@@ -146,3 +169,7 @@
 
 (ts-register-filetype "c" "c")
 (ts-register-filetype "scheme" "scheme")
+(ts-register-extension "c" "c")
+(ts-register-extension "h" "c")
+(ts-register-extension "scm" "scheme")
+(ts-register-extension "ss" "scheme")
