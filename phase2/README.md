@@ -61,8 +61,12 @@ it there.
    invariants they preserve. The agent roster is likewise migrated: presence
    is self-reported per identity (allowed even to readonly agents, so
    observers are visible) while edit activity stays derived from authored
-   transactions. Steering one client to another's location awaits a
-   cross-client view primitive the native layer does not yet expose.
+   transactions. The menu picker is migrated too: label-to-action bindings are
+   Scheme, picker state is per identity, and the viewer paints labels and the
+   highlighted index from the render model alone; it reuses the existing
+   mode/keymap dispatch and needs no new native primitive. Steering one client
+   to another's location awaits a cross-client view primitive the native layer
+   does not yet expose.
 
 ## Scheme editor image
 
@@ -83,6 +87,8 @@ relocatable bootstrap for modules in `scm/`:
   resolution provider chain (explicit, git, bare);
 - `roster.scm` owns self-reported per-identity presence joined with
   derived-from-transactions edit activity into one who-is-working view;
+- `picker.scm` owns per-identity menu pickers: label-to-action bindings,
+  navigation, and selection over the shared mode/keymap dispatch;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;

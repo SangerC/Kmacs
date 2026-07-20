@@ -512,6 +512,38 @@ assert_eq "presence rejects non-string field values" '"rejected"' \
         '(catch #t (lambda () (announce-presence "n" 5) "applied")
                    (lambda error "rejected"))')"
 
+# Menu picker (§5): label->action binding lives in Scheme; keys navigate and
+# choose through the ordinary mode/keymap path, and the viewer paints only the
+# labels and highlighted index.
+assert_eq "picker navigates and runs the chosen item through keys" \
+    '("picker" ("a" "b" "c") 2 "C" "normal" #f)' \
+    "$(run x \
+        '(begin (define chosen "none")
+                (open-picker (list (list "a" (lambda () (set! chosen "A")))
+                                   (list "b" (lambda () (set! chosen "B")))
+                                   (list "c" (lambda () (set! chosen "C")))))
+                (let ((opened-mode (mode)) (labels (picker-items)))
+                  (handle-key "j") (handle-key "j")
+                  (let ((index (picker-index)))
+                    (handle-key "\r")
+                    (list opened-mode labels index chosen (mode) (picker-open?)))))')"
+
+assert_eq "picker escape cancels without running an action" \
+    '("none" #f "normal")' \
+    "$(run x \
+        '(begin (define chosen "none")
+                (open-picker (list (list "only" (lambda () (set! chosen "ran")))))
+                (handle-key "escape")
+                (list chosen (picker-open?) (mode)))')"
+
+assert_eq "picker index wraps around at the ends" '(2 0)' \
+    "$(run x \
+        '(begin (open-picker (list (list "a" (lambda () #f))
+                                   (list "b" (lambda () #f))
+                                   (list "c" (lambda () #f))))
+                (let ((up (picker-move -1)))
+                  (list up (picker-move 1))))')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

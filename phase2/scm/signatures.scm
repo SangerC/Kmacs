@@ -250,3 +250,8 @@
   '(name string "Client identity to inspect."))
 (define-signature "forget-presence" "Clear the requesting identity's announced presence." 'string #f 'read)
 (define-signature "roster" "Return every live client joined with profile, derived edit activity, and announced presence." 'list #f 'read)
+(define-signature "open-picker" "Present a labeled menu to the requesting client; each item is (label thunk)." 'integer #f 'edit
+  '(items list "List of (label thunk) menu entries."))
+(define-signature "picker-items" "Return the requesting client's picker labels." 'list-of-string #f 'read)
+(define-signature "picker-index" "Return the requesting client's highlighted picker index." 'integer #f 'read)
+(define-signature "picker-open?" "Report whether the requesting client has an open picker." 'boolean #f 'read)

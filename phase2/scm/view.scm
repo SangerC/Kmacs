@@ -22,6 +22,17 @@
     "\"text\":\"" (json-escape (list-ref overlay 4)) "\","
     "\"conflict\":" (if (list-ref overlay 5) "true" "false") "}"))
 
+;; a picker is null when none is open for the requesting client, else its
+;; labels and highlighted index — the viewer paints the menu from this alone
+(define (picker-view-json)
+  (if (picker-open?)
+      (string-append
+        "{\"items\":[" (join (map (lambda (label)
+                                    (string-append "\"" (json-escape label) "\""))
+                                  (picker-items)) ",")
+        "],\"index\":" (number->string (picker-index)) "}")
+      "null"))
+
 (define (render-view)
   (string-append
     "{\"text\":\"" (json-escape (core-buffer-text)) "\","
@@ -35,6 +46,7 @@
     "\"profile\":\"" (json-escape (or (core-current-profile) "")) "\","
     "\"selections\":[" (join (map selection-json (selections)) ",") "],"
     "\"proposals\":[" (join (map proposal-overlay-json (proposal-overlays)) ",") "],"
+    "\"picker\":" (picker-view-json) ","
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
     (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))
