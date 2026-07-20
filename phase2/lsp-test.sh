@@ -176,9 +176,19 @@ evaluate('(begin (set-selections (list (list 0 0))) '
          '  (lsp-definition "txt" (lambda (loc) (lsp-goto "dev" "txt" loc))))')
 poll('(list (core-buffer-name) (selections))', f'("{source_file}" ((2 2)))')
 
+# Incremental sync replays both the earlier insert and a new multi-edit
+# transaction from the didOpen snapshot. The fake server independently applies
+# the ranged changes and reports both the transport kind and reconstructed text.
+evaluate('(core-apply-transaction "human" (core-buffer-version) '
+         '  (list (list 0 0 "A") (list 2 4 "YY")))')
+current_text = evaluate('(core-buffer-text)')
+assert current_text == '"AXXYYllo\n"', current_text
+assert evaluate('(lsp-sync "txt")') == '#t'
+poll('(cadddr (car (lsp-diagnostics "txt")))', '"incremental:AXXYYllo\n"')
+
 # A confined readonly client may read diagnostics but not control the server.
-assert evaluate('(eval-string "(lsp-diagnostics \\"txt\\")" (capability-environment "readonly"))') \
-    == '((0 2 1 "boom"))'
+assert evaluate('(eval-string "(length (lsp-diagnostics \\"txt\\"))" '
+                '  (capability-environment "readonly"))') == '1'
 assert evaluate('(catch #t (lambda () '
                 '  (eval-string "(lsp-stop \\"txt\\")" (capability-environment "readonly")) "allowed") '
                 '(lambda error "denied"))') == '"denied"'

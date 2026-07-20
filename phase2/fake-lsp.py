@@ -42,8 +42,15 @@ def location(uri, line, character):
                                   "end": {"line": line, "character": character + 1}}}
 
 
+def byte_offset(text, position):
+    lines = text.splitlines(keepends=True)
+    line = min(position["line"], len(lines) - 1)
+    return len("".join(lines[:line]).encode()) + position["character"]
+
+
 def main():
     open_uri = None
+    document = ""
     while True:
         message = read_message()
         if message is None:
@@ -52,9 +59,10 @@ def main():
         if method == "initialize":
             send({"jsonrpc": "2.0", "id": message["id"],
                   "result": {"capabilities": {"positionEncoding": "utf-8",
-                                              "textDocumentSync": 1}}})
+                                              "textDocumentSync": 2}}})
         elif method == "textDocument/didOpen":
             open_uri = message["params"]["textDocument"]["uri"]
+            document = message["params"]["textDocument"]["text"]
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                   "params": {"uri": open_uri,
                              "version": message["params"]["textDocument"]["version"],
@@ -62,6 +70,25 @@ def main():
                       {"range": {"start": {"line": 0, "character": 0},
                                  "end": {"line": 0, "character": 1}},
                        "severity": 1, "message": "boom"}]}})
+        elif method == "textDocument/didChange":
+            incremental = all("range" in change
+                              for change in message["params"]["contentChanges"])
+            for change in message["params"]["contentChanges"]:
+                if "range" not in change:
+                    document = change["text"]
+                else:
+                    start = byte_offset(document, change["range"]["start"])
+                    end = byte_offset(document, change["range"]["end"])
+                    data = document.encode()
+                    document = (data[:start] + change["text"].encode() + data[end:]).decode()
+            send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                  "params": {"uri": open_uri,
+                             "version": message["params"]["textDocument"]["version"],
+                             "diagnostics": [
+                      {"range": {"start": {"line": 0, "character": 0},
+                                 "end": {"line": 0, "character": 1}},
+                       "severity": 3,
+                       "message": ("incremental:" if incremental else "full:") + document}]}})
         elif method == "textDocument/definition":
             # jump to line 0, character 2 of the same document
             send({"jsonrpc": "2.0", "id": message["id"],

@@ -146,6 +146,11 @@
       (lambda (result)
         (lsp-put! id "caps" (jget result "capabilities"))
         (lsp-put! id "encoding" (or (jref result "capabilities" "positionEncoding") "utf-16"))
+        (let ((sync (jref result "capabilities" "textDocumentSync")))
+          (lsp-put! id "sync-kind"
+                    (cond ((number? sync) sync)
+                          ((pair? sync) (or (jget sync "change") 1))
+                          (else 1))))
         (lsp-notify id "initialized" '())
         (lsp-put! id "ready" #t)))
     id))
@@ -172,7 +177,7 @@
            (set! *lsp-by-ft* (remove-key ft *lsp-by-ft*))
            #t))))
 
-;; --- buffer sync (v1: full text) --------------------------------------------
+;; --- buffer sync ------------------------------------------------------------
 (define (lsp-open ft)
   (let ((id (lsp-id-of ft)))
     (and id
@@ -187,19 +192,79 @@
                                 (or (lsp-get id "synced-text") '())))
            #t))))
 
+(define (lsp-position-json position)
+  (list (cons "line" (car position)) (cons "character" (cadr position))))
+
+(define (lsp-replace-bytes text start end replacement)
+  (string-append (substring text 0 start) replacement
+                 (substring text end (string-length text))))
+
+;; Turn native transactions into sequential LSP edits. Native coordinates in
+;; one transaction all address its pre-transaction snapshot, while LSP applies
+;; contentChanges in order, so shift later coordinates as earlier replacements
+;; are replayed into `text`.
+(define (lsp-incremental-changes base-text transactions encoding)
+  (let transaction-loop ((rest transactions) (text base-text) (out '()))
+    (if (null? rest)
+        (list (list->vector (reverse out)) text)
+        (let edit-loop ((edits (cadddr (car rest))) (current text)
+                        (shift 0) (changes out))
+          (if (null? edits)
+              (transaction-loop (cdr rest) current changes)
+              (let* ((edit (car edits))
+                     (start (+ (car edit) shift))
+                     (end (+ (cadr edit) shift))
+                     (replacement (caddr edit))
+                     (start-position (lsp-position-of-byte current start encoding))
+                     (end-position (lsp-position-of-byte current end encoding))
+                     (next (lsp-replace-bytes current start end replacement)))
+                (edit-loop
+                  (cdr edits) next
+                  (+ shift (- (core-byte-length replacement) (- end start)))
+                  (cons (list
+                          (cons "range"
+                            (list (cons "start" (lsp-position-json start-position))
+                                  (cons "end" (lsp-position-json end-position))))
+                          (cons "text" replacement))
+                        changes))))))))
+
+(define (lsp-contiguous-changes? base-version transactions current-version)
+  (let loop ((rest transactions) (expected (+ base-version 1)))
+    (if (null? rest)
+        (= (- expected 1) current-version)
+        (and (= (car (car rest)) expected)
+             (loop (cdr rest) (+ expected 1))))))
+
 (define (lsp-sync ft)
   (let ((id (lsp-id-of ft)))
     (and id
-         (let ((uri (lsp-uri)) (version (core-buffer-version)))
-           (lsp-notify id "textDocument/didChange"
-             (list (cons "textDocument" (list (cons "uri" uri) (cons "version" version)))
-                   (cons "contentChanges"
-                     (vector (list (cons "text" (core-buffer-text)))))))
-           (lsp-put! id "synced" (put-entry uri version (or (lsp-get id "synced") '())))
-           (lsp-put! id "synced-text"
-                     (put-entry uri (core-buffer-text)
-                                (or (lsp-get id "synced-text") '())))
-           #t))))
+         (let* ((uri (lsp-uri)) (version (core-buffer-version))
+                (old-version (get-entry uri (or (lsp-get id "synced") '())))
+                (old-text (get-entry uri (or (lsp-get id "synced-text") '())))
+                (transactions (and old-version (core-changes-since old-version))))
+           (if (and old-version (= old-version version))
+               #t
+               (let* ((incremental?
+                        (and (= (or (lsp-get id "sync-kind") 1) 2)
+                             old-text
+                             (lsp-contiguous-changes? old-version transactions version)))
+                      (built (and incremental?
+                                  (lsp-incremental-changes
+                                    old-text transactions
+                                    (or (lsp-get id "encoding") "utf-16"))))
+                      (content-changes
+                        (if built (car built)
+                            (vector (list (cons "text" (core-buffer-text)))))))
+                 (lsp-notify id "textDocument/didChange"
+                   (list (cons "textDocument"
+                           (list (cons "uri" uri) (cons "version" version)))
+                         (cons "contentChanges" content-changes)))
+                 (lsp-put! id "synced"
+                           (put-entry uri version (or (lsp-get id "synced") '())))
+                 (lsp-put! id "synced-text"
+                           (put-entry uri (core-buffer-text)
+                                      (or (lsp-get id "synced-text") '())))
+                 #t))))))
 
 ;; --- cursor position + location parsing -------------------------------------
 ;; the current cursor as an LSP position, converting the primary selection's

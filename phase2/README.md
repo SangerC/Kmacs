@@ -82,7 +82,7 @@ it there.
    parse handle). The pure-Scheme and small-primitive extensions are now across.
    The first LSP migration slice is now complete: protocol-neutral
    bidirectional subprocess transport supports Scheme-owned framing, JSON,
-   coordinates, lifecycle, full-text sync, diagnostics, navigation, hover, and
+   coordinates, lifecycle, incremental sync, diagnostics, navigation, hover, and
    references and workspace-symbol picker presentation.
    [`lsp-plan.md`](lsp-plan.md) records the v2 work deliberately deferred behind
    larger editor mechanisms.
@@ -284,8 +284,9 @@ cuts `Content-Length` frames off its stdout; `json.scm` parses payloads; and
 the negotiated utf-8/utf-16 encoding. Over those, `lsp.scm` owns the protocol
 state machine: the `initialize`/`initialized` handshake with position-encoding
 negotiation, request/response correlation through stored continuations,
-`didOpen`, full-text `didChange`, and a per-uri diagnostics store. One server
-per filetype (v1); the server->client requests it does not implement are
+`didOpen`, incremental `didChange`, and a per-uri diagnostics store. Multiple
+roots may each run an instance for one filetype; buffer-local requests use the
+longest matching root. Server->client requests without implemented policy are
 answered empty.
 
 Authority splits along the plan's line: spawning a server runs a binary, so
@@ -318,7 +319,7 @@ policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
 also reach the existing picker: the request captures its client before the
 asynchronous response, labeled locations are installed for that identity, and
 choosing one reuses the same steering path as definition. Still to come:
-incremental sync and workspace edits. Diagnostics remain anchored before a
+workspace edits remain. Diagnostics stay anchored before a
 server refresh: their published version and synchronized text define the old
 coordinate space, then the exact buffer change stream forward-maps each marker
 with the same rules used by proposal overlays. Multi-root
@@ -330,6 +331,14 @@ Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into
 severity-labeled jump actions without inventing another menu implementation.
+
+Incremental synchronization consumes that same content-bearing history rather
+than rediffing. From the last synchronized text/version, Scheme converts every
+native byte edit against a running pre-edit snapshot into negotiated utf-8 or
+utf-16 LSP ranges. It compensates for multiple edits whose native coordinates
+share one transaction base, and falls back to a whole-text change when history
+continuity is unavailable or the server requests full sync. The fake server
+independently applies the ranged edits and verifies exact reconstruction.
 
 ### Cross-client steering
 

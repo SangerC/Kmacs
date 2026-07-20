@@ -1,7 +1,7 @@
 # Phase 2 LSP migration — scoping notes
 
 Status: **v1 implemented.** Steps 1–8 below now provide transport, JSON,
-framing, coordinate conversion, lifecycle and full-text sync, diagnostics,
+framing, coordinate conversion, lifecycle and incremental sync, diagnostics,
 definition/hover/references, references picker presentation, and viewer-painted
 diagnostics. Multi-root workspace-symbol search and picker jumps are present;
 hover posts through the normal message
@@ -111,14 +111,14 @@ These are new `scm/` modules, built over the raw transport. None needs core work
 4. **Protocol** (`scm/lsp.scm`): **v1 DONE (steps 5–8).**
    Per-connection state is an alist in `*lsp-state*`; `next-id`, a
    pending-continuation map, the `initialize`/`initialized` handshake with
-   positionEncoding negotiation, `didOpen`, full-text `didChange`, and a per-uri
+   positionEncoding negotiation, `didOpen`, negotiated incremental `didChange`, and a per-uri
    diagnostics store are implemented and tested against a fake server. The async
    wiring is `job-output` chunk → `lsp-frame` → `lsp-receive` (JSON parse) →
    `lsp-on-message`. Definition, references, hover, captured-client jumps, and
    references picker presentation, and workspace-symbol search/presentation are
    implemented. Multiple instances of one filetype route buffer-local requests
    by longest matching root and fan out workspace symbols (§6.4). Deferred to
-   v2: completion, rename/code actions, and incremental sync.
+   Deferred to later work: completion and rename/code actions.
 
 5. **Presentation** (in `scm/lsp.scm` + `view.scm`): see next section.
 
@@ -165,7 +165,7 @@ The one genuine boundary judgment call. Phase 1 put JSON in C. For Phase 2:
   and if so, a single `core-json-parse`/`core-json-emit` pair, not a transport
   entanglement.
 
-## Coordinates: the incremental-sync subtlety
+## Coordinates: incremental sync
 
 Phase 1's edit ring emitted `(line, col)` events in apply-order that *were*
 LSP `contentChanges` — no rediff. Phase 2's `core-changes-since` gives flat
@@ -173,13 +173,13 @@ byte-offset edits `(start old-end replacement)`, and the OLD end's `(line,col)`
 must be computed against the buffer **as it was before that edit**, which the
 flat stream does not hand you directly.
 
-- **v1: use full-text sync.** `textDocument/didChange` with the whole buffer text
-  each time. Simple, always correct, and servers accept it (`textDocumentSync`
-  full). This sidesteps the coordinate replay entirely.
-- **v2: incremental.** Reconstruct pre-edit line structure per change (walk the
-  change stream, maintaining a running text or a line-index snapshot) to emit
-  minimal `contentChanges`. Worth it only once full-sync latency on big files is
-  shown to matter.
+**DONE.** `lsp-open` retains the synchronized text and version. `lsp-sync`
+walks chronological `core-changes-since` transactions, converts each old byte
+range against the running pre-edit text, and replays replacements so later
+coordinates—including several edits sharing one transaction's original
+snapshot—remain correct. It sends ranged changes when the server negotiates
+`textDocumentSync=2`; a continuity gap or a full-sync server gets an automatic
+whole-text fallback.
 
 Encoding: negotiate utf-8 first (modern servers pick it; then byte columns go on
 the wire with zero conversion). For a legacy utf-16 server, convert per line
@@ -208,7 +208,7 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 2. ~~`scm/json.scm` + tests (round-trip, awkward inputs).~~ **DONE.**
 3. ~~`scm/lsp-frame.scm` (Content-Length framing over chunks) + test.~~ **DONE.**
 4. ~~`scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.~~ **DONE.**
-5. ~~`scm/lsp.scm` handshake + `didOpen` + **full-text** `didChange` +
+5. ~~`scm/lsp.scm` handshake + `didOpen` + `didChange` +
    diagnostics store; prove against a small server with a session test.~~
    **DONE** — `lsp-test.sh` drives `fake-lsp.py`: handshake, utf-8 negotiation,
    didOpen, diagnostic read-back, and readonly confinement.
@@ -242,8 +242,13 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     hover through the ordinary render-model message stream;
     `lsp-diagnostic-picker` labels stored diagnostics by severity and coordinate
     and turns each into a captured-client jump.
-11. v2: mutating features (rename/code-action) once cross-buffer atomic apply
-   exists; incremental sync; completion menu (its own milestone).
+11. ~~Incremental `didChange`~~ **DONE.** Exact native transactions replay from
+    the stored synchronized snapshot into sequential LSP ranges under utf-8 or
+    utf-16. The hermetic server independently reconstructs a document spanning
+    multiple transactions and a multi-edit transaction; full-text fallback
+    remains for server preference or continuity loss.
+12. v2: mutating features (rename/code-action) once cross-buffer atomic apply
+    exists; completion menu (its own milestone).
 
 ## Testing strategy
 
@@ -262,7 +267,6 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 - Completion menu (no Phase-2 completion UI yet — separate milestone).
 - Cross-buffer atomic WorkspaceEdit (rename, code actions) — needs a multi-buffer
   transaction primitive Phase 2 does not have.
-- Incremental `didChange` (full-text sync is correct and simpler for v1).
 - Nonblocking stdin write queue (v1 blocking write is fine at LSP frame sizes).
 - Server→client requests beyond `workspace/applyEdit` are answered empty, as in
   Phase 1.
