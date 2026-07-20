@@ -544,6 +544,63 @@ assert_eq "picker index wraps around at the ends" '(2 0)' \
                 (let ((up (picker-move -1)))
                   (list up (picker-move 1))))')"
 
+# Stock git extension (DESIGN §9.5): git state is read through the native
+# core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
+# line maps back to a file entry so s/u/g stage, unstage, and refresh. The
+# migrated phase-1 invariant is exactly this capture -> parse -> cursor -> action
+# loop over a VCS-agnostic core. The batch host is launched inside a throwaway
+# repository so core-capture runs git in that working tree.
+phase2_dir=$(pwd)
+git_repo=$(mktemp -d)
+(
+    cd "$git_repo"
+    git init -q
+    git config user.email test@example.com
+    git config user.name test
+    printf 'hello\n' > a.txt
+    git add a.txt
+    git commit -qm init
+    git branch -M main
+    printf 'x\n' >> a.txt
+    printf 'n\n' > b.txt
+)
+
+assert_eq "git status is captured, parsed, and staged through the buffer keymap" \
+    '("main" ((" M" "a.txt") ("??" "b.txt")) (" M" "a.txt") (("M " "a.txt") ("??" "b.txt")) "git-status")' \
+    "$(cd "$git_repo" && "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' \
+        '(begin
+           (git-status)
+           (let ((branch (git-current-branch)) (before (git-status-entries)))
+             (handle-key "j") (handle-key "j")
+             (let ((under (git--entry-at-cursor)))
+               (handle-key "s")
+               (list branch before under (git-status-entries) (mode)))))')"
+
+# The confined git surface: a readonly profile reads status (its granted
+# procedure runs core-capture as the real rootlet procedure) but can neither
+# open the edit-authority status buffer nor reach the raw shell primitive.
+git_reset_repo=$(mktemp -d)
+(
+    cd "$git_reset_repo"
+    git init -q
+    git config user.email test@example.com
+    git config user.name test
+    printf 'hello\n' > a.txt
+    git add a.txt
+    git commit -qm init
+    printf 'x\n' >> a.txt
+)
+assert_eq "readonly may read git but neither open its buffer nor run shell" \
+    '(((" M" "a.txt")) "denied" "denied")' \
+    "$(cd "$git_reset_repo" && "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' \
+        '(list
+           (eval-string "(git-status-entries)" (capability-environment "readonly"))
+           (catch #t (lambda () (eval-string "(git-status)" (capability-environment "readonly")) "opened")
+                     (lambda error "denied"))
+           (catch #t (lambda () (eval-string "(core-capture \"echo x\")" (capability-environment "readonly")) "ran")
+                     (lambda error "denied")))')"
+rm -rf "$git_repo" "$git_reset_repo"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

@@ -1557,6 +1557,62 @@ static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
     return s7_make_integer(sc, id);
 }
 
+static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer command = s7_car(args);
+    if (!s7_is_string(command))
+        return s7_wrong_type_arg_error(sc, "core-capture", 1, command, "a string");
+    int descriptors[2];
+    if (pipe(descriptors) < 0)
+        return core_error(sc, "process-error", strerror(errno));
+    pid_t pid = fork();
+    if (pid < 0) {
+        int saved = errno;
+        close(descriptors[0]);
+        close(descriptors[1]);
+        return core_error(sc, "process-error", strerror(saved));
+    }
+    if (pid == 0) {
+        close(descriptors[0]);
+        dup2(descriptors[1], STDOUT_FILENO);
+        dup2(descriptors[1], STDERR_FILENO);
+        close(descriptors[1]);
+        execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
+        _exit(127);
+    }
+    close(descriptors[1]);
+    char *output = NULL;
+    size_t length = 0;
+    size_t capacity = 0;
+    char chunk[4096];
+    for (;;) {
+        ssize_t got = read(descriptors[0], chunk, sizeof(chunk));
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (got == 0)
+            break;
+        if (length + (size_t)got > capacity) {
+            capacity = (length + (size_t)got) * 2;
+            output = checked_realloc(output, capacity);
+        }
+        memcpy(output + length, chunk, (size_t)got);
+        length += (size_t)got;
+    }
+    close(descriptors[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        ;
+    int code = WIFEXITED(status) ? WEXITSTATUS(status)
+                                 : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
+    s7_pointer text =
+        s7_make_string_with_length(sc, output ? output : "", (s7_int)length);
+    free(output);
+    return s7_list(sc, 2, s7_make_integer(sc, code), text);
+}
+
 static void define_primitives(s7_scheme *sc)
 {
     s7_define_function(sc, "core-buffer-text", core_buffer_text, 0, 0, false,
@@ -1627,6 +1683,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return the server-assigned capability profile for the current request.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
                        "Spawn a shell job whose output is delivered on the server event loop.");
+    s7_define_function(sc, "core-capture", core_capture, 1, 0, false,
+                       "Run a shell command to completion; return (exit-code merged-output).");
 }
 
 static void cleanup(void)

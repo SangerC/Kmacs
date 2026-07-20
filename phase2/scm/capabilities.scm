@@ -77,6 +77,7 @@
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
     announce-presence presence forget-presence roster
     picker-items picker-index picker-open?
+    git-current-branch git-status-entries git-status-text
     signature-names signature-documentation tool-schemas invoke-tool
     render-view))
 
@@ -103,6 +104,7 @@
     resolve-workspace register-workspace-provider
     announce-presence presence forget-presence roster
     open-picker picker-items picker-index picker-open?
+    git-current-branch git-status-entries git-status-text git-status
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook

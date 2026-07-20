@@ -64,9 +64,14 @@ it there.
    transactions. The menu picker is migrated too: label-to-action bindings are
    Scheme, picker state is per identity, and the viewer paints labels and the
    highlighted index from the render model alone; it reuses the existing
-   mode/keymap dispatch and needs no new native primitive. Steering one client
-   to another's location awaits a cross-client view primitive the native layer
-   does not yet expose.
+   mode/keymap dispatch and needs no new native primitive. The stock git
+   extension migrates too, and is the first migration to justify a new native
+   primitive under the boundary rule: a synchronous `core-capture` shell
+   mechanism. Git state is captured through it and parsed in Scheme, and the
+   status buffer's cursor line maps back to a file so `s`/`u`/`g` stage,
+   unstage, and refresh — the phase-1 capture-parse-cursor-action loop over a
+   VCS-agnostic core. Steering one client to another's location awaits a
+   cross-client view primitive the native layer does not yet expose.
 
 ## Scheme editor image
 
@@ -89,6 +94,8 @@ relocatable bootstrap for modules in `scm/`:
   derived-from-transactions edit activity into one who-is-working view;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, and selection over the shared mode/keymap dispatch;
+- `git.scm` owns the stock Magit-style git status buffer: capture parsing,
+  cursor-to-file mapping, and stage/unstage/refresh over `core-capture`;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;
@@ -195,6 +202,37 @@ This is a local transport bootstrap, not the final remote protocol. Capability
 confinement is present, but OS peer authentication and encrypted remote
 transport are not. The typed tool-schema projection proven in Phase 1 sits
 above this framing next.
+
+### Synchronous capture and the git extension
+
+`core-capture` runs a shell command to completion and returns
+`(exit-code merged-output)`. Unlike `spawn-job` it blocks the event loop for
+the duration, so it is a user-action-band mechanism for short commands, not a
+substitute for the async pipe. Process authority stays native and trusted: the
+allowlist-complement sweep denies `core-capture` to every confined profile, so
+an extension procedure that uses it does not silently grant ambient shell to
+readonly or editor agents.
+
+`git.scm` is the first consumer and the first migration to earn a new native
+primitive. Every git decision is Scheme policy: `git-current-branch`,
+`git-status-entries`, and `git-status-text` capture and parse porcelain output,
+and `git-status` renders a named `*git-status*` buffer through a normal
+transaction, so its content participates in history, the change stream, and
+viewer updates. The buffer enters a `git-status` mode whose keymap navigates by
+line and maps the cursor's line back to a status entry: `s` stages, `u`
+unstages, `g` refreshes, `q` leaves. The reads are signed read authority and
+reach readonly agents and MCP; `git-status` is edit authority because it opens
+a buffer and changes mode. Confinement holds through the granted-procedure
+boundary — a readonly client reads status because its granted procedure runs
+`core-capture` as the real rootlet procedure, yet the same client can neither
+open the edit-authority buffer nor name `core-capture` to run arbitrary shell.
+The core itself stays VCS-agnostic (DESIGN §9.5).
+
+`test.sh` launches the batch host inside a throwaway repository, opens the
+status buffer, navigates two lines to the first entry, stages it through the
+`s` key, and verifies the porcelain code flips from ` M` to `M `. A second case
+proves a readonly profile reads the entries but is denied both `git-status` and
+`core-capture`.
 
 ### Identity and authority
 

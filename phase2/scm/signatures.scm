@@ -255,3 +255,7 @@
 (define-signature "picker-items" "Return the requesting client's picker labels." 'list-of-string #f 'read)
 (define-signature "picker-index" "Return the requesting client's highlighted picker index." 'integer #f 'read)
 (define-signature "picker-open?" "Report whether the requesting client has an open picker." 'boolean #f 'read)
+(define-signature "git-current-branch" "Return the current git branch name." 'string #f 'read)
+(define-signature "git-status-entries" "Return parsed git status --porcelain (status-code path) entries." 'list #f 'read)
+(define-signature "git-status-text" "Return a human-readable git status summary." 'string #f 'read)
+(define-signature "git-status" "Open the Magit-style git status buffer; return its entry count." 'integer #f 'edit)

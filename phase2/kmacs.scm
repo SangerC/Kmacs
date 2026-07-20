@@ -13,6 +13,7 @@
 (kmacs-load "workspace")
 (kmacs-load "roster")
 (kmacs-load "picker")
+(kmacs-load "git")
 (kmacs-load "stock")
 (kmacs-load "jobs")
 (kmacs-load "journal")
