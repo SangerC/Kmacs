@@ -3,8 +3,8 @@
 Status: **v1 implemented.** Steps 1–8 below now provide transport, JSON,
 framing, coordinate conversion, lifecycle and full-text sync, diagnostics,
 definition/hover/references, references picker presentation, and viewer-painted
-diagnostics. Workspace-symbol search and picker jumps are also present for the
-current single server per filetype; hover posts through the normal message
+diagnostics. Multi-root workspace-symbol search and picker jumps are present;
+hover posts through the normal message
 stream and diagnostics can be opened as navigable picker entries. This document
 records the deliberately
 deferred v2 work from
@@ -116,8 +116,9 @@ These are new `scm/` modules, built over the raw transport. None needs core work
    wiring is `job-output` chunk → `lsp-frame` → `lsp-receive` (JSON parse) →
    `lsp-on-message`. Definition, references, hover, captured-client jumps, and
    references picker presentation, and workspace-symbol search/presentation are
-   implemented. Deferred to v2: completion, rename/code actions, incremental
-   sync, and multi-instance fan-out for workspace symbols (§6.4).
+   implemented. Multiple instances of one filetype route buffer-local requests
+   by longest matching root and fan out workspace symbols (§6.4). Deferred to
+   v2: completion, rename/code actions, and incremental sync.
 
 5. **Presentation** (in `scm/lsp.scm` + `view.scm`): see next section.
 
@@ -230,11 +231,13 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    the requesting identity, turns asynchronous locations into labeled stock
    picker actions, and each choice reuses `lsp-goto`. `lsp-test.sh` proves the
    correct client's picker opens and choosing a result steers its cursor.
-9. ~~Workspace symbols~~ **DONE for the v1 single-server model.**
+9. ~~Workspace symbols~~ **DONE, including multi-root fan-out.**
    `lsp-workspace-symbols` normalizes both protocol symbol shapes to Phase 1's
    `(name path line character)` representation; `lsp-symbol-picker` turns them
-   into captured-client jump actions. Multi-root scatter/gather remains paired
-   with the deferred multi-instance server model.
+   into captured-client jump actions. Each `lsp-start` adds an instance for its
+   root; local requests choose the longest boundary-correct root, while symbol
+   search scatters to every filetype instance, stably de-duplicates results,
+   and invokes its continuation once after all responses arrive.
 10. ~~Hover and diagnostic actions~~ **DONE.** `lsp-hover-message` presents
     hover through the ordinary render-model message stream;
     `lsp-diagnostic-picker` labels stored diagnostics by severity and coordinate

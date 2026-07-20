@@ -3,16 +3,18 @@
 ;;; separate; this module owns the protocol itself: the handshake, request and
 ;;; response correlation, buffer synchronization, and the diagnostics store. It
 ;;; is all Scheme policy over the byte transport, so the core stays
-;;; language-agnostic. Scope (v1): one server per filetype; full-text sync;
+;;; language-agnostic. Full-text sync;
 ;;; diagnostics stored per uri and read on demand; server->client requests
 ;;; answered empty. Definition, hover, references, and workspace symbols
-;;; (including picker presentation) are present; multi-instance fan-out,
-;;; incremental sync, and workspace edits are later layers (see lsp-plan.md).
+;;; (including picker presentation) are present. Multiple roots may each own a
+;;; server for one filetype; buffer-local requests choose the longest matching
+;;; root and workspace-symbol requests fan out and merge. Incremental sync and
+;;; workspace edits are later layers (see lsp-plan.md).
 ;;;
 ;;; JSON shape reminder (json.scm): objects are alists of ("key" . value),
 ;;; arrays are vectors, null is 'null.
 
-(define *lsp-by-ft* '())                ; filetype -> connection id
+(define *lsp-by-ft* '())                ; filetype -> connection ids (newest first)
 (define *lsp-servers* '())              ; filetype -> server command
 (define *lsp-state* '())                ; connection id -> state alist
 
@@ -34,7 +36,24 @@
   (let ((state (lsp-connection id)))
     (when state (set! *lsp-state* (put-entry id (put-entry key value state) *lsp-state*)))))
 
-(define (lsp-id-of ft) (get-entry ft *lsp-by-ft*))
+(define (lsp-ids-of ft) (or (get-entry ft *lsp-by-ft*) '()))
+
+;; Route a buffer-local request to the server whose root is the longest path
+;; prefix. A non-file buffer falls back to the most recently started instance.
+(define (lsp-id-of ft)
+  (let ((ids (lsp-ids-of ft))
+        (path (core-buffer-path)))
+    (if (or (null? ids) (not path))
+        (and (pair? ids) (car ids))
+        (let loop ((rest ids) (best #f) (best-length -1))
+          (if (null? rest)
+              (or best (car ids))
+              (let* ((id (car rest))
+                     (root (normalize-root (or (lsp-get id "root") "/"))))
+                (if (and (path-under-root? path root)
+                         (> (string-length root) best-length))
+                    (loop (cdr rest) id (string-length root))
+                    (loop (cdr rest) best best-length))))))))
 
 ;; --- framed send ------------------------------------------------------------
 (define (lsp-send id message)
@@ -105,7 +124,7 @@
                            (cons "ready" #f) (cons "root" root)
                            (cons "encoding" "utf-16"))
                      *lsp-state*))
-    (set! *lsp-by-ft* (put-entry ft id *lsp-by-ft*))
+    (set! *lsp-by-ft* (put-entry ft (cons id (lsp-ids-of ft)) *lsp-by-ft*))
     (lsp-request id "initialize"
       (list (cons "processId" 'null)
             (cons "rootUri" (string-append "file://" root))
@@ -123,17 +142,24 @@
     id))
 
 (define (lsp-ready? ft)
-  (let ((id (lsp-id-of ft))) (and id (lsp-get id "ready") #t)))
+  (let ((ids (lsp-ids-of ft)))
+    (and (pair? ids)
+         (let loop ((rest ids))
+           (or (null? rest)
+               (and (lsp-get (car rest) "ready") (loop (cdr rest))))))))
 
 (define (lsp-encoding ft)
   (let ((id (lsp-id-of ft))) (and id (lsp-get id "encoding"))))
 
 (define (lsp-stop ft)
-  (let ((id (lsp-id-of ft)))
-    (and id
+  (let ((ids (lsp-ids-of ft)))
+    (and (pair? ids)
          (begin
-           (lsp-request id "shutdown" 'null
-             (lambda (result) (lsp-notify id "exit" 'null) (job-kill id)))
+           (for-each
+             (lambda (id)
+               (lsp-request id "shutdown" 'null
+                 (lambda (result) (lsp-notify id "exit" 'null) (job-kill id))))
+             ids)
            (set! *lsp-by-ft* (remove-key ft *lsp-by-ft*))
            #t))))
 
@@ -280,12 +306,25 @@
             (let ((symbol (lsp-symbol->list (car items))))
               (loop (cdr items) (if symbol (cons symbol out) out)))))))
 
+(define (lsp-dedup items)
+  (let loop ((rest items) (seen '()) (out '()))
+    (cond ((null? rest) (reverse out))
+          ((member (car rest) seen) (loop (cdr rest) seen out))
+          (else (loop (cdr rest) (cons (car rest) seen) (cons (car rest) out))))))
+
 (define (lsp-workspace-symbols ft query k)
-  (let ((id (lsp-id-of ft)))
-    (and id
+  (let ((ids (lsp-ids-of ft)))
+    (and (pair? ids)
          (begin
-           (lsp-request id "workspace/symbol" (list (cons "query" query))
-             (lambda (result) (k (lsp-symbols->list result))))
+           (let ((pending (length ids)) (symbols '()))
+             (for-each
+               (lambda (id)
+                 (lsp-request id "workspace/symbol" (list (cons "query" query))
+                   (lambda (result)
+                     (set! symbols (append symbols (lsp-symbols->list result)))
+                     (set! pending (- pending 1))
+                     (when (= pending 0) (k (lsp-dedup symbols))))))
+               ids))
            #t))))
 
 (define (lsp-symbol-picker ft query)

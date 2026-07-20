@@ -274,9 +274,9 @@
   '(ft string "Filetype key.") '(command string "Server command line."))
 (define-signature "lsp-start" "Spawn and initialize a language server for a filetype; return its connection id." 'integer #t 'trusted
   '(ft string "Filetype key.") '(command string "Server command line.") '(root string "Workspace root path."))
-(define-signature "lsp-stop" "Shut down and terminate a filetype's language server." 'boolean #t 'trusted
+(define-signature "lsp-stop" "Shut down and terminate every language server instance for a filetype." 'boolean #t 'trusted
   '(ft string "Filetype key."))
-(define-signature "lsp-ready?" "Report whether a filetype's server finished its handshake." 'boolean #f 'read
+(define-signature "lsp-ready?" "Report whether every server instance for a filetype finished its handshake." 'boolean #f 'read
   '(ft string "Filetype key."))
 (define-signature "lsp-encoding" "Return a filetype server's negotiated position encoding." 'any #f 'read
   '(ft string "Filetype key."))
@@ -292,7 +292,7 @@
   '(ft string "Filetype key.") '(k any "Continuation receiving the locations."))
 (define-signature "lsp-reference-picker" "Request references at the cursor and present them in the requesting client's picker." 'boolean #f 'edit
   '(ft string "Filetype key."))
-(define-signature "lsp-workspace-symbols" "Search workspace symbols; the callback receives (name path line character) entries." 'boolean #t 'read
+(define-signature "lsp-workspace-symbols" "Search every filetype server and return merged (name path line character) entries." 'boolean #t 'read
   '(ft string "Filetype key.") '(query string "Symbol query.")
   '(k any "Continuation receiving normalized symbols."))
 (define-signature "lsp-symbol-picker" "Search workspace symbols and present jump targets in the requesting client's picker." 'boolean #f 'edit

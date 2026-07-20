@@ -9,6 +9,8 @@ intelligence, no dependencies — the point is a deterministic peer.
 import json
 import sys
 
+TAG = sys.argv[1] if len(sys.argv) > 1 else ""
+
 
 def read_message():
     headers = {}
@@ -69,10 +71,11 @@ def main():
             send({"jsonrpc": "2.0", "id": message["id"],
                   "result": {"contents": "hovered"}})
         elif method == "workspace/symbol":
+            prefix = f"{TAG}_" if TAG else ""
             send({"jsonrpc": "2.0", "id": message["id"], "result": [
-                {"name": "hello_symbol", "kind": 12,
+                {"name": prefix + "hello_symbol", "kind": 12,
                  "location": location(open_uri, 0, 2)},
-                {"name": "line_symbol", "kind": 12,
+                {"name": prefix + "line_symbol", "kind": 12,
                  "location": location(open_uri, 1, 0)}]})
         elif method == "shutdown":
             send({"jsonrpc": "2.0", "id": message["id"], "result": None})

@@ -146,6 +146,23 @@ poll('(picker-items)',
 evaluate('(handle-key "\\r")')
 poll('(list (picker-open?) (selections))', '(#f ((2 2)))')
 
+# A second root gets its own server instance. Workspace-symbol search fans out
+# to both and invokes its continuation once with the merged result, while the
+# current source file continues routing buffer-local requests to the longest
+# matching (original) root.
+second_root = f"{root}/nested-root"
+evaluate(f'(lsp-start "txt" "python3 {server_cmd} nested" "{second_root}")')
+poll('(lsp-ready? "txt")', '#t')
+assert evaluate('(length (lsp-ids-of "txt"))') == '2'
+evaluate('(begin (set-register "fanout" (list)) '
+         '  (lsp-workspace-symbols "txt" "hello" '
+         '    (lambda (symbols) (set-register "fanout" '
+         '      (list (number->string (length symbols)) '
+         '            (if (member "hello_symbol" (map car symbols)) "primary" "missing") '
+         '            (if (member "nested_hello_symbol" (map car symbols)) "nested" "missing"))))))')
+poll('(register "fanout")', '("4" "primary" "nested")')
+assert evaluate('(lsp-encoding "txt")') == '"utf-8"'
+
 # Definition steers THIS live client to the target: the async callback names
 # the captured identity, opens the file, and seeds the cursor at (0,2) = byte 2.
 evaluate('(begin (set-selections (list (list 0 0))) '

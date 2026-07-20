@@ -319,9 +319,11 @@ also reach the existing picker: the request captures its client before the
 asynchronous response, labeled locations are installed for that identity, and
 choosing one reuses the same steering path as definition. Still to come:
 forward-mapping diagnostics through edits (today they refresh on the next
-`didChange`), incremental sync, multi-root workspace-symbol fan-out, and
-workspace edits. Single-server `workspace/symbol` search is present: results
-normalize to `(name path line character)` and open as client-owned picker jumps.
+`didChange`), incremental sync, and workspace edits. Multi-root
+`workspace/symbol` search is present: each root may own a server for the same
+filetype, buffer-local requests route to the longest matching root, and symbol
+search fans out across every instance before de-duplicating the merged
+`(name path line character)` results into client-owned picker jumps.
 Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into
