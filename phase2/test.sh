@@ -728,7 +728,7 @@ assert_eq "tree-sitter children split a function into named parts" \
                 (list (ts-children "c") (selections)))')"
 
 assert_eq "tree-sitter incrementally replays deltas and matches a fresh full parse" \
-    '((("id" "identifier" 4 5) ("id" "identifier" 11 12)) (1 1 1 1 1) #t)' \
+    '((("id" "identifier" 4 5) ("id" "identifier" 11 12)) (1 1 1 1 1 3) #t)' \
     "$(run 'int a;' \
         '(begin (ts-query "c" "(identifier) @id")
                 (core-apply-transaction "human" 0 (list (list 6 6 " int b;")))
@@ -741,7 +741,7 @@ assert_eq "tree-sitter incrementally replays deltas and matches a fresh full par
                         (equal? incremental (ts-query "c" "(identifier) @id")))))')"
 
 assert_eq "tree-sitter rebuilds cached source once for a multi-edit transaction" \
-    '((1 1 1 3 1) #t)' \
+    '((1 1 1 3 1 3) #t)' \
     "$(run 'int a;
 int b;
 int c;' \
@@ -772,6 +772,19 @@ assert_eq "tree-sitter highlight spans advance through incremental edits" \
                 (core-apply-transaction "human" 0 (list (list 0 0 " ")))
                 (ts-current-highlight-spans))')"
 
+assert_eq "unchanged highlights reuse cached spans and edits invalidate them" \
+    '(2 2 3 #t #t)' \
+    "$(run 'int x;' \
+        '(begin (ts-highlight-enable "c")
+                (let* ((first (ts-current-highlight-spans))
+                       (first-count (list-ref (ts-status "c") 5))
+                       (second (ts-current-highlight-spans))
+                       (second-count (list-ref (ts-status "c") 5)))
+                  (core-apply-transaction "human" 0 (list (list 0 0 " ")))
+                  (let ((third (ts-current-highlight-spans)))
+                    (list first-count second-count (list-ref (ts-status "c") 5)
+                          (equal? first second) (not (equal? first third))))))')"
+
 assert_eq "Scheme filetype routing infers grammar, selection, and highlighting" \
     '("c" "c" 2 ((4 5) (11 12)) ((0 3 "type" "type") (7 10 "type" "type")))' \
     "$(run 'int a; int b;' \
@@ -792,7 +805,7 @@ assert_eq "buffer filetype routing is independent across named buffers" \
                   (list (buffer-filetype) other)))')"
 
 assert_eq "forked buffers inherit syntax routing and then parse incrementally" \
-    '("c" ((1 4 "type" "type")) (1 1 1 1 1))' \
+    '("c" ((1 4 "type" "type")) (1 1 1 1 1 2))' \
     "$(run 'int x;' \
         '(begin
            (set-buffer-filetype "c")
@@ -803,7 +816,7 @@ assert_eq "forked buffers inherit syntax routing and then parse incrementally" \
                  (ts-status "c")))')"
 
 assert_eq "proposal branches inherit source syntax and highlighting" \
-    '("c" ((0 3 "type" "type")) (1 1 0 0 0))' \
+    '("c" ((0 3 "type" "type")) (1 1 0 0 0 1))' \
     "$(run 'int x;' \
         '(begin
            (set-buffer-filetype "c")

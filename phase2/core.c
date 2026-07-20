@@ -97,6 +97,7 @@ typedef struct {
     size_t syntax_incremental_parses[2];
     size_t syntax_incremental_edits[2];
     size_t syntax_incremental_source_rebuilds[2];
+    size_t syntax_query_executions[2];
 } EditorBuffer;
 
 static EditorBuffer **buffers;
@@ -2540,6 +2541,7 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
         return s7_f(sc);
     TSQueryCursor *cursor = ts_query_cursor_new();
     ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
+    active_buffer->syntax_query_executions[ts_grammar_index(s7_string(name))]++;
     s7_pointer result = s7_nil(sc);
     TSQueryMatch match;
     while (ts_query_cursor_next_match(cursor, &match)) {
@@ -2663,13 +2665,14 @@ static s7_pointer core_ts_status(s7_scheme *sc, s7_pointer args)
     int index = ts_grammar_index(s7_string(name));
     if (index < 0)
         return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
-    return s7_list(sc, 5,
+    return s7_list(sc, 6,
                    s7_make_integer(sc, active_buffer->syntax_versions[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_full_parses[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_incremental_parses[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_incremental_edits[index]),
                    s7_make_integer(sc,
-                     (s7_int)active_buffer->syntax_incremental_source_rebuilds[index]));
+                     (s7_int)active_buffer->syntax_incremental_source_rebuilds[index]),
+                   s7_make_integer(sc, (s7_int)active_buffer->syntax_query_executions[index]));
 }
 
 static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,

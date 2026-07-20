@@ -40,8 +40,10 @@
 ;;; Highlight policy: query and capture->face maps are live Scheme data. The
 ;;; native query service returns neutral byte ranges; render-view carries them
 ;;; to viewers without teaching either core or terminal about language syntax.
-(define *ts-highlight-configs* '())      ; grammar -> (query mappings)
+(define *ts-highlight-configs* '())      ; grammar -> (query mappings generation)
 (define *ts-highlight-buffers* '())      ; buffer -> grammar
+(define *ts-highlight-cache* '())        ; buffer -> (version grammar generation spans)
+(define *ts-highlight-generation* 0)
 
 (define (ts-set-highlighting language query mappings)
   (unless (and (string? language) (string? query) (list? mappings))
@@ -55,8 +57,17 @@
   ;; Compile once now so an invalid live configuration fails at registration,
   ;; not later while a viewer is rendering.
   (ts-query language query)
+  (set! *ts-highlight-generation* (+ *ts-highlight-generation* 1))
   (set! *ts-highlight-configs*
-        (put-entry language (list query mappings) *ts-highlight-configs*))
+        (put-entry language
+                   (list query
+                         (map (lambda (mapping) (list (car mapping) (cadr mapping)))
+                              mappings)
+                         *ts-highlight-generation*)
+                   *ts-highlight-configs*))
+  ;; A grammar configuration may serve several buffers. Configuration changes
+  ;; are rare, so invalidating the small policy cache is simpler and exact.
+  (set! *ts-highlight-cache* '())
   (core-view-changed)
   (length mappings))
 
@@ -65,30 +76,47 @@
     (error 'unknown-highlight-config "no highlighting query for grammar"))
   (set! *ts-highlight-buffers*
         (put-entry (core-buffer-name) language *ts-highlight-buffers*))
+  (set! *ts-highlight-cache*
+        (remove-key (core-buffer-name) *ts-highlight-cache*))
   (core-view-changed)
   language)
 
 (define (ts-highlight-disable)
   (set! *ts-highlight-buffers*
         (remove-key (core-buffer-name) *ts-highlight-buffers*))
+  (set! *ts-highlight-cache*
+        (remove-key (core-buffer-name) *ts-highlight-cache*))
   (core-view-changed)
   #t)
 
 (define (ts-current-highlight-spans)
-  (let* ((language (get-entry (core-buffer-name) *ts-highlight-buffers*))
+  (let* ((buffer (core-buffer-name))
+         (version (core-buffer-version))
+         (language (get-entry buffer *ts-highlight-buffers*))
          (config (and language (get-entry language *ts-highlight-configs*))))
     (if (not config) '()
-        (let ((mappings (cadr config)))
-          (let loop ((captures (ts-query language (car config))) (out '()))
-            (if (null? captures) (reverse out)
-                (let* ((mapping (assoc (car (car captures)) mappings))
-                       (face (and mapping (cadr mapping))))
-                  (loop (cdr captures)
-                        (if face
-                            (cons (list (caddr (car captures))
-                                        (cadddr (car captures)) face
-                                        (car (car captures))) out)
-                            out)))))))))
+        (let ((cached (get-entry buffer *ts-highlight-cache*)))
+          (if (and cached (= version (car cached))
+                   (string=? language (cadr cached))
+                   (= (caddr config) (caddr cached)))
+              (cadddr cached)
+              (let ((mappings (cadr config)))
+                (let loop ((captures (ts-query language (car config))) (out '()))
+                  (if (null? captures)
+                      (let ((spans (reverse out)))
+                        (set! *ts-highlight-cache*
+                              (put-entry buffer
+                                         (list version language (caddr config) spans)
+                                         *ts-highlight-cache*))
+                        spans)
+                      (let* ((mapping (assoc (car (car captures)) mappings))
+                             (face (and mapping (cadr mapping))))
+                        (loop (cdr captures)
+                              (if face
+                                  (cons (list (caddr (car captures))
+                                              (cadddr (car captures)) face
+                                              (car (car captures))) out)
+                                  out)))))))))))
 
 (ts-set-highlighting "c"
   "\"return\" @keyword
@@ -145,6 +173,7 @@
 (define (forget-buffer-syntax name)
   (set! *ts-buffer-filetypes* (remove-key name *ts-buffer-filetypes*))
   (set! *ts-highlight-buffers* (remove-key name *ts-highlight-buffers*))
+  (set! *ts-highlight-cache* (remove-key name *ts-highlight-cache*))
   name)
 
 (define (set-buffer-filetype filetype)

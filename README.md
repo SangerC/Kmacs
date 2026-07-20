@@ -117,7 +117,9 @@ those tree edits in their shared original coordinate space and rebuild the
 cached source once per transaction instead of once per delta.
 Scheme-configured tree-sitter highlight queries now produce neutral byte/face
 spans in the render model, backed by compiled-query reuse; the terminal viewer
-paints them with selection precedence and row-damage compatibility.
+paints them with selection precedence and row-damage compatibility. Stable
+buffer versions reuse their computed span list across renders, with query
+execution counters proving unchanged views do no repeated traversal.
 File-backed buffers infer grammar routes, and O(1) forks/proposal branches
 inherit those routes while retaining independent incremental parse caches.
 Phase 2 also migrates the explicit cross-session register bank: trusted code

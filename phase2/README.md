@@ -444,7 +444,11 @@ queries match a fresh full parse of identical bytes.
 Highlight policy is live Scheme data: `ts-set-highlighting` registers a query
 and `(capture face)` mappings, while `ts-highlight-enable` chooses a configured
 grammar per named buffer. The native service caches the last compiled query per
-grammar and executes it over the incrementally maintained tree. `render-view`
+grammar and executes it over the incrementally maintained tree. Scheme caches
+the resulting neutral spans by buffer/version/grammar/configuration, so repeated
+renders of unchanged state do not traverse the query again; edits and live
+configuration changes invalidate that cache. `ts-status` exposes native query
+execution counts to verify the boundary. `render-view`
 exports neutral byte spans with faces/captures; the terminal viewer alone maps
 faces to ANSI, composes them around proposal overlays, and lets selections take
 visual precedence. Tests cover exact C spans, movement after an edit, and

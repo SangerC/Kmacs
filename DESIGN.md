@@ -1037,6 +1037,10 @@ copy from incremental replay. All edits in one transaction are applied to the
 tree in descending original coordinates, their cached source is rebuilt once,
 and multiline replacement points are derived directly from inserted bytes.
 Observable counters and fresh-parse equivalence tests cover the optimization.
+Phase 2 also memoizes rendered highlight spans by buffer version and live query
+configuration. Repainting unchanged state therefore performs neither a parse
+nor a query traversal; edits and configuration replacement invalidate the
+memoized neutral spans, verified by native query-execution accounting.
 
 *Also delivered: structural text objects.* `(kak-ts-expand)` /
 `(kak-ts-children)` / `(kak-ts-node-at)` make the tree an *interactive*
