@@ -438,8 +438,10 @@ base—then reparse with the edited old tree for subtree reuse. `ts-status`
 exposes cached version and full/incremental counters for verification. Multi-edit
 transactions apply tree edits from the end of their shared original coordinate
 space and rebuild the cached source only once, rather than copying the entire
-buffer after every delta; inserted-newline points come directly from each
-replacement. Tests prove both the one-rebuild invariant and that incremental
+buffer after every delta. Their original start/end points are collected in one
+forward source pass instead of rescanning each prefix per delta; inserted-newline
+end points come directly from each replacement. Tests prove the one-rebuild,
+one-point-pass invariants and that incremental
 queries match a fresh full parse of identical bytes.
 Highlight policy is live Scheme data: `ts-set-highlighting` registers a query
 and `(capture face)` mappings, while `ts-highlight-enable` chooses a configured

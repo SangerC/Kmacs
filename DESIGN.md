@@ -1035,7 +1035,8 @@ selection was delivered first as the lower-risk, founding-thesis payoff.
 *Phase 2 refinement:* exact transaction deltas now remove the per-delta source
 copy from incremental replay. All edits in one transaction are applied to the
 tree in descending original coordinates, their cached source is rebuilt once,
-and multiline replacement points are derived directly from inserted bytes.
+their original points are collected in one forward source pass, and multiline
+replacement end points are derived directly from inserted bytes.
 Observable counters and fresh-parse equivalence tests cover the optimization.
 Phase 2 also memoizes rendered highlight spans by buffer version and live query
 configuration. Repainting unchanged state therefore performs neither a parse

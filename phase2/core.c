@@ -97,6 +97,7 @@ typedef struct {
     size_t syntax_incremental_parses[2];
     size_t syntax_incremental_edits[2];
     size_t syntax_incremental_source_rebuilds[2];
+    size_t syntax_incremental_point_passes[2];
     size_t syntax_query_executions[2];
 } EditorBuffer;
 
@@ -2321,22 +2322,6 @@ static TSQuery *ts_query_for(s7_scheme *sc, const char *grammar, const char *sou
     return query;
 }
 
-static TSPoint ts_point_for_byte(const char *text, size_t length, size_t offset)
-{
-    TSPoint point = {0, 0};
-    if (offset > length)
-        offset = length;
-    size_t line_start = 0;
-    for (size_t i = 0; i < offset; ++i) {
-        if (text[i] == '\n') {
-            point.row++;
-            line_start = i + 1;
-        }
-    }
-    point.column = (uint32_t)(offset - line_start);
-    return point;
-}
-
 static TSPoint ts_point_after_text(TSPoint point, const char *text, size_t length)
 {
     for (size_t i = 0; i < length; ++i) {
@@ -2416,7 +2401,7 @@ static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
     char *text = active_buffer->syntax_texts[index];
     size_t text_length = active_buffer->syntax_lengths[index];
     s7_int expected = active_buffer->syntax_versions[index] + 1;
-    size_t edits_applied = 0, source_rebuilds = 0;
+    size_t edits_applied = 0, source_rebuilds = 0, point_passes = 0;
     for (size_t h = 0; h < active_buffer->history_length; ++h) {
         LogEntry *entry = &active_buffer->history[h];
         if (entry->version < expected)
@@ -2431,6 +2416,8 @@ static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
         for (size_t d = 0; d < entry->delta_count; ++d) {
             Delta *delta = &entry->deltas[d];
             if (delta->start > delta->old_end || delta->old_end > text_length ||
+                delta->start > UINT32_MAX || delta->old_end > UINT32_MAX ||
+                delta->new_length > UINT32_MAX - delta->start ||
                 (d && delta->start < entry->deltas[d - 1].old_end)) {
                 valid = false;
                 break;
@@ -2447,31 +2434,45 @@ static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
             active_buffer->syntax_lengths[index] = text_length;
             return ts_full_parse_active(sc, grammar, index);
         }
+        TSPoint *points = NULL, *start_points = NULL, *old_end_points = NULL;
+        if (entry->delta_count) {
+            points = checked_realloc(NULL, entry->delta_count * 2 * sizeof(*points));
+            start_points = points;
+            old_end_points = points + entry->delta_count;
+            TSPoint point = {0, 0};
+            size_t point_byte = 0;
+            for (size_t d = 0; d < entry->delta_count; ++d) {
+                Delta *delta = &entry->deltas[d];
+                point = ts_point_after_text(point, text + point_byte,
+                                            delta->start - point_byte);
+                start_points[d] = point;
+                point = ts_point_after_text(point, text + delta->start,
+                                            delta->old_end - delta->start);
+                old_end_points[d] = point;
+                point_byte = delta->old_end;
+            }
+            point_passes++;
+        }
         /* Descending edits keep every earlier edit in the transaction's
            original coordinate space. Applying an earlier edit then shifts the
            already-edited later subtree exactly once. */
         for (size_t d = entry->delta_count; d > 0; --d) {
             Delta *delta = &entry->deltas[d - 1];
             size_t start = delta->start, old_end = delta->old_end;
-            if (start > UINT32_MAX || old_end > UINT32_MAX ||
-                delta->new_length > UINT32_MAX - start) {
-                active_buffer->syntax_texts[index] = text;
-                active_buffer->syntax_lengths[index] = text_length;
-                return ts_full_parse_active(sc, grammar, index);
-            }
-            TSPoint start_point = ts_point_for_byte(text, text_length, start);
+            TSPoint start_point = start_points[d - 1];
             TSInputEdit edit = {
                 .start_byte = (uint32_t)start,
                 .old_end_byte = (uint32_t)old_end,
                 .new_end_byte = (uint32_t)(start + delta->new_length),
                 .start_point = start_point,
-                .old_end_point = ts_point_for_byte(text, text_length, old_end),
+                .old_end_point = old_end_points[d - 1],
                 .new_end_point = ts_point_after_text(start_point, delta->text,
                                                      delta->new_length),
             };
             ts_tree_edit(active_buffer->syntax_trees[index], &edit);
             edits_applied++;
         }
+        free(points);
         if (entry->delta_count) {
             char *next = ts_apply_transaction_text(text, text_length, entry->deltas,
                                                    entry->delta_count, next_length);
@@ -2498,6 +2499,7 @@ static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
     active_buffer->syntax_incremental_parses[index]++;
     active_buffer->syntax_incremental_edits[index] += edits_applied;
     active_buffer->syntax_incremental_source_rebuilds[index] += source_rebuilds;
+    active_buffer->syntax_incremental_point_passes[index] += point_passes;
     return next_tree;
 }
 
@@ -2665,13 +2667,15 @@ static s7_pointer core_ts_status(s7_scheme *sc, s7_pointer args)
     int index = ts_grammar_index(s7_string(name));
     if (index < 0)
         return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
-    return s7_list(sc, 6,
+    return s7_list(sc, 7,
                    s7_make_integer(sc, active_buffer->syntax_versions[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_full_parses[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_incremental_parses[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_incremental_edits[index]),
                    s7_make_integer(sc,
                      (s7_int)active_buffer->syntax_incremental_source_rebuilds[index]),
+                   s7_make_integer(sc,
+                     (s7_int)active_buffer->syntax_incremental_point_passes[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_query_executions[index]));
 }
 
