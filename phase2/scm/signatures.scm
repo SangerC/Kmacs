@@ -330,3 +330,6 @@
   '(ft string "Filetype key."))
 (define-signature "lsp-goto" "Steer a client to an LSP location, opening the file if needed." 'any #t 'trusted
   '(client string "Client to move.") '(ft string "Filetype key.") '(location any "A (path line character) location."))
+(define-signature "ts-languages" "Return registered in-process tree-sitter grammar names." 'list-of-string #f 'read)
+(define-signature "ts-parse" "Parse the current buffer and return its tree-sitter root node type." 'string #f 'read
+  '(language string "Registered grammar name."))

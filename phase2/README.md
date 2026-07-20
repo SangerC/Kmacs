@@ -75,11 +75,10 @@ it there.
    a rostered location. An agent publishes its buffer and cursor as presence,
    and steering retargets the follower's native buffer slot, seeds the
    announced cursor, and pushes it a view event — the phase-1 jump/follow model
-   with no new coordinate system. What remains are the large-subsystem
-   migrations that each need substantial native support: the LSP client (a
-   persistent subprocess with `Content-Length` JSON-RPC framing and request
-   correlation) and tree-sitter (native grammar linking with an incremental
-   parse handle). The pure-Scheme and small-primitive extensions are now across.
+   with no new coordinate system. The LSP large-subsystem migration is now
+   across. Tree-sitter migration has begun with native runtime/grammar linking
+   and parse services; query handles, incremental reuse, and highlighting
+   remain. The pure-Scheme and small-primitive extensions are now across.
    The first LSP migration slice is now complete: protocol-neutral
    bidirectional subprocess transport supports Scheme-owned framing, JSON,
    coordinates, lifecycle, incremental sync, diagnostics, navigation, hover, and
@@ -122,6 +121,8 @@ relocatable bootstrap for modules in `scm/`:
   cursor-to-file mapping, and stage/unstage/refresh over `core-capture`;
 - `lsp.scm` owns the language-server protocol state machine: handshake,
   request/response correlation, buffer sync, and the diagnostics store;
+- `syntax.scm` owns structural-syntax policy over narrow native tree-sitter
+  grammar and parse services;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;
@@ -360,6 +361,18 @@ utf-16 LSP ranges. It compensates for multiple edits whose native coordinates
 share one transaction base, and falls back to a whole-text change when history
 continuity is unavailable or the server requests full sync. The fake server
 independently applies the ranged edits and verifies exact reconstruction.
+
+### Structural syntax migration
+
+Tree-sitter remains an in-process library service: unlike LSP it has no process
+or event loop, and parse/query latency sits on interactive and render paths.
+Phase 2 now links the repository's existing vendored tree-sitter v0.25.9 runtime
+plus C and Scheme grammars. `ts-languages` and `ts-parse` are signed read
+authority; parsers are cached per grammar, each call parses the requesting
+buffer's immutable snapshot, and unknown grammars fail inside the normal Scheme
+error boundary. C and Scheme parse-root tests establish the first checkpoint.
+[`tree-sitter-plan.md`](tree-sitter-plan.md) scopes query ranges, structural
+selections, incremental tree handles, and neutral highlight spans.
 
 ### Atomic multi-buffer changesets
 

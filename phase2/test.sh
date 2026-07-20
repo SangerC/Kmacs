@@ -607,6 +607,19 @@ assert_eq "one stale changeset part leaves every buffer untouched" \
                       (switch-buffer "a")
                       (list result (core-buffer-text) bt av bv)))))')"
 
+# Structural syntax checkpoint 1: link the vendored pure-C runtime and both
+# grammars into the thin core; Scheme sees narrow read-only parse services.
+assert_eq "tree-sitter exposes both grammars and parses C" \
+    '(("c" "scheme") "translation_unit")' \
+    "$(run 'int main(void) { return 0; }' '(list (ts-languages) (ts-parse "c"))')"
+
+assert_eq "tree-sitter parses the extension language itself" '"program"' \
+    "$(run '(define x 1)' '(ts-parse "scheme")')"
+
+assert_eq "tree-sitter rejects an unregistered grammar" '"unknown"' \
+    "$(run x '(catch #t (lambda () (ts-parse "rust") "accepted")
+                    (lambda failure "unknown"))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

@@ -21,6 +21,7 @@
 (kmacs-load "jobs")
 (kmacs-load "lsp-frame")
 (kmacs-load "lsp-position")
+(kmacs-load "syntax")
 (kmacs-load "journal")
 (kmacs-load "proposals")
 (kmacs-load "capabilities")

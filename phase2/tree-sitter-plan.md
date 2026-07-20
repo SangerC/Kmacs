@@ -1,0 +1,37 @@
+# Phase 2 tree-sitter migration
+
+Status: **checkpoint 1 implemented.** Phase 2 links the repository's vendored
+tree-sitter v0.25.9 runtime plus C and Scheme grammars as an in-process pure-C
+library service. `ts-languages` and `ts-parse` prove grammar discovery and
+current-buffer parsing through signed read authority.
+
+The thin-core boundary follows DESIGN §7.1/§8.2:
+
+- Native owns linked grammar authority, parser/tree/query handles, incremental
+  tree edits, query execution, and returning byte ranges quickly enough for the
+  render path.
+- Scheme owns filetype-to-grammar routing, structural commands, selection
+  policy, highlight query/capture-to-face configuration, and when services run.
+- The viewer paints neutral highlight spans; it never parses source text.
+
+## Checkpoints
+
+1. **Runtime + grammar linking (done):** reuse the Phase 1 vendor tree, cache a
+   parser per grammar, expose registered names, and parse the immutable current
+   snapshot. Tests cover C, Scheme, and unknown-grammar containment.
+2. **Queryable trees:** add a native query service returning captured node type
+   and start/end byte offsets. Keep query source and structural meaning in
+   Scheme.
+3. **Selections × syntax:** Scheme converts query byte ranges into selections;
+   add node-at, expand, and children policy over narrow native node services.
+4. **Incremental tree handles:** cache a tree per `(buffer, grammar, version)`,
+   feed exact `core-changes-since` deltas through `ts_tree_edit`, and prove the
+   incremental tree byte-identical to a full parse after edits.
+5. **Highlight model:** compile Scheme-configured queries, emit neutral byte
+   spans/faces in `render-view`, and paint them in the terminal viewer with row
+   damage tests.
+
+Phase 2 currently references the single vendored source under
+`kakoune/src/tree-sitter`; this avoids duplicating third-party code during the
+migration. Relocating it to a repository-level vendor directory is mechanical
+and should happen only when the Phase 1 build can change in the same commit.

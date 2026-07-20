@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "s7.h"
+#include <tree_sitter/api.h>
 
 typedef struct Rope Rope;
 
@@ -94,6 +95,11 @@ static EditorBuffer *active_buffer;
 static EditorBuffer **active_client_buffer_slot;
 static EditorBuffer *last_changed_buffer;
 static size_t session_change_serial;
+static TSParser *ts_c_parser;
+static TSParser *ts_scheme_parser;
+
+extern const TSLanguage *tree_sitter_c(void);
+extern const TSLanguage *tree_sitter_scheme(void);
 
 struct SessionClient;
 static struct SessionClient *session_clients;   /* live table, set by the server loop */
@@ -1639,6 +1645,57 @@ static s7_pointer core_current_profile(s7_scheme *sc, s7_pointer args)
     return current_client_profile ? s7_make_string(sc, current_client_profile) : s7_f(sc);
 }
 
+static const TSLanguage *ts_language_for(const char *name)
+{
+    if (strcmp(name, "c") == 0)
+        return tree_sitter_c();
+    if (strcmp(name, "scheme") == 0)
+        return tree_sitter_scheme();
+    return NULL;
+}
+
+static TSParser *ts_parser_for(const char *name)
+{
+    const TSLanguage *language = ts_language_for(name);
+    if (!language)
+        return NULL;
+    TSParser **slot = strcmp(name, "c") == 0 ? &ts_c_parser : &ts_scheme_parser;
+    if (!*slot) {
+        *slot = ts_parser_new();
+        if (!*slot || !ts_parser_set_language(*slot, language)) {
+            ts_parser_delete(*slot);
+            *slot = NULL;
+            return NULL;
+        }
+    }
+    return *slot;
+}
+
+static s7_pointer core_ts_languages(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return s7_list(sc, 2, s7_make_string(sc, "c"), s7_make_string(sc, "scheme"));
+}
+
+static s7_pointer core_ts_parse(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-ts-parse", 1, name, "a string");
+    TSParser *parser = ts_parser_for(s7_string(name));
+    if (!parser)
+        return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+    if (current->length > UINT32_MAX)
+        return core_error(sc, "buffer-too-large", "tree-sitter input exceeds 32-bit length");
+    TSTree *tree = ts_parser_parse_string(parser, NULL, snapshot_text(current),
+                                          (uint32_t)current->length);
+    if (!tree)
+        return core_error(sc, "parse-error", "tree-sitter parse failed");
+    s7_pointer result = s7_make_string(sc, ts_node_type(ts_tree_root_node(tree)));
+    ts_tree_delete(tree);
+    return result;
+}
+
 static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,
                        bool done, int status)
 {
@@ -1934,6 +1991,10 @@ static void define_primitives(s7_scheme *sc)
                        "Return the identity bound to the request currently being evaluated.");
     s7_define_function(sc, "core-current-profile", core_current_profile, 0, 0, false,
                        "Return the server-assigned capability profile for the current request.");
+    s7_define_function(sc, "core-ts-languages", core_ts_languages, 0, 0, false,
+                       "Return registered in-process tree-sitter grammar names.");
+    s7_define_function(sc, "core-ts-parse", core_ts_parse, 1, 0, false,
+                       "Parse the current buffer and return its root node type.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
                        "Spawn a shell job whose output is delivered on the server event loop.");
     s7_define_function(sc, "core-spawn-process", core_spawn_process, 1, 0, false,
@@ -1950,6 +2011,10 @@ static void define_primitives(s7_scheme *sc)
 
 static void cleanup(void)
 {
+    ts_parser_delete(ts_c_parser);
+    ts_parser_delete(ts_scheme_parser);
+    ts_c_parser = NULL;
+    ts_scheme_parser = NULL;
     for (size_t i = 0; i < buffer_count; ++i)
         destroy_buffer(buffers[i]);
     free(buffers);
