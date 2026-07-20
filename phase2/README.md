@@ -80,6 +80,10 @@ it there.
    persistent subprocess with `Content-Length` JSON-RPC framing and request
    correlation) and tree-sitter (native grammar linking with an incremental
    parse handle). The pure-Scheme and small-primitive extensions are now across.
+   The LSP migration is scoped in [`lsp-plan.md`](lsp-plan.md): its one hard
+   native gap is a bidirectional subprocess transport (today's jobs are
+   stdout-only with no stdin), while framing, JSON, coordinates, and the
+   protocol state machine are all Scheme policy.
 
 ## Scheme editor image
 

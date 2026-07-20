@@ -1,0 +1,210 @@
+# Phase 2 LSP migration — scoping notes
+
+Status: **not started.** This is a plan, not code. It scopes migrating Phase 1's
+LSP client (`kakoune/scm/lsp.scm`, ~860 lines) into the Phase 2 thin-core model.
+Read `README.md` first for the architecture and the migration rule ("extend the
+native boundary only when a measured constraint demands it").
+
+The headline: the client is almost entirely protocol *policy* and ports as
+Scheme. The one real native gap is a **bidirectional subprocess transport** —
+today's jobs are stdout-only with stderr merged and no stdin, which cannot carry
+LSP. A second, larger gap is *presentation* (Phase 1 rode Kakoune's highlighters
+and completion menu; Phase 2 has neither yet).
+
+## What Phase 1 depended on, and where it lands in Phase 2
+
+Phase-1 `lsp.scm` sits on these native FFI calls. Mapping each to Phase 2:
+
+| Phase-1 primitive | Purpose | Phase-2 status |
+| --- | --- | --- |
+| `kak-lsp-spawn` / `kak-lsp-send` / `kak-lsp-on-message` / `kak-lsp-kill` | coprocess transport: spawn, framed write, framed read → callback, kill | **GAP — native.** See "Native gap" below. |
+| JSON ⇄ scheme (inside `send`/`on-message`) | encode requests, decode responses | **GAP — decision.** No JSON in the image today (only hand-rolled JSON *output* in `view.scm`). See "JSON". |
+| `kak-track-edits` / `kak-edits-since` | edit ring for incremental `didChange` | **Have** `core-changes-since` (content-bearing stream), but flat byte coords, not (line,col). See "Coordinates". |
+| `kak-utf16-column` / `kak-byte-column` | byte ↔ utf-16 column conversion | **Derivable in Scheme** from `core-buffer-codepoints` (gives codepoint + byte span per char); a codepoint > 0xFFFF is two utf-16 units. No native helper needed. |
+| `kak-read-file` | read a file's text for workspace-edit column conversion | **Have** `open-file` / `core-buffer-open`. |
+| `kak-apply-changeset` | multi-file all-or-nothing edit (rename, code action) | **GAP — cross-buffer atomicity.** Phase-2 transactions and proposals are single-buffer. Scope to v2. |
+| `kak-show-location` | jump a client to a file:line (definition) | **Have** `steer-to` / `core-steer-client` (byte-offset cursor). |
+| `kak-picker` | references / symbols / code actions menu | **Have** `open-picker`. |
+| `kak-buffer-name/text/version`, `kak-selection-ranges` | buffer + cursor reads | **Have** `core-buffer-name/text/version`, `selections`/`selection-ranges`. |
+| Kakoune highlighters (`range-specs`), completion option, `info` boxes | diagnostics paint, completion menu, hover box | **GAP — presentation.** Phase-2 renders through `render-view`; no completion UI exists. See "Presentation gap". |
+
+## Native gap (the only hard core work): bidirectional framed transport
+
+Today's `AsyncJob` (`core.c`): one fd = stdout with stderr `dup2`'d onto it, no
+stdin, chunk delivery via the `job-output` hook, killed only en masse at
+shutdown. LSP cannot use it because:
+
+1. **No stdin.** LSP is request/response over the child's stdin/stdout. We must
+   write to the server.
+2. **stderr is merged.** Language servers log to stderr; merged into stdout it
+   corrupts the `Content-Length` frame stream. stdout must be clean.
+3. **No per-job kill.** `shutdown`/`exit` then kill one server needs a targeted
+   kill.
+
+Proposed minimal native addition (keep it protocol-agnostic — the core learns
+about *pipes*, not about LSP or Content-Length):
+
+- A spawn variant that creates **three** fds: child stdin (parent writes), child
+  stdout (parent reads, unmerged), child stderr (parent reads separately →
+  surfaced as messages, or sent to `/dev/null` in v1). Reuse the existing
+  nonblocking-stdout + event-loop polling; add the stdin pipe and poll nothing
+  on it (blocking-tolerant `write` with the frame sizes LSP uses is fine for
+  v1; a proper nonblocking write queue is a later refinement).
+- `core-job-write id bytes` — write raw bytes to the job's stdin.
+- `core-job-kill id` — SIGTERM one job and reap it.
+- Keep stdout delivery on the existing `job-output` hook path (so the Scheme
+  framing layer is just another consumer, exactly like `spawn-line-job`).
+
+Everything above is *mechanism* (pipes, bytes, lifecycle) — it belongs in the
+core by the same logic as `core-capture` and `core-spawn-job`. It is trusted
+authority: process spawning stays Tier-A / trusted-only, denied to confined
+profiles by the allowlist-complement sweep, exactly like `spawn-job`.
+
+Rough size: ~80–120 lines of C (a second `AsyncJob`-like struct or three extra
+fds on the existing one, one spawn fn, two tiny primitives), plus registration.
+
+## Scheme layers (all policy — the bulk of the port)
+
+These are new `scm/` modules, built over the raw transport. None needs core work.
+
+1. **Content-Length framing** (`scm/lsp-frame.scm`): a continuation layer like
+   `spawn-line-job`, but it accumulates stdout chunks and cuts on
+   `Content-Length: N\r\n\r\n` + N bytes instead of newlines. Emits one complete
+   JSON payload string per message. Retains a partial tail across chunks. This
+   is the direct analogue of `dispatch-job-lines` in `jobs.scm`.
+
+2. **JSON** (`scm/json.scm`): parse (payload string → scheme data) and serialize
+   (scheme data → string). Shape convention to keep from Phase 1: objects =
+   alists of `("key" . value)`, arrays = vectors, null = `'null`. See "JSON"
+   for the build-vs-native decision — **recommendation: build it in Scheme**,
+   revisit only if profiling says otherwise.
+
+3. **Coordinates** (`scm/lsp-position.scm`): translate between LSP `(line,
+   character)` and Phase-2 flat byte offsets, honoring the negotiated encoding
+   (utf-8 = byte columns, utf-16 = unit columns). All computable from
+   `core-buffer-codepoints` + a newline scan. See "Coordinates".
+
+4. **Protocol** (`scm/lsp.scm`): ports almost verbatim from Phase 1 —
+   per-connection state hash-tables, `next-id`, pending-continuation map,
+   handshake (`initialize`/`initialized`, positionEncoding negotiation),
+   `didOpen`/`didChange`, diagnostics store per uri, and the request builders +
+   response parsers for definition, references, hover, completion, workspace
+   symbols, rename, code actions. The async callback wiring becomes:
+   `job-output` chunk → framing → JSON parse → `lsp-handle`. The multi-instance
+   fan-out (§6.4 scatter-gather across servers of one filetype) is pure Scheme
+   and ports as-is.
+
+5. **Presentation** (in `scm/lsp.scm` + `view.scm`): see next section.
+
+## Presentation gap (the sneaky-big one)
+
+Phase 1 delegated all display to Kakoune. Phase 2 must render it:
+
+- **Diagnostics.** Store per uri (ports directly). Surface by: (a) a new
+  `render-view` field carrying the current buffer's diagnostic ranges + severity
+  (the viewer paints them — same pattern as `proposals` and `picker`), and (b) a
+  `:lsp-diagnostics` command writing a scratch buffer (like `git-status`). Ranges
+  must **forward-map through edits** so lagging diagnostics stay glued to their
+  text while the human types — Phase 2 already does exactly this for proposal
+  overlays via the change stream; reuse that machinery.
+- **Definition** → `steer-to` (already have jump).
+- **References / workspace symbols / code actions** → `open-picker` (already
+  have the menu; selecting a location steers there).
+- **Hover** → `message`, or a transient scratch buffer for multi-line.
+- **Completion** → **there is no completion UI in Phase 2 at all.** Phase 1 rode
+  Kakoune's insert-completion menu (filtering, ranking, timestamp validation).
+  Building that is a feature in its own right, arguably bigger than the rest of
+  LSP. **Recommendation: scope completion OUT of LSP v1.** Ship
+  diagnostics/hover/definition/references first; do the generic completion
+  menu as its own milestone, then wire LSP completion into it.
+
+## JSON: build in Scheme, not core
+
+The one genuine boundary judgment call. Phase 1 put JSON in C. For Phase 2:
+
+- JSON is pure data transformation — no resource authority, not on the rope
+  hot-path (LSP responses are interactive-frequency, not per-keystroke-critical).
+  By the migration rule, that argues for **Scheme**.
+- Risk: a correct parser must handle string escapes (`\uXXXX`, surrogate pairs),
+  numbers, nesting, and s7's byte-strings make some of this fiddly; large
+  responses (completion lists, workspace/symbol) could stress s7.
+- Decision: **write `scm/json.scm` in Scheme.** It keeps the native gap to just
+  the transport (the whole point of the migration rule). Add a focused test with
+  awkward inputs (unicode escapes, deep nesting, big arrays). Only if profiling a
+  real server shows parse latency hurting interactivity do we move JSON to C —
+  and if so, a single `core-json-parse`/`core-json-emit` pair, not a transport
+  entanglement.
+
+## Coordinates: the incremental-sync subtlety
+
+Phase 1's edit ring emitted `(line, col)` events in apply-order that *were*
+LSP `contentChanges` — no rediff. Phase 2's `core-changes-since` gives flat
+byte-offset edits `(start old-end replacement)`, and the OLD end's `(line,col)`
+must be computed against the buffer **as it was before that edit**, which the
+flat stream does not hand you directly.
+
+- **v1: use full-text sync.** `textDocument/didChange` with the whole buffer text
+  each time. Simple, always correct, and servers accept it (`textDocumentSync`
+  full). This sidesteps the coordinate replay entirely.
+- **v2: incremental.** Reconstruct pre-edit line structure per change (walk the
+  change stream, maintaining a running text or a line-index snapshot) to emit
+  minimal `contentChanges`. Worth it only once full-sync latency on big files is
+  shown to matter.
+
+Encoding: negotiate utf-8 first (modern servers pick it; then byte columns go on
+the wire with zero conversion). For a legacy utf-16 server, convert per line
+from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-based
+(cosmetic on utf-16), as in Phase 1.
+
+## Capability / authority
+
+- Transport primitives (`core-job-write`, `core-job-kill`, the spawn variant):
+  trusted-only, like `spawn-job`/`core-capture`. Denied to readonly/editor by
+  the sweep.
+- Read-only LSP surface (diagnostics, hover, definition, references, symbols,
+  completion query): sign as `read` so readonly agents and MCP can use it — this
+  is exactly the "agents get language intelligence" payoff.
+- Mutating surface (rename, apply-code-action, anything landing a WorkspaceEdit):
+  `edit` authority.
+- `lsp-start`/`lsp-stop` (spawns a process): `edit` at least, arguably trusted;
+  a confined agent should not be able to launch arbitrary server binaries. Have
+  the *editor/human* start servers; agents consume them.
+
+## Suggested implementation order
+
+1. Native: bidirectional transport (spawn-3-fd, `core-job-write`,
+   `core-job-kill`) + a raw echo test (spawn `cat`, write, read it back).
+2. `scm/json.scm` + tests (round-trip, awkward inputs).
+3. `scm/lsp-frame.scm` (Content-Length framing over chunks) + test.
+4. `scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.
+5. `scm/lsp.scm` handshake + `didOpen` + **full-text** `didChange` + diagnostics
+   store; prove against a real small server (e.g. a stub or `pylsp`/`gopls` if
+   present) with a session test: open a file with a known error, receive
+   `publishDiagnostics`, read them back.
+6. Read features: definition (→ steer), hover (→ message), references/symbols
+   (→ picker).
+7. `render-view` diagnostics field + viewer painting with edit forward-mapping.
+8. v2: mutating features (rename/code-action) once cross-buffer atomic apply
+   exists; incremental sync; completion menu (its own milestone).
+
+## Testing strategy
+
+- Native transport: a `cat`/`sh` echo round-trip proves stdin write + clean
+  stdout read + kill, no LSP server needed.
+- JSON / framing / position: pure batch tests (`test.sh` style), each naming the
+  invariant (e.g. "utf-16 column counts a surrogate pair as two units").
+- End-to-end: prefer a **tiny fake LSP server** (a Python script speaking the
+  handshake + `publishDiagnostics` + `definition`, like Phase 1's
+  `phase1/fake-lsp.py`) so the test is hermetic and fast, mirroring how
+  `mcp-test.sh` drives real bridges. Assert: handshake completes, a diagnostic
+  round-trips, a definition steers the client.
+
+## Out of scope for v1 (record so it is not silently dropped)
+
+- Completion menu (no Phase-2 completion UI yet — separate milestone).
+- Cross-buffer atomic WorkspaceEdit (rename, code actions) — needs a multi-buffer
+  transaction primitive Phase 2 does not have.
+- Incremental `didChange` (full-text sync is correct and simpler for v1).
+- Nonblocking stdin write queue (v1 blocking write is fine at LSP frame sizes).
+- Server→client requests beyond `workspace/applyEdit` are answered empty, as in
+  Phase 1.
