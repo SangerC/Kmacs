@@ -4,8 +4,9 @@
 ;;; response correlation, buffer synchronization, and the diagnostics store. It
 ;;; is all Scheme policy over the byte transport, so the core stays
 ;;; language-agnostic. Full-text sync;
-;;; diagnostics stored per uri and read on demand; server->client requests
-;;; answered empty. Definition, hover, references, and workspace symbols
+;;; diagnostics stored per uri and read on demand; common server->client
+;;; configuration, workspace-folder, registration, and progress requests are
+;;; answered explicitly. Definition, hover, references, and workspace symbols
 ;;; (including picker presentation) are present. Multiple roots may each own a
 ;;; server for one filetype; buffer-local requests choose the longest matching
 ;;; root and workspace-symbol requests fan out and merge. Incremental sync and
@@ -17,6 +18,15 @@
 (define *lsp-by-ft* '())                ; filetype -> connection ids (newest first)
 (define *lsp-servers* '())              ; filetype -> server command
 (define *lsp-state* '())                ; connection id -> state alist
+(define *lsp-configuration* '())        ; section -> JSON-compatible value
+
+(define (lsp-set-configuration section value)
+  (set! *lsp-configuration*
+        (put-entry (canonical-name section) value *lsp-configuration*))
+  value)
+
+(define (lsp-configuration section)
+  (or (get-entry (canonical-name section) *lsp-configuration*) 'null))
 
 ;; --- json navigation --------------------------------------------------------
 (define (jget object key)
@@ -114,10 +124,41 @@
        (lsp-send id
          (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
                (cons "result" (list (cons "applied" applied)))))))
-    ;; any other server->client request -> answer empty (v1: no capability behind it)
-    ((and (jget message "id") (jget message "method"))
+    ((and (jget message "id")
+          (equal? (jget message "method") "workspace/configuration"))
+     (let ((items (or (jref message "params" "items") (vector))))
+       (lsp-send id
+         (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
+               (cons "result"
+                     (list->vector
+                       (map (lambda (item)
+                              (lsp-configuration (or (jget item "section") "")))
+                            (vector->list items))))))))
+    ((and (jget message "id")
+          (equal? (jget message "method") "workspace/workspaceFolders"))
+     (let ((roots (let ((root (lsp-get id "root")))
+                    (if root (list root) (workspace-roots)))))
+       (lsp-send id
+         (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
+               (cons "result"
+                     (list->vector
+                       (map (lambda (root)
+                              (list (cons "uri" (string-append "file://" root))
+                                    (cons "name" (path-basename root))))
+                            roots)))))))
+    ((and (jget message "id")
+          (member (jget message "method")
+                  '("client/registerCapability" "client/unregisterCapability"
+                    "window/workDoneProgress/create")))
      (lsp-send id (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
                         (cons "result" 'null))))
+    ;; Unknown requests get the JSON-RPC Method not found response instead of a
+    ;; successful null, so servers can distinguish unsupported capabilities.
+    ((and (jget message "id") (jget message "method"))
+     (lsp-send id
+       (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
+             (cons "error" (list (cons "code" -32601)
+                                  (cons "message" "Method not found"))))))
     (else #f)))
 
 ;; --- lifecycle --------------------------------------------------------------

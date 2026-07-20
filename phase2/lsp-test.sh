@@ -86,6 +86,7 @@ assert receive() == ("OK", "#t")
 # Register + start the fake server, open the file.
 evaluate(f'(begin '
          f'  (lsp-register-server "txt" "python3 {server_cmd}") '
+         f'  (lsp-set-configuration "phase2" (list (cons "enabled" #t))) '
          f'  (open-file "{source_file}") '
          f'  (lsp-start "txt" (get-entry "txt" *lsp-servers*) "{root}"))')
 

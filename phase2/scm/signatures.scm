@@ -291,6 +291,10 @@
 (define-signature "git-status" "Open the Magit-style git status buffer; return its entry count." 'integer #f 'edit)
 (define-signature "lsp-register-server" "Register the language server command for a filetype." 'string #t 'trusted
   '(ft string "Filetype key.") '(command string "Server command line."))
+(define-signature "lsp-set-configuration" "Set a JSON-compatible workspace/configuration section value." 'any #t 'trusted
+  '(section string "Configuration section name.") '(value any "JSON-compatible value."))
+(define-signature "lsp-configuration" "Return a configured LSP section value or JSON null." 'any #f 'read
+  '(section string "Configuration section name."))
 (define-signature "lsp-start" "Spawn and initialize a language server for a filetype; return its connection id." 'integer #t 'trusted
   '(ft string "Filetype key.") '(command string "Server command line.") '(root string "Workspace root path."))
 (define-signature "lsp-stop" "Shut down and terminate every language server instance for a filetype." 'boolean #t 'trusted

@@ -33,7 +33,10 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
    transaction order, compensating for several edits sharing one base, apply
    `TSInputEdit`s, and pass the edited tree back to `ts_parser_parse_string` for
    subtree reuse. `ts-status` proves the incremental path ran; tests compare its
-   captures with a fresh full parse of identical bytes.
+   captures with a fresh full parse of identical bytes. Every adjusted edit and
+   resulting length is checked before conversion to tree-sitter's 32-bit byte
+   coordinates; oversized inputs take the explicit `input-too-large` error
+   boundary instead of truncating.
 5. **Highlight model (done, first form):** Scheme registers live grammar queries
    and capture-to-face mappings and enables them per buffer. Native query caches
    reuse the last compiled query per grammar; `render-view` emits neutral

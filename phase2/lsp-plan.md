@@ -4,8 +4,10 @@ Status: **v1 implemented.** Steps 1–8 below now provide transport, JSON,
 framing, coordinate conversion, lifecycle and incremental sync, diagnostics,
 definition/hover/references, references picker presentation, and viewer-painted
 diagnostics. Multi-root workspace-symbol search and picker jumps are present;
-hover posts through the normal message
-stream and diagnostics can be opened as navigable picker entries. This document
+hover posts through the normal message stream, diagnostics can be opened as
+navigable picker entries, and server requests cover configuration, workspace
+folders, dynamic registration/progress acknowledgement, and atomic applyEdit.
+This document
 records the deliberately
 deferred v2 work from
 Phase 1's LSP client (`kakoune/scm/lsp.scm`, ~860 lines).
@@ -295,7 +297,5 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
   `mcp-test.sh` drives real bridges. Assert: handshake completes, a diagnostic
   round-trips, a definition steers the client.
 
-## Out of scope for v1 (record so it is not silently dropped)
-
-- Server→client requests beyond implemented `workspace/applyEdit` are answered
-  empty, as in Phase 1.
+Unknown server→client requests receive JSON-RPC Method not found (`-32601`),
+never a misleading successful null response.

@@ -54,6 +54,8 @@ def main():
     document = ""
     documents = {}
     versions = {}
+    client_requests = {"configuration": False, "registration": False,
+                       "folders": False}
     while True:
         message = read_message()
         if message is None:
@@ -63,6 +65,26 @@ def main():
             send({"jsonrpc": "2.0", "id": message["id"],
                   "result": {"capabilities": {"positionEncoding": "utf-8",
                                               "textDocumentSync": 2}}})
+        elif method == "initialized":
+            send({"jsonrpc": "2.0", "id": 900,
+                  "method": "workspace/configuration",
+                  "params": {"items": [{"section": "phase2"},
+                                        {"section": "missing"}]}})
+            send({"jsonrpc": "2.0", "id": 901,
+                  "method": "client/registerCapability",
+                  "params": {"registrations": []}})
+            send({"jsonrpc": "2.0", "id": 902,
+                  "method": "workspace/workspaceFolders", "params": {}})
+        elif method is None and message.get("id") == 900:
+            client_requests["configuration"] = (
+                message.get("result") == [{"enabled": True}, None])
+        elif method is None and message.get("id") == 901:
+            client_requests["registration"] = (
+                "result" in message and message["result"] is None)
+        elif method is None and message.get("id") == 902:
+            folders = message.get("result") or []
+            client_requests["folders"] = bool(
+                folders and folders[0].get("uri", "").startswith("file://"))
         elif method == "textDocument/didOpen":
             open_uri = message["params"]["textDocument"]["uri"]
             document = message["params"]["textDocument"]["text"]
@@ -107,7 +129,10 @@ def main():
                   "result": [location(open_uri, 1, 0), location(open_uri, 0, 2)]})
         elif method == "textDocument/hover":
             send({"jsonrpc": "2.0", "id": message["id"],
-                  "result": {"contents": "hovered"}})
+                  "result": {"contents": (
+                      "hovered" if all(client_requests.values())
+                      else "server-request-failed:" + ",".join(
+                          key for key, value in client_requests.items() if not value))}})
         elif method == "textDocument/completion":
             time.sleep(0.03)  # leave a deterministic window for stale-reply tests
             send({"jsonrpc": "2.0", "id": message["id"],

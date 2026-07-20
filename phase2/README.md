@@ -328,8 +328,13 @@ state machine: the `initialize`/`initialized` handshake with position-encoding
 negotiation, request/response correlation through stored continuations,
 `didOpen`, incremental `didChange`, and a per-uri diagnostics store. Multiple
 roots may each run an instance for one filetype; buffer-local requests use the
-longest matching root. Server->client requests without implemented policy are
-answered empty.
+longest matching root. Server→client requests expose trusted Scheme-configured
+`workspace/configuration`, report each connection's workspace folder,
+acknowledge dynamic registration and progress creation, and apply edits through
+the atomic changeset path. Unknown methods receive JSON-RPC `-32601` rather
+than a false success. The fake server makes hover conditional on receiving the
+expected configuration, registration, and folder responses over the real
+framed transport.
 
 Authority splits along the plan's line: spawning a server runs a binary, so
 `lsp-register-server`, `lsp-start`, and `lsp-stop` are Tier-A trusted — absent

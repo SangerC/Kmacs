@@ -814,6 +814,38 @@ assert_eq "json distinguishes empty object from empty array both ways" \
     '("{}" "[]" () #())' \
     "$(run x '(list (json-serialize (quote ())) (json-serialize (vector)) (json-parse "{}") (json-parse "[]"))')"
 
+assert_eq "lsp answers workspace configuration requests from Scheme policy" \
+    '"[{\"enabled\":true},null]"' \
+    "$(run x \
+        '(let ((sent (list)) (original lsp-send))
+           (set! lsp-send (lambda (id payload) (set! sent (cons payload sent))))
+           (lsp-set-configuration "demo" (list (cons "enabled" #t)))
+           (lsp-on-message 1
+             (list (cons "id" 7) (cons "method" "workspace/configuration")
+                   (cons "params"
+                     (list (cons "items"
+                       (vector (list (cons "section" "demo"))
+                               (list (cons "section" "missing"))))))))
+           (set! lsp-send original)
+           (json-serialize (cdr (assoc "result" (car sent)))))')"
+
+assert_eq "lsp exposes workspace folders and rejects unknown requests honestly" \
+    '("[{\"uri\":\"file:///work/root\",\"name\":\"root\"}]" -32601 null)' \
+    "$(run x \
+        '(let ((sent (list)) (original lsp-send))
+           (set! lsp-send (lambda (id payload) (set! sent (cons payload sent))))
+           (add-workspace-root "/work/root")
+           (lsp-on-message 1 (list (cons "id" 8)
+                                   (cons "method" "workspace/workspaceFolders")))
+           (let ((folders (json-serialize (cdr (assoc "result" (car sent))))))
+             (lsp-on-message 1 (list (cons "id" 9) (cons "method" "unknown/request")))
+             (let ((code (jref (car sent) "error" "code")))
+               (lsp-on-message 1 (list (cons "id" 10)
+                 (cons "method" "client/registerCapability")))
+               (let ((registered (cdr (assoc "result" (car sent)))))
+                 (set! lsp-send original)
+                 (list folders code registered)))))')"
+
 # Content-Length framing (scm/lsp-frame.scm): cut complete frames out of the
 # byte stream, retaining a partial tail across chunks, ignoring extra headers.
 assert_eq "lsp framing cuts one complete Content-Length message" '("{}" "rest")' \

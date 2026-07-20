@@ -2028,6 +2028,14 @@ static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
                 active_buffer->syntax_lengths[index] = text_length;
                 return ts_full_parse_active(sc, grammar, index);
             }
+            size_t removed = old_end - start;
+            if (start > UINT32_MAX || old_end > UINT32_MAX ||
+                delta->new_length > UINT32_MAX - start ||
+                delta->new_length > UINT32_MAX - (text_length - removed)) {
+                active_buffer->syntax_texts[index] = text;
+                active_buffer->syntax_lengths[index] = text_length;
+                return ts_full_parse_active(sc, grammar, index);
+            }
             size_t next_length = 0;
             char *next = ts_replace_text(text, text_length, start, old_end,
                                          delta->text, delta->new_length, &next_length);
@@ -2044,8 +2052,7 @@ static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
             free(text);
             text = next;
             text_length = next_length;
-            shift += (ptrdiff_t)delta->new_length -
-                     (ptrdiff_t)(delta->old_end - delta->start);
+            shift += (ptrdiff_t)delta->new_length - (ptrdiff_t)removed;
             edits_applied++;
         }
         expected++;

@@ -99,6 +99,9 @@ edit-before-response race makes one stale target reject every part.
 Code actions share the route: picker-selected edits become `code-action`
 changesets, commands use `workspace/executeCommand`, and pushed
 `workspace/applyEdit` requests become acknowledged `lsp-server` changesets.
+Server-initiated configuration, workspace-folder, dynamic-registration, and
+progress requests are answered as Scheme policy; unknown methods receive an
+honest JSON-RPC Method-not-found error.
 The second large subsystem migration has started too: Phase 2 links the
 vendored tree-sitter runtime with C and Scheme grammars and exposes signed
 grammar discovery, current-snapshot parsing, and query capture byte ranges as
