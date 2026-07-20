@@ -159,6 +159,98 @@
            (lsp-put! id "synced" (put-entry uri version (or (lsp-get id "synced") '())))
            #t))))
 
+;; --- cursor position + location parsing -------------------------------------
+;; the current cursor as an LSP position, converting the primary selection's
+;; start byte to (line character) under the negotiated encoding
+(define (lsp-cursor-params ft)
+  (let* ((id (lsp-id-of ft))
+         (encoding (or (and id (lsp-get id "encoding")) "utf-16"))
+         (offset (car (car (selection-ranges))))
+         (position (lsp-position-of-byte (core-buffer-text) offset encoding)))
+    (list (cons "textDocument" (list (cons "uri" (lsp-uri))))
+          (cons "position" (list (cons "line" (car position))
+                                 (cons "character" (cadr position)))))))
+
+(define (lsp-uri->path uri)
+  (if (and (string? uri) (> (string-length uri) 7)
+           (string=? (substring uri 0 7) "file://"))
+      (substring uri 7) uri))
+
+;; a Location or LocationLink -> (path line character), 0-based, or #f
+(define (lsp-location->list location)
+  (let ((uri (or (jget location "uri") (jget location "targetUri"))))
+    (and uri
+         (let ((range (or (jget location "range") (jget location "targetRange"))))
+           (list (lsp-uri->path uri)
+                 (jref range "start" "line")
+                 (jref range "start" "character"))))))
+
+(define (lsp-locations->list result)
+  (cond ((vector? result)
+         (let loop ((items (vector->list result)) (out '()))
+           (if (null? items) (reverse out)
+               (let ((location (lsp-location->list (car items))))
+                 (loop (cdr items) (if location (cons location out) out))))))
+        ((pair? result) (let ((one (lsp-location->list result))) (if one (list one) '())))
+        (else '())))
+
+;; --- requests: definition, references, hover --------------------------------
+(define (lsp-definition ft k)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (begin
+           (lsp-request id "textDocument/definition" (lsp-cursor-params ft)
+             (lambda (result)
+               (k (cond ((and (vector? result) (> (vector-length result) 0))
+                         (lsp-location->list (vector-ref result 0)))
+                        ((pair? result) (lsp-location->list result))
+                        (else #f)))))
+           #t))))
+
+(define (lsp-references ft k)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (begin
+           (lsp-request id "textDocument/references"
+             (append (lsp-cursor-params ft)
+                     (list (cons "context" (list (cons "includeDeclaration" #t)))))
+             (lambda (result) (k (lsp-locations->list result))))
+           #t))))
+
+(define (lsp-hover-text contents)         ; string | {kind,value} | array of those
+  (cond ((string? contents) contents)
+        ((vector? contents)
+         (apply string-append
+                (map (lambda (part) (string-append (lsp-hover-text part) "\n"))
+                     (vector->list contents))))
+        ((pair? contents) (or (jget contents "value") ""))
+        (else "")))
+
+(define (lsp-hover ft k)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (begin
+           (lsp-request id "textDocument/hover" (lsp-cursor-params ft)
+             (lambda (result)
+               (k (and (pair? result)
+                       (let ((text (lsp-hover-text (jget result "contents"))))
+                         (and (> (string-length text) 0) text))))))
+           #t))))
+
+;; --- presentation over async results ----------------------------------------
+;; A response arrives during job-output processing, with no current client, so
+;; the presentation must name the client captured when the request was made.
+;; Definition jumps use the cross-client steering primitive; hover posts a
+;; global message.
+(define (lsp-goto client ft location)
+  (when (and client location (not (string=? client "")))
+    (let ((path (car location)) (line (cadr location)) (character (caddr location))
+          (encoding (or (lsp-encoding ft) "utf-16")))
+      (let ((name (open-file path)))
+        (let ((offset (lsp-byte-of-position (core-buffer-text) line character encoding)))
+          (set-client-selection client name (list (list offset offset)))
+          (core-steer-client client name))))))
+
 ;; --- diagnostics ------------------------------------------------------------
 ;; stored diagnostics for the current buffer as (line character severity
 ;; message), 0-based — the read surface agents and the viewer consume

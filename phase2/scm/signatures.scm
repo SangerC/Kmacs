@@ -286,3 +286,11 @@
   '(ft string "Filetype key."))
 (define-signature "lsp-diagnostics" "Return the current buffer's diagnostics as (line character severity message)." 'list #f 'read
   '(ft string "Filetype key."))
+(define-signature "lsp-definition" "Request the definition at the cursor; the callback receives (path line character) or #f." 'boolean #t 'read
+  '(ft string "Filetype key.") '(k any "Continuation receiving the location or #f."))
+(define-signature "lsp-references" "Request references to the symbol at the cursor; the callback receives a list of (path line character)." 'boolean #t 'read
+  '(ft string "Filetype key.") '(k any "Continuation receiving the locations."))
+(define-signature "lsp-hover" "Request hover text at the cursor; the callback receives a string or #f." 'boolean #t 'read
+  '(ft string "Filetype key.") '(k any "Continuation receiving the hover text or #f."))
+(define-signature "lsp-goto" "Steer a client to an LSP location, opening the file if needed." 'any #t 'trusted
+  '(client string "Client to move.") '(ft string "Filetype key.") '(location any "A (path line character) location."))

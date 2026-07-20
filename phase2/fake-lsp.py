@@ -35,7 +35,13 @@ def send(message):
     sys.stdout.buffer.flush()
 
 
+def location(uri, line, character):
+    return {"uri": uri, "range": {"start": {"line": line, "character": character},
+                                  "end": {"line": line, "character": character + 1}}}
+
+
 def main():
+    open_uri = None
     while True:
         message = read_message()
         if message is None:
@@ -46,12 +52,22 @@ def main():
                   "result": {"capabilities": {"positionEncoding": "utf-8",
                                               "textDocumentSync": 1}}})
         elif method == "textDocument/didOpen":
-            uri = message["params"]["textDocument"]["uri"]
+            open_uri = message["params"]["textDocument"]["uri"]
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                  "params": {"uri": uri, "diagnostics": [
+                  "params": {"uri": open_uri, "diagnostics": [
                       {"range": {"start": {"line": 0, "character": 0},
                                  "end": {"line": 0, "character": 1}},
                        "severity": 1, "message": "boom"}]}})
+        elif method == "textDocument/definition":
+            # jump to line 0, character 2 of the same document
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": location(open_uri, 0, 2)})
+        elif method == "textDocument/references":
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": [location(open_uri, 1, 0), location(open_uri, 0, 2)]})
+        elif method == "textDocument/hover":
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": {"contents": "hovered"}})
         elif method == "shutdown":
             send({"jsonrpc": "2.0", "id": message["id"], "result": None})
         elif method == "exit":

@@ -292,12 +292,22 @@ from MCP schemas and denied to confined profiles, so an agent cannot launch an
 arbitrary process. The read surface (`lsp-diagnostics`, `lsp-ready?`,
 `lsp-encoding`) is read authority and reaches readonly agents and MCP, so
 language intelligence is visible to agents even though control is not;
-`lsp-open`/`lsp-sync` are edit authority. `lsp-test.sh` drives a hermetic fake
-server (`fake-lsp.py`): it completes the handshake, negotiates utf-8, opens a
-file, and reads back the published diagnostic, then proves a readonly client
-can read that diagnostic but is denied `lsp-stop`. Definitions, hover,
-references, incremental sync, diagnostics rendering in the view, and workspace
-edits are the following layers.
+`lsp-open`/`lsp-sync` are edit authority.
+
+The read requests — `lsp-definition`, `lsp-references`, and `lsp-hover` — are
+built on the cursor's byte offset converted to an LSP position under the
+negotiated encoding. Their responses arrive during job-output processing, with
+no current client, so any presentation must name the client captured when the
+request was made: `lsp-goto` jumps that client to a definition by opening the
+file, seeding the cursor, and moving its view through `core-steer-client` —
+which is why cross-client steering was migrated before this. `lsp-test.sh`
+drives one persistent connection through the whole flow against `fake-lsp.py`:
+handshake and utf-8 negotiation, a published diagnostic read back, hover text,
+a two-entry reference list, and a definition that steers the live client to
+line 0 character 2 (byte 2); it also proves a readonly client reads diagnostics
+but is denied `lsp-stop`. Workspace symbols, incremental sync, a diagnostics
+view field, the references→picker visual, and workspace edits are the following
+layers.
 
 ### Cross-client steering
 

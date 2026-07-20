@@ -199,8 +199,13 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    diagnostics store; prove against a small server with a session test.~~
    **DONE** — `lsp-test.sh` drives `fake-lsp.py`: handshake, utf-8 negotiation,
    didOpen, diagnostic read-back, and readonly confinement.
-6. Read features: definition (→ steer), hover (→ message), references/symbols
-   (→ picker).
+6. ~~Read features: definition (→ steer), hover (→ message), references~~
+   **DONE** — `lsp-definition`/`lsp-hover`/`lsp-references` request procedures;
+   `lsp-goto` jumps the captured client via `core-steer-client` (the async
+   callback runs with no current client, so definition/references presentation
+   must name the client — the reason cross-client steering was built first).
+   `lsp-test.sh` drives all three against `fake-lsp.py` on one persistent
+   connection. Workspace symbols and the references→picker visual still to do.
 7. `render-view` diagnostics field + viewer painting with edit forward-mapping.
 8. v2: mutating features (rename/code-action) once cross-buffer atomic apply
    exists; incremental sync; completion menu (its own milestone).

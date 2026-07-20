@@ -10,7 +10,6 @@ server_pid=
 
 cleanup() {
     if [ -n "$server_pid" ] && kill -0 "$server_pid" 2>/dev/null; then
-        ./kmacs-client.py --client stopper "$socket_path" '(core-stop)' >/dev/null 2>&1 || true
         kill "$server_pid" 2>/dev/null || true
         wait "$server_pid" 2>/dev/null || true
     fi
@@ -28,57 +27,102 @@ while [ ! -S "$socket_path" ] && [ "$attempt" -lt 200 ]; do
 done
 test -S "$socket_path"
 
-# Register the hermetic fake server for the "txt" filetype, open a file, and
-# start + initialize the server. lsp-start is trusted-only; the dev client here
-# runs in the default trusted profile.
-./kmacs-client.py --client dev "$socket_path" "(begin
-    (lsp-register-server \"txt\" \"python3 $PWD/fake-lsp.py\")
-    (open-file \"$source_file\")
-    (lsp-start \"txt\" (get-entry \"txt\" *lsp-servers*) \"$test_tmp\"))" >/dev/null
+# One persistent client drives the whole flow: LSP responses steer THIS live
+# connection, so an ephemeral request/response client would not be a valid
+# steer target.
+python3 - "$socket_path" "$source_file" "$PWD/fake-lsp.py" "$test_tmp" <<'PY'
+import socket
+import sys
+import time
 
-# The handshake completes asynchronously on the event loop: initialize response
-# negotiates utf-8, then the client sends initialized and marks the server ready.
-attempt=0
-ready=
-while [ "$attempt" -lt 200 ]; do
-    ready=$(./kmacs-client.py --client dev "$socket_path" '(lsp-ready? "txt")')
-    [ "$ready" != '#t' ] || break
-    sleep 0.02
-    attempt=$((attempt + 1))
-done
-test "$ready" = '#t'
-test "$(./kmacs-client.py --client dev "$socket_path" '(lsp-encoding "txt")')" = '"utf-8"'
+sock_path, source_file, server_cmd, root = sys.argv[1:5]
 
-# didOpen the buffer; the fake server answers with one diagnostic for its uri.
-./kmacs-client.py --client dev "$socket_path" \
-    "(begin (switch-buffer \"$source_file\") (lsp-open \"txt\"))" >/dev/null
+client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+client.connect(sock_path)
 
-attempt=0
-diagnostics=
-while [ "$attempt" -lt 200 ]; do
-    diagnostics=$(./kmacs-client.py --client dev "$socket_path" \
-        "(begin (switch-buffer \"$source_file\") (lsp-diagnostics \"txt\"))")
-    [ "$diagnostics" = '()' ] || break
-    sleep 0.02
-    attempt=$((attempt + 1))
-done
-test "$diagnostics" = '((0 0 1 "boom"))'
 
-# A confined readonly client may read diagnostics but cannot start or stop a
-# server (trusted-only) — language intelligence is visible, control is not.
-readonly_diags=$(./kmacs-client.py --client dev "$socket_path" \
-    "(begin (switch-buffer \"$source_file\")
-            (eval-string \"(lsp-diagnostics \\\"txt\\\")\" (capability-environment \"readonly\")))")
-test "$readonly_diags" = '((0 0 1 "boom"))'
-denied=$(./kmacs-client.py --client dev "$socket_path" \
-    '(catch #t (lambda () (eval-string "(lsp-stop \"txt\")" (capability-environment "readonly")) "allowed")
-              (lambda error "denied"))')
-test "$denied" = '"denied"'
+def frame(kind, payload):
+    data = payload.encode()
+    return f"{kind} {len(data)}\n".encode() + data
+
+
+def receive():
+    header = bytearray()
+    while not header.endswith(b"\n"):
+        header.extend(client.recv(1))
+    kind, length = header[:-1].decode().split(" ", 1)
+    body = bytearray()
+    while len(body) < int(length):
+        body.extend(client.recv(int(length) - len(body)))
+    return kind, body.decode()
+
+
+def evaluate(expression):
+    client.sendall(frame("EVAL", expression))
+    kind, value = receive()
+    assert kind == "OK", (kind, value)
+    return value
+
+
+def poll(expression, expected, tries=200):
+    for _ in range(tries):
+        value = evaluate(expression)
+        if value == expected:
+            return value
+        time.sleep(0.02)
+    raise AssertionError(f"{expression!r} => {value!r}, wanted {expected!r}")
+
+
+client.sendall(frame("HELLO", "dev"))
+assert receive() == ("OK", "#t")
+
+# Register + start the fake server, open the file.
+evaluate(f'(begin '
+         f'  (lsp-register-server "txt" "python3 {server_cmd}") '
+         f'  (open-file "{source_file}") '
+         f'  (lsp-start "txt" (get-entry "txt" *lsp-servers*) "{root}"))')
+
+# Handshake completes asynchronously; utf-8 is negotiated.
+poll('(lsp-ready? "txt")', "#t")
+assert evaluate('(lsp-encoding "txt")') == '"utf-8"'
+
+# didOpen -> one published diagnostic, read back.
+evaluate('(lsp-open "txt")')
+poll('(lsp-diagnostics "txt")', '((0 0 1 "boom"))')
+
+# Hover text arrives through the async callback (stored in a register here).
+evaluate('(begin (set-register "hover" (list)) '
+         '  (lsp-hover "txt" (lambda (text) (set-register "hover" (list (or text "none"))))))')
+poll('(register "hover")', '("hovered")')
+
+# References: list of (path line character); check count and first coordinates.
+evaluate('(begin (set-register "refs" (list)) '
+         '  (lsp-references "txt" '
+         '    (lambda (locs) (set-register "refs" '
+         '      (list (number->string (length locs)) '
+         '            (number->string (cadr (car locs))) '
+         '            (number->string (caddr (car locs))))))))')
+poll('(register "refs")', '("2" "1" "0")')
+
+# Definition steers THIS live client to the target: the async callback names
+# the captured identity, opens the file, and seeds the cursor at (0,2) = byte 2.
+evaluate('(begin (set-selections (list (list 0 0))) '
+         '  (lsp-definition "txt" (lambda (loc) (lsp-goto "dev" "txt" loc))))')
+poll('(list (core-buffer-name) (selections))', f'("{source_file}" ((2 2)))')
+
+# A confined readonly client may read diagnostics but not control the server.
+assert evaluate('(eval-string "(lsp-diagnostics \\"txt\\")" (capability-environment "readonly"))') \
+    == '((0 0 1 "boom"))'
+assert evaluate('(catch #t (lambda () '
+                '  (eval-string "(lsp-stop \\"txt\\")" (capability-environment "readonly")) "allowed") '
+                '(lambda error "denied"))') == '"denied"'
 
 # Polite shutdown terminates the server process.
-test "$(./kmacs-client.py --client dev "$socket_path" '(lsp-stop "txt")')" = '#t'
+assert evaluate('(lsp-stop "txt")') == "#t"
+evaluate('(core-stop)')
+client.close()
+PY
 
-./kmacs-client.py --client dev "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"
 server_pid=
 trap - EXIT HUP INT TERM
