@@ -179,6 +179,37 @@ assert_eq "conflicting proposal ghosts preserve changed source text" \
            (core-apply-transaction "human" 0 (list (list 0 1 "H")))
            (list (proposal-overlays) (core-buffer-text) (core-buffer-version)))')"
 
+assert_eq "accept all preflights then applies proposals bottom-up with authorship" \
+    '(("left" "right") "AbcdeF" ((1 "agent-b" "edit") (2 "agent-a" "edit")) ())' \
+    "$(run abcdef \
+        '(begin
+           (propose-edits "left" "agent-a" (list (list 0 1 "A")))
+           (propose-edits "right" "agent-b" (list (list 5 6 "F")))
+           (let ((accepted (accept-proposals)))
+             (list accepted (core-buffer-text)
+                   (map (lambda (change) (list (car change) (cadr change) (caddr change)))
+                        (core-changes-since 0))
+                   (proposal-names))))')"
+
+assert_eq "accept all rejects cross-proposal overlap before any commit" \
+    '("conflict" "abcdef" 0 ("first" "second"))' \
+    "$(run abcdef \
+        '(begin
+           (propose-edits "first" "agent-a" (list (list 1 3 "X")))
+           (propose-edits "second" "agent-b" (list (list 2 4 "Y")))
+           (let ((result (catch #t (lambda () (accept-proposals) "accepted")
+                                  (lambda failure "conflict"))))
+             (list result (core-buffer-text) (core-buffer-version) (proposal-names))))')"
+
+assert_eq "reject all withdraws only current-buffer proposals without mutation" \
+    '(("one" "two") "abc" 0 ())' \
+    "$(run abc \
+        '(begin
+           (propose-edits "one" "agent" (list (list 0 1 "A")))
+           (propose-edits "two" "agent" (list (list 2 3 "C")))
+           (list (reject-proposals) (core-buffer-text) (core-buffer-version)
+                 (proposal-names)))')"
+
 assert_eq "invalid proposal input creates no branch" \
     '("rejected" "*scratch*" ("*scratch*") ())' \
     "$(run abc \
@@ -577,7 +608,9 @@ assert "reload_buffer" not in readonly_names
 assert "merge_disk_buffer" not in readonly_names
 assert "propose_edits" in readonly_names
 assert "proposal_overlays" in readonly_names
+assert "reject_proposals" in readonly_names
 assert "accept_proposal" not in readonly_names
+assert "accept_proposals" not in readonly_names
 reader.sendall(frame("EVAL", '(invoke-tool "core_changes_since" (list 0))'))
 assert receive(reader) == '()'
 reader.sendall(frame("EVAL", '(invoke-tool "author_stats" (list))'))
@@ -592,8 +625,11 @@ assert receive(reader) == '1'
 reader.sendall(frame("EVAL", '(accept-proposal "readonly-preview")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
-reader.sendall(frame("EVAL", '(reject-proposal "readonly-preview")'))
-assert receive(reader) == '"readonly-preview"'
+reader.sendall(frame("EVAL", '(accept-proposals)'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+reader.sendall(frame("EVAL", '(reject-proposals)'))
+assert receive(reader) == '("readonly-preview")'
 reader.sendall(frame("EVAL", '(open-file "/tmp/denied")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error

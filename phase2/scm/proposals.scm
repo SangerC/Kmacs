@@ -56,20 +56,24 @@
                       (proposal-forward-point end point-edit deltas)
                       (cdr rest) conflict)))))))
 
-(define (proposal-overlays)
+(define (current-proposal-entries)
   (let ((source (core-buffer-name)))
-    (apply append
-      (map (lambda (entry)
-             (let* ((name (car entry)) (state (cdr entry))
-                    (base (cadr state)) (author (caddr state))
-                    (changes (core-changes-since base)))
-               (if (string=? source (car state))
-                   (map (lambda (edit)
-                          (cons name (cons author
-                            (proposal-rebase-overlay edit changes))))
-                        (cadddr state))
-                   '())))
-           (reverse *proposals*)))))
+    (let loop ((entries (reverse *proposals*)) (result '()))
+      (cond ((null? entries) (reverse result))
+            ((string=? source (cadr (car entries)))
+             (loop (cdr entries) (cons (car entries) result)))
+            (else (loop (cdr entries) result))))))
+
+(define (proposal-entry-overlays entry)
+  (let* ((name (car entry)) (state (cdr entry))
+         (changes (core-changes-since (cadr state))))
+    (map (lambda (edit)
+           (cons name (cons (caddr state)
+             (proposal-rebase-overlay edit changes))))
+         (cadddr state))))
+
+(define (proposal-overlays)
+  (apply append (map proposal-entry-overlays (current-proposal-entries))))
 
 (define (insert-proposal-edit edit edits)
   (cond ((null? edits) (list edit))
@@ -160,3 +164,42 @@
               (catch #t (lambda () (core-buffer-delete key)) (lambda ignored #f))
               key)
             (apply error (cadr outcome)))))))
+
+(define (proposal-batch-position item)
+  (let loop ((overlays (cadr item)) (position -1))
+    (if (null? overlays) position
+        (loop (cdr overlays) (max position (caddr (car overlays)))))))
+
+(define (insert-proposal-batch item items)
+  (cond ((null? items) (list item))
+        ((> (proposal-batch-position item) (proposal-batch-position (car items)))
+         (cons item items))
+        (else (cons (car items) (insert-proposal-batch item (cdr items))))))
+
+(define (accept-proposals)
+  (let* ((entries (current-proposal-entries))
+         (batches (map (lambda (entry)
+                         (list entry (proposal-entry-overlays entry)))
+                       entries))
+         (overlays (apply append (map cadr batches))))
+    (when (let conflict? ((rest overlays))
+            (and (not (null? rest))
+                 (or (list-ref (car rest) 5) (conflict? (cdr rest)))))
+      (error 'conflict "a pending proposal overlaps an intervening edit"))
+    ;; Reuse proposal validation to reject overlaps between separate branches
+    ;; before the first source transaction is allowed to commit.
+    (validate-proposal-edits
+      (map (lambda (overlay)
+             (list (caddr overlay) (cadddr overlay) (list-ref overlay 4)))
+           overlays))
+    (let order ((rest batches) (sorted '()))
+      (if (null? rest)
+          (begin
+            (for-each (lambda (item) (accept-proposal (caar item))) sorted)
+            (map car entries))
+          (order (cdr rest) (insert-proposal-batch (car rest) sorted))))))
+
+(define (reject-proposals)
+  (let ((names (map car (current-proposal-entries))))
+    (for-each reject-proposal names)
+    names))

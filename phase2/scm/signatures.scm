@@ -218,5 +218,9 @@
   '(edits list "List of source-version (start end replacement) edits."))
 (define-signature "reject-proposal" "Withdraw a proposal without editing its source." 'string #f 'read
   '(name string "Pending proposal branch name."))
+(define-signature "reject-proposals"
+  "Withdraw every proposal for the current buffer without editing it." 'list-of-string #f 'read)
 (define-signature "accept-proposal" "Conflict-check and apply a proposal to its source." 'string #f 'edit
   '(name string "Pending proposal branch name."))
+(define-signature "accept-proposals"
+  "Preflight and apply every non-overlapping proposal for the current buffer." 'list-of-string #f 'edit)

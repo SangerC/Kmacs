@@ -50,7 +50,9 @@ copy-on-write branch mechanism for Scheme-owned proposal workflows. Readonly
 agents can create or withdraw inert branches; accepting one requires editor
 authority and conflict-aware rebasing onto its source. Pending proposal edits
 are projected as viewer-neutral ghost overlays and painted by the terminal
-client without entering buffer text or history. A thin MCP
+client without entering buffer text or history. Multiple current-buffer
+proposals can be preflighted and accepted together, preserving each author, or
+withdrawn together by a readonly client. A thin MCP
 stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state

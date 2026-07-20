@@ -424,6 +424,17 @@ Creating and withdrawing proposals emit same-version view notifications, so
 subscribed viewers repaint even though buffer bytes and history never change.
 The signed render model exposes name, author, mapped range, full replacement
 text, and conflict state; terminal styling remains a presentation concern.
+
+Several named proposal branches may coexist. `accept-proposals` gathers only
+those whose source is the current buffer and preflights their mapped overlays
+as one batch. An intervening conflict or overlap between separate proposals
+rejects before any source transaction commits. A valid batch applies from the
+highest byte range downward through `accept-proposal`, retaining each branch's
+original author and version-aware rebase. `reject-proposals` withdraws the same
+current-buffer set without mutation. Batch acceptance requires editor
+authority; batch rejection, like individual rejection, is safe for readonly
+clients.
+
 Scheme validates edit shapes, byte bounds, and overlap before creating the
 branch, so malformed input cannot leave an orphan buffer or move the caller.
 Accepted and rejected branches are removed from the native registry when no
@@ -436,7 +447,10 @@ but disjoint proposal with its original authorship, forward-map an inert ghost,
 retain changed source text beside a conflicting ghost, reject without mutation,
 and preserve both proposal and caller view after a true conflict. The session
 test also verifies readonly tool-schema visibility for propose/reject and the
-absence and denial of acceptance.
+absence and denial of individual and batch acceptance. Batch tests preserve
+per-proposal authorship, prove bottom-up application, reject cross-proposal
+overlap before version zero advances, and withdraw all ghosts without changing
+source bytes.
 The cross-client test holds a preview open while another client rejects it and
 proves the viewer retains valid text rather than a dangling buffer pointer.
 

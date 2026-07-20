@@ -72,7 +72,7 @@
     core-changes-since
     clients client-profile author-stats client-activity
     selections selection-ranges selected-texts
-    proposal-names proposal proposal-overlays propose-edits reject-proposal
+    proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register messages command-names command-documentation
     signature-names signature-documentation tool-schemas invoke-tool
     render-view))
@@ -89,7 +89,8 @@
     core-undo core-redo core-transactions core-stop
     clients client-profile author-stats client-activity
     selections selection-ranges selected-texts
-    proposal-names proposal proposal-overlays propose-edits reject-proposal accept-proposal
+    proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
+    accept-proposal accept-proposals
     set-selections replace-selections insert-text replace-selection switch-buffer
     open-file save-buffer reload-buffer merge-disk-buffer fork-buffer
     yank-selections delete-selections paste-register undo redo
