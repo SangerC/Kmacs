@@ -45,10 +45,12 @@
     name))
 
 (define (fork-buffer name)
-  (save-selection-context)
-  (let ((fork (core-buffer-fork name)))
-    (restore-selection-context)
-    fork))
+  (let ((filetype (buffer-filetype)))
+    (save-selection-context)
+    (let ((fork (core-buffer-fork name)))
+      (unless (string=? filetype "") (set-buffer-filetype filetype))
+      (restore-selection-context)
+      fork)))
 
 (define (save-buffer)
   (core-buffer-save))

@@ -439,7 +439,10 @@ and `open-file` infers that route from a case-insensitive extension registry
 `syntax-select`, `syntax-node-at`, `syntax-expand`,
 and `syntax-children` infer that grammar, so interactive policy does not leak a
 language argument into every command. Tests prove two named buffers retain
-independent routes.
+independent routes. Forks and proposal branches inherit their source route and
+highlighter while keeping independent lazy native parse caches; branch edits
+become incremental after the first parse, and accepting or rejecting the branch
+cleans its routing state.
 [`tree-sitter-plan.md`](tree-sitter-plan.md) scopes query ranges, structural
 selections, incremental tree handles, and neutral highlight spans.
 

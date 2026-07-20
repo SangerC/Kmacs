@@ -704,6 +704,27 @@ assert_eq "buffer filetype routing is independent across named buffers" \
                   (switch-buffer "*scratch*")
                   (list (buffer-filetype) other)))')"
 
+assert_eq "forked buffers inherit syntax routing and then parse incrementally" \
+    '("c" ((1 4 "type" "type")) (1 1 1 1))' \
+    "$(run 'int x;' \
+        '(begin
+           (set-buffer-filetype "c")
+           (fork-buffer "syntax-fork")
+           (ts-current-highlight-spans)
+           (core-apply-transaction "fork" 0 (list (list 0 0 " ")))
+           (list (buffer-filetype) (ts-current-highlight-spans)
+                 (ts-status "c")))')"
+
+assert_eq "proposal branches inherit source syntax and highlighting" \
+    '("c" ((0 3 "type" "type")) (1 1 0 0))' \
+    "$(run 'int x;' \
+        '(begin
+           (set-buffer-filetype "c")
+           (propose-edits "syntax-proposal" "agent" (list (list 4 5 "name")))
+           (switch-buffer "syntax-proposal")
+           (list (buffer-filetype) (ts-current-highlight-spans)
+                 (ts-status "c")))')"
+
 syntax_file_test=$(mktemp /tmp/kmacs-syntax-XXXXXX.C)
 printf '%s' 'int main(void) { return 0; }' >"$syntax_file_test"
 assert_eq "opening a file infers syntax and enables highlighting" \

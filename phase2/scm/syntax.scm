@@ -142,6 +142,11 @@
          (filetype (and path (get-entry (path-extension path) *ts-extensions*))))
     (if filetype (set-buffer-filetype filetype) "")))
 
+(define (forget-buffer-syntax name)
+  (set! *ts-buffer-filetypes* (remove-key name *ts-buffer-filetypes*))
+  (set! *ts-highlight-buffers* (remove-key name *ts-highlight-buffers*))
+  name)
+
 (define (set-buffer-filetype filetype)
   (let ((language (get-entry filetype *ts-filetypes*)))
     (unless language (error 'unknown-filetype "no tree-sitter grammar for filetype"))
