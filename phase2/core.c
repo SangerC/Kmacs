@@ -99,6 +99,10 @@ typedef struct {
     size_t syntax_incremental_source_rebuilds[2];
     size_t syntax_incremental_point_passes[2];
     size_t syntax_query_executions[2];
+    TSRange *syntax_changed_ranges[2];
+    uint32_t syntax_changed_range_counts[2];
+    s7_int syntax_changed_from_versions[2];
+    s7_int syntax_changed_to_versions[2];
 } EditorBuffer;
 
 static EditorBuffer **buffers;
@@ -474,6 +478,7 @@ static void destroy_buffer(EditorBuffer *buffer)
     for (size_t grammar = 0; grammar < 2; ++grammar) {
         ts_tree_delete(buffer->syntax_trees[grammar]);
         free(buffer->syntax_texts[grammar]);
+        free(buffer->syntax_changed_ranges[grammar]);
     }
     snapshot_free(buffer->snapshot);
     snapshot_free(buffer->saved_snapshot);
@@ -2380,6 +2385,11 @@ static TSTree *ts_full_parse_active(s7_scheme *sc, const char *grammar, int inde
     memcpy(active_buffer->syntax_texts[index], snapshot_text(current), current->length + 1);
     active_buffer->syntax_lengths[index] = current->length;
     active_buffer->syntax_versions[index] = buffer_version;
+    free(active_buffer->syntax_changed_ranges[index]);
+    active_buffer->syntax_changed_ranges[index] = NULL;
+    active_buffer->syntax_changed_range_counts[index] = 0;
+    active_buffer->syntax_changed_from_versions[index] = buffer_version;
+    active_buffer->syntax_changed_to_versions[index] = buffer_version;
     active_buffer->syntax_full_parses[index]++;
     return tree;
 }
@@ -2493,9 +2503,18 @@ static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
                                                text, (uint32_t)text_length);
     if (!next_tree)
         return ts_full_parse_active(sc, grammar, index);
+    s7_int changed_from = active_buffer->syntax_versions[index];
+    uint32_t changed_count = 0;
+    TSRange *changed = ts_tree_get_changed_ranges(active_buffer->syntax_trees[index],
+                                                  next_tree, &changed_count);
     ts_tree_delete(active_buffer->syntax_trees[index]);
     active_buffer->syntax_trees[index] = next_tree;
     active_buffer->syntax_versions[index] = buffer_version;
+    free(active_buffer->syntax_changed_ranges[index]);
+    active_buffer->syntax_changed_ranges[index] = changed;
+    active_buffer->syntax_changed_range_counts[index] = changed_count;
+    active_buffer->syntax_changed_from_versions[index] = changed_from;
+    active_buffer->syntax_changed_to_versions[index] = buffer_version;
     active_buffer->syntax_incremental_parses[index]++;
     active_buffer->syntax_incremental_edits[index] += edits_applied;
     active_buffer->syntax_incremental_source_rebuilds[index] += source_rebuilds;
@@ -2677,6 +2696,34 @@ static s7_pointer core_ts_status(s7_scheme *sc, s7_pointer args)
                    s7_make_integer(sc,
                      (s7_int)active_buffer->syntax_incremental_point_passes[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_query_executions[index]));
+}
+
+static s7_pointer core_ts_changed_ranges(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-ts-changed-ranges", 1, name, "a string");
+    int index = ts_grammar_index(s7_string(name));
+    if (index < 0)
+        return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+    if (!ts_tree_active(sc, s7_string(name)))
+        return s7_f(sc);
+    s7_pointer ranges = s7_nil(sc);
+    for (uint32_t i = active_buffer->syntax_changed_range_counts[index]; i > 0; --i) {
+        TSRange *range = &active_buffer->syntax_changed_ranges[index][i - 1];
+        ranges = s7_cons(sc,
+          s7_list(sc, 6, s7_make_integer(sc, range->start_byte),
+                  s7_make_integer(sc, range->end_byte),
+                  s7_make_integer(sc, range->start_point.row),
+                  s7_make_integer(sc, range->start_point.column),
+                  s7_make_integer(sc, range->end_point.row),
+                  s7_make_integer(sc, range->end_point.column)),
+          ranges);
+    }
+    return s7_list(sc, 3,
+                   s7_make_integer(sc, active_buffer->syntax_changed_from_versions[index]),
+                   s7_make_integer(sc, active_buffer->syntax_changed_to_versions[index]),
+                   ranges);
 }
 
 static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,
@@ -3046,6 +3093,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return named children of the node spanning a byte range.");
     s7_define_function(sc, "core-ts-status", core_ts_status, 1, 0, false,
                        "Return cached version/full parses/incremental parses/edits.");
+    s7_define_function(sc, "core-ts-changed-ranges", core_ts_changed_ranges, 1, 0, false,
+                       "Return version-stamped ranges changed by the last syntax reparse.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
                        "Spawn a shell job whose output is delivered on the server event loop.");
     s7_define_function(sc, "core-spawn-process", core_spawn_process, 1, 0, false,

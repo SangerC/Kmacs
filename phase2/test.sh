@@ -759,6 +759,22 @@ int c;' \
                   (list status
                         (equal? incremental (ts-query "c" "(identifier) @id")))))')"
 
+assert_eq "tree-sitter exposes byte-and-point ranges for the last parse transition" \
+    '(0 1 ((6 13 0 6 1 6)))' \
+    "$(run 'int a;' \
+        '(begin (ts-parse "c")
+                (core-apply-transaction "human" 0 (list (list 6 6 "\nint b;")))
+                (ts-changed-ranges "c"))')"
+
+assert_eq "tree-sitter changed ranges span every version since the cached tree" \
+    '((0 0 ()) (0 2 ((6 20 0 6 0 20))))' \
+    "$(run 'int a;' \
+        '(begin (ts-parse "c")
+                (let ((initial (ts-changed-ranges "c")))
+                  (core-apply-transaction "human" 0 (list (list 6 6 " int b;")))
+                  (core-apply-transaction "agent" 1 (list (list 13 13 " int c;")))
+                  (list initial (ts-changed-ranges "c"))))')"
+
 assert_eq "tree-sitter highlighting is Scheme-configured neutral byte spans" \
     '((0 3 "type" "type") (4 8 "function" "function") (9 13 "type" "type") (17 23 "keyword" "keyword") (24 25 "value" "value"))' \
     "$(run 'int main(void) { return 0; }' \

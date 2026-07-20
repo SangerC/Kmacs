@@ -376,6 +376,9 @@
   '(language string "Registered grammar name.") '(offset integer "Byte offset."))
 (define-signature "ts-status" "Return (cached-version full-parses incremental-parses replayed-edits source-rebuilds point-passes query-executions)." 'list #f 'read
   '(language string "Registered grammar name."))
+(define-signature "ts-changed-ranges"
+  "Return (from-version to-version ranges) for the last parse transition; each range is (start-byte end-byte start-row start-column end-row end-column)." 'list #f 'read
+  '(language string "Registered grammar name."))
 (define-signature "ts-select" "Replace selections with every node captured by a tree-sitter query." 'integer #f 'edit
   '(language string "Registered grammar name.") '(query string "Tree-sitter query source."))
 (define-signature "ts-expand" "Expand every selection to its next containing named syntax node." 'integer #f 'edit

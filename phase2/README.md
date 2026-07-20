@@ -443,6 +443,13 @@ forward source pass instead of rescanning each prefix per delta; inserted-newlin
 end points come directly from each replacement. Tests prove the one-rebuild,
 one-point-pass invariants and that incremental
 queries match a fresh full parse of identical bytes.
+After a successful incremental parse, the core also retains tree-sitter's own
+syntactic changed ranges between the edited old tree and its replacement.
+`ts-changed-ranges` exposes their half-open bytes and row/byte-column points with
+the cached-from and current-to versions; several unapplied history versions
+collapse into one accurately stamped transition. Full parses reset it to an
+empty same-version transition. This supplies partial highlighting with parser
+evidence rather than guessed text damage.
 Highlight policy is live Scheme data: `ts-set-highlighting` registers a query
 and `(capture face)` mappings, while `ts-highlight-enable` chooses a configured
 grammar per named buffer. The native service caches the last compiled query per

@@ -13,6 +13,7 @@
 
 (define (ts-node-at language offset) (core-ts-node-at language offset))
 (define (ts-status language) (core-ts-status language))
+(define (ts-changed-ranges language) (core-ts-changed-ranges language))
 
 (define (ts-expand language)
   (let ((ranges

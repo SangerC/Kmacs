@@ -1042,6 +1042,10 @@ Phase 2 also memoizes rendered highlight spans by buffer version and live query
 configuration. Repainting unchanged state therefore performs neither a parse
 nor a query traversal; edits and configuration replacement invalidate the
 memoized neutral spans, verified by native query-execution accounting.
+The core now also preserves tree-sitter's own `TSRange` comparison between the
+edited old tree and its replacement, stamped with the full cached-to-current
+version interval. That gives partial highlight invalidation an authoritative
+syntactic damage surface instead of reconstructing one from display state.
 
 *Also delivered: structural text objects.* `(kak-ts-expand)` /
 `(kak-ts-children)` / `(kak-ts-node-at)` make the tree an *interactive*
