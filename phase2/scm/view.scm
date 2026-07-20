@@ -45,6 +45,16 @@
         "],\"index\":" (number->string (picker-index)) "}")
       "null"))
 
+(define (completion-view-json)
+  (if (completion-open?)
+      (string-append
+        "{\"items\":[" (join (map (lambda (label)
+                                    (string-append "\"" (json-escape label) "\""))
+                                  (completion-items)) ",")
+        "],\"index\":" (number->string (completion-index))
+        ",\"query\":\"" (json-escape (completion-query)) "\"}")
+      "null"))
+
 (define (render-view)
   (string-append
     "{\"text\":\"" (json-escape (core-buffer-text)) "\","
@@ -59,6 +69,7 @@
     "\"selections\":[" (join (map selection-json (selections)) ",") "],"
     "\"proposals\":[" (join (map proposal-overlay-json (proposal-overlays)) ",") "],"
     "\"picker\":" (picker-view-json) ","
+    "\"completion\":" (completion-view-json) ","
     "\"diagnostics\":" (diagnostics-view-json) ","
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["

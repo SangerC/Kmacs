@@ -161,6 +161,12 @@ multiline = dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
 rows = viewer.styled_rows(multiline)
 assert rows[1] == "\x1b[2;36mTWO\x1b[0m"
 assert rows[2].startswith("\x1b[2;36mMORE\x1b[0m")
+
+completion = dict(base, completion={"items": ["apple", "maple"],
+                                    "index": 1, "query": "ap"})
+rows = viewer.screen_rows(completion)
+assert rows[-2] == "\x1b[2m  apple\x1b[0m"
+assert rows[-1] == "\x1b[7m> maple\x1b[0m"
 PY
 
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null

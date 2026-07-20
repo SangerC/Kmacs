@@ -119,6 +119,12 @@ def screen_rows(model):
         color = severity_color.get(diagnostic["severity"], "\x1b[36m")
         rows.append(f"{color}{diagnostic['line'] + 1}:{diagnostic['character'] + 1} "
                     f"{diagnostic['message']}\x1b[0m")
+    completion = model.get("completion")
+    if completion:
+        for index, label in enumerate(completion["items"]):
+            marker = "> " if index == completion["index"] else "  "
+            style = "\x1b[7m" if index == completion["index"] else "\x1b[2m"
+            rows.append(f"{style}{marker}{label}\x1b[0m")
     return rows
 
 

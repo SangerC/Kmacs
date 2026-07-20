@@ -14,6 +14,7 @@
 (kmacs-load "workspace")
 (kmacs-load "roster")
 (kmacs-load "picker")
+(kmacs-load "completion")
 (kmacs-load "git")
 (kmacs-load "lsp")
 (kmacs-load "stock")

@@ -77,6 +77,7 @@
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
     announce-presence presence forget-presence roster announce-location
     picker-items picker-index picker-open?
+    completion-items completion-index completion-open? completion-query
     git-current-branch git-status-entries git-status-text
     lsp-ready? lsp-encoding lsp-diagnostics lsp-hover-message
     signature-names signature-documentation tool-schemas invoke-tool
@@ -105,6 +106,8 @@
     resolve-workspace register-workspace-provider
     announce-presence presence forget-presence roster announce-location steer-to
     open-picker picker-items picker-index picker-open?
+    open-completion completion-items completion-index completion-open?
+    completion-query completion-move completion-choose
     git-current-branch git-status-entries git-status-text git-status
     lsp-ready? lsp-encoding lsp-diagnostics lsp-open lsp-sync
     lsp-reference-picker lsp-symbol-picker lsp-diagnostic-picker lsp-hover-message

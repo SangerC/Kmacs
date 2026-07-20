@@ -70,6 +70,9 @@ paints diagnostics from the neutral render model. Hover results enter the
 ordinary message stream, while diagnostics also open as navigable picker
 entries. Published diagnostic positions forward-map through unsynchronized
 local edits using the same versioned change stream as proposal overlays.
+The generic completion menu is also Scheme-owned and LSP-independent, with
+client-local filtering/navigation and version-stamped stale-result rejection;
+the viewer paints its neutral model.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

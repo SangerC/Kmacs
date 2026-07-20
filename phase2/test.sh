@@ -544,6 +544,31 @@ assert_eq "picker index wraps around at the ends" '(2 0)' \
                 (let ((up (picker-move -1)))
                   (list up (picker-move 1))))')"
 
+# Generic completion UI: producers supply data, while Scheme owns stable
+# filtering/ranking, per-client state, and version-stamped application.
+assert_eq "completion ranks prefixes before substring matches and applies selection" \
+    '(("apple" "maple") 1 "maple" "maple" #f)' \
+    "$(run app \
+        '(begin (set-mode "insert")
+                (open-completion (list (list "maple" "maple")
+                                       (list "apple" "apple")
+                                       (list "pear" "pear")) 0 3 "ap")
+                (let ((labels (completion-items)))
+                  (completion-move 1)
+                  (let ((index (completion-index)) (chosen (completion-choose)))
+                    (list labels index chosen (core-buffer-text)
+                          (completion-open?)))))')"
+
+assert_eq "completion rejects a stale version without editing" \
+    '(#f "completion result is stale" "x!" #f)' \
+    "$(run x \
+        '(begin (open-completion (list (list "xyz" "xyz")) 0 1 "x")
+                (set-selections (list (list 1 1)))
+                (insert-text "!")
+                (let ((result (completion-choose)))
+                  (list result (car (reverse (messages)))
+                        (core-buffer-text) (completion-open?))))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

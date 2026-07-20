@@ -266,6 +266,17 @@
 (define-signature "picker-items" "Return the requesting client's picker labels." 'list-of-string #f 'read)
 (define-signature "picker-index" "Return the requesting client's highlighted picker index." 'integer #f 'read)
 (define-signature "picker-open?" "Report whether the requesting client has an open picker." 'boolean #f 'read)
+(define-signature "open-completion" "Open a version-stamped completion menu over a byte range." 'integer #f 'edit
+  '(items list "List of (label replacement) candidates.")
+  '(start integer "Replacement start byte.") '(end integer "Replacement end byte.")
+  '(query string "Text used for filtering and ranking."))
+(define-signature "completion-items" "Return visible completion labels in ranked order." 'list-of-string #f 'read)
+(define-signature "completion-index" "Return the highlighted completion index." 'integer #f 'read)
+(define-signature "completion-open?" "Report whether a completion menu is open." 'boolean #f 'read)
+(define-signature "completion-query" "Return the active completion filter text." 'string #f 'read)
+(define-signature "completion-move" "Move the completion highlight with wraparound." 'integer #f 'edit
+  '(delta integer "Signed candidate offset."))
+(define-signature "completion-choose" "Apply the highlighted candidate if its source version is current." 'any #f 'edit)
 (define-signature "git-current-branch" "Return the current git branch name." 'string #f 'read)
 (define-signature "git-status-entries" "Return parsed git status --porcelain (status-code path) entries." 'list #f 'read)
 (define-signature "git-status-text" "Return a human-readable git status summary." 'string #f 'read)

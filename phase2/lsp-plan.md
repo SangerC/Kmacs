@@ -141,12 +141,11 @@ Phase 1 delegated all display to Kakoune. Phase 2 must render it:
   have the menu; selecting a location steers there).
 - **Hover** → `message` — **DONE:** `lsp-hover-message` posts the asynchronous
   result through the standard viewer-visible message stream.
-- **Completion** → **there is no completion UI in Phase 2 at all.** Phase 1 rode
-  Kakoune's insert-completion menu (filtering, ranking, timestamp validation).
-  Building that is a feature in its own right, arguably bigger than the rest of
-  LSP. **Recommendation: scope completion OUT of LSP v1.** Ship
-  diagnostics/hover/definition/references first; do the generic completion
-  menu as its own milestone, then wire LSP completion into it.
+- **Completion** → the generic UI milestone is **DONE** in `completion.scm`:
+  filtering/ranking, client-local navigation, render-model/viewer presentation,
+  and version-stamped stale-result rejection are editor policy independent of
+  LSP. Wiring `textDocument/completion` results into it is the next protocol
+  task.
 
 ## JSON: build in Scheme, not core
 
@@ -247,8 +246,13 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     utf-16. The hermetic server independently reconstructs a document spanning
     multiple transactions and a multi-edit transaction; full-text fallback
     remains for server preference or continuity loss.
-12. v2: mutating features (rename/code-action) once cross-buffer atomic apply
-    exists; completion menu (its own milestone).
+12. ~~Generic completion menu~~ **DONE.** `completion.scm` owns stable
+    prefix-before-substring ranking, per-client state, navigation, a signed API,
+    and version/range validation before one authored replacement. `render-view`
+    and the terminal viewer carry and paint only neutral labels/index/query.
+13. Wire `textDocument/completion` into the generic menu.
+14. v2: mutating features (rename/code-action) once cross-buffer atomic apply
+    exists.
 
 ## Testing strategy
 
@@ -264,7 +268,7 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 
 ## Out of scope for v1 (record so it is not silently dropped)
 
-- Completion menu (no Phase-2 completion UI yet — separate milestone).
+- LSP completion protocol wiring (the generic Phase-2 menu now exists).
 - Cross-buffer atomic WorkspaceEdit (rename, code actions) — needs a multi-buffer
   transaction primitive Phase 2 does not have.
 - Nonblocking stdin write queue (v1 blocking write is fine at LSP frame sizes).

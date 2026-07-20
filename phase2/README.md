@@ -115,6 +115,9 @@ relocatable bootstrap for modules in `scm/`:
   steering a client to a rostered location over `core-steer-client`;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, and selection over the shared mode/keymap dispatch;
+- `completion.scm` owns per-identity completion menus: stable prefix/substring
+  ranking, navigation, version-stamped replacement ranges, and stale-result
+  rejection;
 - `git.scm` owns the stock Magit-style git status buffer: capture parsing,
   cursor-to-file mapping, and stage/unstage/refresh over `core-capture`;
 - `lsp.scm` owns the language-server protocol state machine: handshake,
@@ -331,6 +334,16 @@ Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into
 severity-labeled jump actions without inventing another menu implementation.
+
+The generic completion menu is now independent of LSP. Producers submit
+`(label replacement)` candidates, a byte range, and a filter query. Scheme
+stably ranks prefix matches before other substring matches and retains the
+source buffer/version with the range. Applying a candidate is one ordinary
+`completion`-authored transaction only if that context is still current; an
+intervening edit closes the menu with a stale-result message. The render model
+exports labels, query, and highlighted index, and the terminal viewer paints
+them without owning filtering or insertion policy. Insert-mode Tab chooses,
+while Ctrl-N/Ctrl-P navigate.
 
 Incremental synchronization consumes that same content-bearing history rather
 than rediffing. From the last synchronized text/version, Scheme converts every
