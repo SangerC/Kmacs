@@ -115,6 +115,7 @@ extern const TSLanguage *tree_sitter_scheme(void);
 
 struct SessionClient;
 static struct SessionClient *session_clients;   /* live table, set by the server loop */
+static s7_pointer core_client_view_changed(s7_scheme *sc, s7_pointer args);
 
 #define current (active_buffer->snapshot)
 #define undo_stack (active_buffer->undos)
@@ -2569,6 +2570,8 @@ static void define_primitives(s7_scheme *sc)
                        "Request a clean stop of the current session event loop.");
     s7_define_function(sc, "core-view-changed", core_view_changed, 0, 0, false,
                        "Notify subscribed viewers that non-text rendered state changed.");
+    s7_define_function(sc, "core-client-view-changed", core_client_view_changed, 1, 0, false,
+                       "Notify one client that its non-text rendered state changed.");
     s7_define_function(sc, "core-current-client", core_current_client, 0, 0, false,
                        "Return the identity bound to the request currently being evaluated.");
     s7_define_function(sc, "core-current-profile", core_current_profile, 0, 0, false,
@@ -2693,8 +2696,27 @@ typedef struct SessionClient {
     size_t capacity;
     size_t expected;
     bool watching;
+    bool view_pending;
     enum { FRAME_NONE, FRAME_HELLO, FRAME_EVAL, FRAME_WATCH } frame;
 } SessionClient;
+
+static s7_pointer core_client_view_changed(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-client-view-changed", 1, name, "a string");
+    if (!session_clients)
+        return s7_f(sc);
+    for (size_t i = 0; i < MAX_CLIENTS; ++i) {
+        SessionClient *client = &session_clients[i];
+        if (client->fd >= 0 && client->name && strcmp(client->name, s7_string(name)) == 0) {
+            client->view_pending = true;
+            session_change_serial++;
+            return s7_t(sc);
+        }
+    }
+    return s7_f(sc);
+}
 
 static bool write_all(int fd, const char *data, size_t length)
 {
@@ -2953,6 +2975,13 @@ static void broadcast_pending_version_events(SessionClient clients[MAX_CLIENTS],
         buffers[i]->notify_pending = false;
         broadcast_version_events(clients, buffers[i], sc);
     }
+    for (size_t i = 0; i < MAX_CLIENTS; ++i) {
+        if (clients[i].fd < 0 || !clients[i].view_pending)
+            continue;
+        clients[i].view_pending = false;
+        if (clients[i].watching && !send_version_event(&clients[i], clients[i].buffer))
+            close_client(&clients[i], sc);
+    }
 }
 
 static int create_listener(const char *socket_path)
@@ -3136,6 +3165,11 @@ static int run_server(const char *image, const char *initial_text, const char *s
     for (size_t i = 0; i < MAX_CLIENTS; ++i)
         clients[i] = (SessionClient){.fd = -1};
     session_clients = clients;
+    /* Image initialization may mark render-only state dirty before any viewer
+       exists. New clients fetch the complete initial model, so those marks are
+       already observed and must not leak into the first targeted event. */
+    for (size_t i = 0; i < buffer_count; ++i)
+        buffers[i]->notify_pending = false;
 
     while (server_running) {
         struct pollfd descriptors[MAX_CLIENTS + MAX_JOBS * 2 + 1];

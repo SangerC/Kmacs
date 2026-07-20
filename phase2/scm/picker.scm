@@ -24,7 +24,6 @@
   (let ((normalized (map normalize-picker-item items)))
     (set! *pickers* (put-entry client (cons normalized 0) *pickers*))
     (set-mode-for client "picker")
-    (core-view-changed)
     (length normalized)))
 
 (define (picker-state) (get-entry (picker-owner) *pickers*))
@@ -47,13 +46,12 @@
                 (put-entry (picker-owner)
                            (cons (car state) (modulo (+ (cdr state) delta) count))
                            *pickers*))
-          (core-view-changed)))))
+          (notify-view-owner (picker-owner))))))
   (picker-index))
 
 (define (close-picker)
   (set! *pickers* (remove-key (picker-owner) *pickers*))
   (set-mode "normal")
-  (core-view-changed)
   #t)
 
 (define (picker-choose)

@@ -13,10 +13,15 @@
 (define *clients* '())
 (define *client-profiles* '())
 
+(define (notify-view-owner owner)
+  (if (and owner (not (string=? owner "batch")))
+      (core-client-view-changed owner)
+      (core-view-changed)))
+
 (define (message-for owner text)
   (set! *message-sequence* (+ *message-sequence* 1))
   (set! *message-log* (cons (list *message-sequence* owner text) *message-log*))
-  (core-view-changed)
+  (notify-view-owner owner)
   text)
 
 (define (message text) (message-for (core-current-client) text))
@@ -152,7 +157,7 @@
   (let ((old (mode-for client)) (next (canonical-name value)))
     (set! *client-modes* (put-entry client next *client-modes*))
     (run-hook "mode-set" old next)
-    (core-view-changed)
+    (notify-view-owner client)
     next))
 
 (define (set-mode value)

@@ -894,8 +894,10 @@ python3 - "$session_socket" "$denied_side_effect" <<'PY'
 import ast
 import json
 import os
+import select
 import socket
 import sys
+import time
 
 path = sys.argv[1]
 denied_side_effect = sys.argv[2]
@@ -931,6 +933,31 @@ second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 first.connect(path)
 second.connect(path)
 
+first.sendall(frame("HELLO", "first"))
+second.sendall(frame("HELLO", "second"))
+assert receive(first) == '#t'
+assert receive(second) == '#t'
+
+# A same-version client-local mode change wakes only its subscribed owner, even
+# though both clients view the same buffer. Reconnect afterward to clear WATCH
+# state before the rest of the request/response assertions.
+first.sendall(frame("WATCH", "version"))
+second.sendall(frame("WATCH", "version"))
+assert receive(first) == '#t'
+assert receive(second) == '#t'
+first.sendall(frame("EVAL", '(set-mode "insert")'))
+assert receive(first) == '"insert"'
+kind, payload = receive_frame(first)
+assert kind == "EVENT" and payload == "0", (kind, payload)
+readable, _, _ = select.select([second], [], [], 0.15)
+assert not readable, "peer received another client's view-only event"
+first.close()
+second.close()
+time.sleep(0.12)
+first = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+first.connect(path)
+second.connect(path)
 first.sendall(frame("HELLO", "first"))
 second.sendall(frame("HELLO", "second"))
 assert receive(first) == '#t'

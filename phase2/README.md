@@ -195,6 +195,13 @@ and simple request/response clients never receive unsolicited frames.
 Non-text rendered-state changes, such as a disk warning message, also emit an
 event carrying the unchanged current version. Viewers repaint; incremental
 consumers query the change stream and correctly find no text transaction.
+Buffer-wide state continues to wake every watcher of that buffer. Client-local
+state uses a separate targeted pending bit: modes, private messages, picker
+movement, and completion movement wake only their owning client, even when two
+viewers share the buffer. Async callbacks may target the captured identity
+without depending on whichever buffer happened to be active when output
+arrived. Startup-only dirty marks are cleared before accepting clients because
+their first render already contains the complete initialized state.
 
 ## Asynchronous jobs
 

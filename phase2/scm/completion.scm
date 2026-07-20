@@ -53,7 +53,7 @@
           (put-entry client
                      (list buffer version start end ranked 0 query)
                      *completions*))
-    (core-view-changed)
+    (notify-view-owner client)
     (length ranked)))
 
 (define (completion-state) (get-entry (completion-owner) *completions*))
@@ -73,12 +73,12 @@
         (when (> count 0)
           (let ((next (modulo (+ (list-ref state 5) delta) count)))
             (set-car! (cdr (cddddr state)) next)
-            (core-view-changed))))))
+            (notify-view-owner (completion-owner)))))))
   (completion-index))
 
 (define (close-completion)
   (set! *completions* (remove-key (completion-owner) *completions*))
-  (core-view-changed)
+  (notify-view-owner (completion-owner))
   #t)
 
 (define (completion-choose)
