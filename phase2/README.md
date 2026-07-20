@@ -62,8 +62,8 @@ it there.
    is self-reported per identity (allowed even to readonly agents, so
    observers are visible) while edit activity stays derived from authored
    transactions. The menu picker is migrated too: label-to-action bindings are
-   Scheme, picker state is per identity, and the viewer paints labels and the
-   highlighted index from the render model alone; it reuses the existing
+   Scheme, picker state and mode are per identity, and the viewer paints labels
+   and the highlighted index from the render model alone; it reuses the existing
    mode/keymap dispatch and needs no new native primitive. The stock git
    extension migrates too, and is the first migration to justify a new native
    primitive under the boundary rule: a synchronous `core-capture` shell
@@ -141,6 +141,12 @@ deletes whatever is selected, so `w d` composes without an operator-specific
 native command. Character motion preserves UTF-8 byte boundaries and selection
 orientation; decoding is a narrow native storage service, while Scheme decides
 line, word, movement, and extension policy.
+Mode state follows the same client-context rule as selections and pickers. A
+new connection starts in `normal`; `set-mode`, `handle-key`, and `render-view`
+resolve the requesting identity, while batch evaluation retains an independent
+fallback context. The multi-client regression enters insert mode through one
+client's keymap, proves a peer remains normal, then dispatches Escape only for
+the first client.
 
 The terminal viewer is interactive; the batch host remains as a deterministic
 image harness. Character, line, and next-word motion plus operator composition

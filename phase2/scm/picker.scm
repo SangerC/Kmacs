@@ -1,9 +1,7 @@
 ;;; Menu picker (DESIGN §5): a client is shown a list of labels, navigates,
 ;;; and selects one to run its action. The label->action binding lives here in
 ;;; Scheme; the viewer only paints the labels and the selected index. Picker
-;;; state is per identity so several clients hold independent pickers; mode is
-;;; still session-global in the core, so concurrent pickers share the picker
-;;; mode until per-client mode lands.
+;;; state and mode are per identity so several clients hold independent pickers.
 
 (define *pickers* '())                  ; client name -> (items . index)
 
@@ -25,7 +23,7 @@
 (define (open-picker-for client items)
   (let ((normalized (map normalize-picker-item items)))
     (set! *pickers* (put-entry client (cons normalized 0) *pickers*))
-    (set-mode "picker")
+    (set-mode-for client "picker")
     (core-view-changed)
     (length normalized)))
 

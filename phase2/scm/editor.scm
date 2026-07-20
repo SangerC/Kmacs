@@ -6,7 +6,7 @@
 (define *options* '())
 (define *registers* '())
 (define *keymaps* '())
-(define *mode* "normal")
+(define *client-modes* '())
 (define *messages* '())
 (define *clients* '())
 (define *client-profiles* '())
@@ -27,12 +27,14 @@
 (define (client-connected name profile)
   (set! *clients* (cons name (remove-value name *clients*)))
   (set! *client-profiles* (put-entry name profile *client-profiles*))
+  (set! *client-modes* (put-entry name "normal" *client-modes*))
   (run-hook "client-connected" name profile)
   name)
 
 (define (client-disconnected name)
   (set! *clients* (remove-value name *clients*))
   (set! *client-profiles* (remove-key name *client-profiles*))
+  (set! *client-modes* (remove-key name *client-modes*))
   (run-hook "client-disconnected" name)
   name)
 
@@ -120,13 +122,22 @@
 (define (register name)
   (or (get-entry (canonical-name name) *registers*) '()))
 
-(define (set-mode mode)
-  (let ((old *mode*))
-    (set! *mode* (canonical-name mode))
-    (run-hook "mode-set" old *mode*)
-    *mode*))
+(define (mode-context-key) (or (core-current-client) "batch"))
 
-(define (mode) *mode*)
+(define (mode-for client)
+  (or (get-entry client *client-modes*) "normal"))
+
+(define (mode) (mode-for (mode-context-key)))
+
+(define (set-mode-for client value)
+  (let ((old (mode-for client)) (next (canonical-name value)))
+    (set! *client-modes* (put-entry client next *client-modes*))
+    (run-hook "mode-set" old next)
+    (core-view-changed)
+    next))
+
+(define (set-mode value)
+  (set-mode-for (mode-context-key) value))
 
 (define (map-key mode key command)
   (let* ((mode-name (canonical-name mode))
@@ -141,7 +152,8 @@
   (get-entry key (or (get-entry (canonical-name mode) *keymaps*) '())))
 
 (define (handle-key key)
-  (let ((command (key-binding *mode* key)))
+  (let* ((current-mode (mode))
+         (command (key-binding current-mode key)))
     (cond (command (execute-command command))
-          ((equal? *mode* "insert") (execute-command "self-insert" key))
+          ((equal? current-mode "insert") (execute-command "self-insert" key))
           (else (message (string-append "unbound key: " key))))))

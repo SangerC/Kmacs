@@ -8,8 +8,8 @@
 ;;; how it is shown — is Scheme policy over one trusted shell primitive. A
 ;;; confined client never sees core-capture, only the specific signed git
 ;;; operations granted to its profile, so it cannot run arbitrary shell.
-;;; Mode is still session-global in the core, so the git-status mode is shared
-;;; until per-client mode lands.
+;;; Mode and selections are client-local, so opening this surface does not
+;;; change another viewer's key dispatch.
 
 (define *git-status-buffer* "*git-status*")
 (define *git-header-lines* 2)         ; the title line and the blank line

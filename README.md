@@ -56,7 +56,9 @@ withdrawn together by a readonly client. A thin MCP
 stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state
-model, subscribing to server-pushed content and same-version view events.
+model, subscribing to server-pushed content and same-version view events. Modes,
+selections, and menu state are client-local, so one viewer's key dispatch does
+not leak into another's.
 Subprocess output now runs through that same nonblocking event loop into
 Scheme-owned job state, hooks, and line-stream continuations, with process
 creation kept trusted-only and callback failures contained. A Scheme

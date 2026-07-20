@@ -927,6 +927,13 @@ second.sendall(frame("HELLO", "second"))
 assert receive(first) == '#t'
 assert receive(second) == '#t'
 
+first.sendall(frame("EVAL", '(begin (handle-key "i") (mode))'))
+assert receive(first) == '"insert"'
+second.sendall(frame("EVAL", '(mode)'))
+assert receive(second) == '"normal"'
+first.sendall(frame("EVAL", '(begin (handle-key "escape") (mode))'))
+assert receive(first) == '"normal"'
+
 first.sendall(frame("EVAL", '(list (core-current-client) (clients))'))
 assert receive(first) == '("first" ("first" "second"))'
 
