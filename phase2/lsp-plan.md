@@ -141,11 +141,12 @@ Phase 1 delegated all display to Kakoune. Phase 2 must render it:
   have the menu; selecting a location steers there).
 - **Hover** → `message` — **DONE:** `lsp-hover-message` posts the asynchronous
   result through the standard viewer-visible message stream.
-- **Completion** → the generic UI milestone is **DONE** in `completion.scm`:
+- **Completion** → **DONE.** The generic UI lives in `completion.scm`:
   filtering/ranking, client-local navigation, render-model/viewer presentation,
   and version-stamped stale-result rejection are editor policy independent of
-  LSP. Wiring `textDocument/completion` results into it is the next protocol
-  task.
+  LSP. `lsp-completion` captures its asynchronous request context and normalizes
+  array/`CompletionList` results plus `insertText`/`textEdit.newText` into that
+  menu. A late response remains visible but cannot apply across a newer version.
 
 ## JSON: build in Scheme, not core
 
@@ -250,7 +251,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     prefix-before-substring ranking, per-client state, navigation, a signed API,
     and version/range validation before one authored replacement. `render-view`
     and the terminal viewer carry and paint only neutral labels/index/query.
-13. Wire `textDocument/completion` into the generic menu.
+13. ~~Wire `textDocument/completion` into the generic menu~~ **DONE.** The
+    request captures client, buffer, version, prefix range, and source text;
+    response normalization feeds the generic ranker. The end-to-end test covers
+    `CompletionList`, both replacement payload shapes, application, and a
+    deterministic edit-before-response stale rejection.
 14. v2: mutating features (rename/code-action) once cross-buffer atomic apply
     exists.
 
@@ -268,7 +273,6 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 
 ## Out of scope for v1 (record so it is not silently dropped)
 
-- LSP completion protocol wiring (the generic Phase-2 menu now exists).
 - Cross-buffer atomic WorkspaceEdit (rename, code actions) — needs a multi-buffer
   transaction primitive Phase 2 does not have.
 - Nonblocking stdin write queue (v1 blocking write is fine at LSP frame sizes).

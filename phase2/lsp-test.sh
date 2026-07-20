@@ -186,6 +186,25 @@ assert current_text == '"AXXYYllo\n"', current_text
 assert evaluate('(lsp-sync "txt")') == '#t'
 poll('(cadddr (car (lsp-diagnostics "txt")))', '"incremental:AXXYYllo\n"')
 
+# LSP CompletionList results feed the generic menu. The request captured
+# client/buffer/version and the "AX" prefix range; generic ranking puts the
+# prefix match first, and choosing its textEdit.newText replaces only that word.
+assert evaluate('(lsp-completion "txt")') == '#t'
+poll('(completion-items)', '("AXIOM" "maxAX")')
+assert evaluate('(completion-query)') == '"AX"'
+assert evaluate('(completion-choose)') == '"AXIOM"'
+assert evaluate('(core-buffer-text)') == '"AXIOMXYYllo\n"'
+
+# A completion response arriving after another edit can open for inspection,
+# but its captured version prevents it from mutating the newer buffer.
+evaluate('(begin (set-selections (list (list (core-byte-length (core-buffer-text)) '
+         '                                      (core-byte-length (core-buffer-text))))) '
+         '       (lsp-completion "txt"))')
+evaluate('(insert-text "!" "human")')
+poll('(completion-open?)', '#t')
+assert evaluate('(completion-choose)') == '#f'
+assert evaluate('(core-buffer-text)') == '"AXIOMXYYllo\n!"'
+
 # A confined readonly client may read diagnostics but not control the server.
 assert evaluate('(eval-string "(length (lsp-diagnostics \\"txt\\"))" '
                 '  (capability-environment "readonly"))') == '1'

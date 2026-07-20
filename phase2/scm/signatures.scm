@@ -293,7 +293,7 @@
   '(ft string "Filetype key."))
 (define-signature "lsp-open" "Send textDocument/didOpen for the current buffer." 'boolean #f 'edit
   '(ft string "Filetype key."))
-(define-signature "lsp-sync" "Send a full-text textDocument/didChange for the current buffer." 'boolean #f 'edit
+(define-signature "lsp-sync" "Send negotiated incremental or full textDocument/didChange for the current buffer." 'boolean #f 'edit
   '(ft string "Filetype key."))
 (define-signature "lsp-diagnostics" "Return the current buffer's diagnostics as (line character severity message)." 'list #f 'read
   '(ft string "Filetype key."))
@@ -311,6 +311,8 @@
 (define-signature "lsp-hover" "Request hover text at the cursor; the callback receives a string or #f." 'boolean #t 'read
   '(ft string "Filetype key.") '(k any "Continuation receiving the hover text or #f."))
 (define-signature "lsp-hover-message" "Request hover text at the cursor and post it to the editor message stream." 'boolean #f 'read
+  '(ft string "Filetype key."))
+(define-signature "lsp-completion" "Request completion at the cursor and open the requesting client's version-stamped menu." 'boolean #f 'edit
   '(ft string "Filetype key."))
 (define-signature "lsp-diagnostic-picker" "Present current-buffer diagnostics as navigable picker entries." 'integer #f 'edit
   '(ft string "Filetype key."))

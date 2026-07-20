@@ -72,7 +72,9 @@ entries. Published diagnostic positions forward-map through unsynchronized
 local edits using the same versioned change stream as proposal overlays.
 The generic completion menu is also Scheme-owned and LSP-independent, with
 client-local filtering/navigation and version-stamped stale-result rejection;
-the viewer paints its neutral model.
+the viewer paints its neutral model. LSP completion captures request context,
+normalizes `CompletionList` results into that menu, and safely rejects a reply
+that raced with a newer edit.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

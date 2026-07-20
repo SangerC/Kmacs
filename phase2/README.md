@@ -345,6 +345,14 @@ exports labels, query, and highlighted index, and the terminal viewer paints
 them without owning filtering or insertion policy. Insert-mode Tab chooses,
 while Ctrl-N/Ctrl-P navigate.
 
+`lsp-completion` is its first protocol producer. It captures the requesting
+identity, buffer, version, cursor, prefix range, and text before sending
+`textDocument/completion`; the asynchronous response accepts either an array or
+`CompletionList` and normalizes `insertText`/`textEdit.newText` candidates into
+the generic menu. Filtering and replacement remain editor policy. A hermetic
+late-response test edits after the request, observes the returned menu, and
+proves choosing it is rejected without touching the newer buffer.
+
 Incremental synchronization consumes that same content-bearing history rather
 than rediffing. From the last synchronized text/version, Scheme converts every
 native byte edit against a running pre-edit snapshot into negotiated utf-8 or

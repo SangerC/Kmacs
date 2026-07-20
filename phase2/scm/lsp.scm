@@ -350,6 +350,55 @@
 (define (lsp-hover-message ft)
   (lsp-hover ft (lambda (text) (message (or text "no hover information")))))
 
+;; --- completion ------------------------------------------------------------
+(define (lsp-completion-byte? byte)
+  (or (and (>= byte 48) (<= byte 57))
+      (and (>= byte 65) (<= byte 90))
+      (and (>= byte 97) (<= byte 122))
+      (= byte 95)))
+
+(define (lsp-completion-start text cursor)
+  (let loop ((i cursor))
+    (if (and (> i 0) (lsp-completion-byte? (char->integer (string-ref text (- i 1)))))
+        (loop (- i 1)) i)))
+
+(define (lsp-completion-items result)
+  (let ((items (cond ((vector? result) result)
+                     ((pair? result) (jget result "items"))
+                     (else #f))))
+    (if (not (vector? items)) '()
+        (let loop ((rest (vector->list items)) (out '()))
+          (if (null? rest) (reverse out)
+              (let* ((item (car rest))
+                     (label (jget item "label"))
+                     (text-edit (jget item "textEdit"))
+                     (replacement (or (and text-edit (jget text-edit "newText"))
+                                      (jget item "insertText") label)))
+                (loop (cdr rest)
+                      (if (and (string? label) (string? replacement))
+                          (cons (list label replacement) out) out))))))))
+
+;; Capture everything the generic completion menu needs before the asynchronous
+;; response: client ownership plus the exact buffer/version/range. A late reply
+;; may still display, but completion-choose will reject it as stale.
+(define (lsp-completion ft)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (let* ((client (or (core-current-client) "batch"))
+                (buffer (core-buffer-name))
+                (version (core-buffer-version))
+                (text (core-buffer-text))
+                (cursor (car (car (selection-ranges))))
+                (start (lsp-completion-start text cursor))
+                (query (substring text start cursor))
+                (params (lsp-cursor-params ft)))
+           (lsp-request id "textDocument/completion" params
+             (lambda (result)
+               (open-completion-for client buffer version
+                                    (lsp-completion-items result)
+                                    start cursor query (core-byte-length text))))
+           #t))))
+
 ;; Present references in the stock picker.  The response callback runs outside
 ;; a client evaluation, so both picker ownership and jump destination use the
 ;; identity captured at request time.

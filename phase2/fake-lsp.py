@@ -8,6 +8,7 @@ intelligence, no dependencies — the point is a deterministic peer.
 """
 import json
 import sys
+import time
 
 TAG = sys.argv[1] if len(sys.argv) > 1 else ""
 
@@ -99,6 +100,15 @@ def main():
         elif method == "textDocument/hover":
             send({"jsonrpc": "2.0", "id": message["id"],
                   "result": {"contents": "hovered"}})
+        elif method == "textDocument/completion":
+            time.sleep(0.03)  # leave a deterministic window for stale-reply tests
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": {"isIncomplete": False, "items": [
+                      {"label": "maxAX", "insertText": "maxAX"},
+                      {"label": "AXIOM", "textEdit": {"newText": "AXIOM",
+                                                        "range": {
+                          "start": message["params"]["position"],
+                          "end": message["params"]["position"]}}}]}})
         elif method == "workspace/symbol":
             prefix = f"{TAG}_" if TAG else ""
             send({"jsonrpc": "2.0", "id": message["id"], "result": [

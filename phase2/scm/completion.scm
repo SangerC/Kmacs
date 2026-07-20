@@ -38,14 +38,20 @@
                 (else (loop (cdr rest) prefix contains)))))))
 
 (define (open-completion items start end query)
-  (let ((limit (core-byte-length (core-buffer-text))))
+  (open-completion-for (completion-owner) (core-buffer-name)
+                       (core-buffer-version) items start end query
+                       (core-byte-length (core-buffer-text))))
+
+;; Async producers capture identity and source context before their response
+;; callback runs. `limit` is the byte length of that captured source snapshot.
+(define (open-completion-for client buffer version items start end query limit)
+  (let ((limit limit))
     (unless (and (integer? start) (integer? end) (<= 0 start end limit))
       (error 'invalid-range "invalid completion replacement range")))
   (let ((ranked (completion-filter query items)))
     (set! *completions*
-          (put-entry (completion-owner)
-                     (list (core-buffer-name) (core-buffer-version)
-                           start end ranked 0 query)
+          (put-entry client
+                     (list buffer version start end ranked 0 query)
                      *completions*))
     (core-view-changed)
     (length ranked)))
