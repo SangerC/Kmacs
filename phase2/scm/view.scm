@@ -22,6 +22,18 @@
     "\"text\":\"" (json-escape (list-ref overlay 4)) "\","
     "\"conflict\":" (if (list-ref overlay 5) "true" "false") "}"))
 
+;; the current buffer's LSP diagnostics as painted markers: 0-based line and
+;; character, severity (1 error, 2 warning, else info), and the message
+(define (diagnostic-json diagnostic)
+  (string-append
+    "{\"line\":" (number->string (car diagnostic)) ","
+    "\"character\":" (number->string (cadr diagnostic)) ","
+    "\"severity\":" (number->string (or (caddr diagnostic) 1)) ","
+    "\"message\":\"" (json-escape (cadddr diagnostic)) "\"}"))
+
+(define (diagnostics-view-json)
+  (string-append "[" (join (map diagnostic-json (lsp-current-diagnostics)) ",") "]"))
+
 ;; a picker is null when none is open for the requesting client, else its
 ;; labels and highlighted index — the viewer paints the menu from this alone
 (define (picker-view-json)
@@ -47,6 +59,7 @@
     "\"selections\":[" (join (map selection-json (selections)) ",") "],"
     "\"proposals\":[" (join (map proposal-overlay-json (proposal-overlays)) ",") "],"
     "\"picker\":" (picker-view-json) ","
+    "\"diagnostics\":" (diagnostics-view-json) ","
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
     (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))

@@ -254,14 +254,27 @@
 ;; --- diagnostics ------------------------------------------------------------
 ;; stored diagnostics for the current buffer as (line character severity
 ;; message), 0-based — the read surface agents and the viewer consume
+(define (lsp-diagnostic-list diagnostics)
+  (if (not (vector? diagnostics)) '()
+      (map (lambda (d)
+             (list (jref d "range" "start" "line")
+                   (jref d "range" "start" "character")
+                   (jget d "severity")
+                   (jget d "message")))
+           (vector->list diagnostics))))
+
 (define (lsp-diagnostics ft)
   (let ((id (lsp-id-of ft)))
     (if (not id) '()
-        (let ((diagnostics (get-entry (lsp-uri) (or (lsp-get id "diags") '()))))
-          (if (not (vector? diagnostics)) '()
-              (map (lambda (d)
-                     (list (jref d "range" "start" "line")
-                           (jref d "range" "start" "character")
-                           (jget d "severity")
-                           (jget d "message")))
-                   (vector->list diagnostics)))))))
+        (lsp-diagnostic-list (get-entry (lsp-uri) (or (lsp-get id "diags") '()))))))
+
+;; the current buffer's diagnostics regardless of filetype, for the view: scan
+;; every live server for one holding diagnostics under this buffer's uri
+(define (lsp-current-diagnostics)
+  (let ((uri (lsp-uri)))
+    (let loop ((states *lsp-state*))
+      (if (null? states) '()
+          (let ((diagnostics (get-entry uri (or (get-entry "diags" (cdr (car states))) '()))))
+            (if (vector? diagnostics)
+                (lsp-diagnostic-list diagnostics)
+                (loop (cdr states))))))))

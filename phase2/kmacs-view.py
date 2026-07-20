@@ -107,9 +107,19 @@ def styled_rows(model):
 
 def screen_rows(model):
     marker = " [+]" if model.get("modified") else ""
+    diagnostics = model.get("diagnostics", [])
     status = (f"[{model['mode']}] {model['buffer']}{marker} v{model['version']} "
               f"{model['client']} ({model['profile']})")
-    return styled_rows(model) + ["\x1b[7m" + status + "\x1b[0m"]
+    if diagnostics:
+        status += f"  ⚠ {len(diagnostics)}"
+    rows = styled_rows(model) + ["\x1b[7m" + status + "\x1b[0m"]
+    # each diagnostic gets its own line below the status, colored by severity
+    severity_color = {1: "\x1b[31m", 2: "\x1b[33m"}
+    for diagnostic in diagnostics:
+        color = severity_color.get(diagnostic["severity"], "\x1b[36m")
+        rows.append(f"{color}{diagnostic['line'] + 1}:{diagnostic['character'] + 1} "
+                    f"{diagnostic['message']}\x1b[0m")
+    return rows
 
 
 def paint(model, previous=None):

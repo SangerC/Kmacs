@@ -31,6 +31,8 @@ test -S "$socket_path"
 # connection, so an ephemeral request/response client would not be a valid
 # steer target.
 python3 - "$socket_path" "$source_file" "$PWD/fake-lsp.py" "$test_tmp" <<'PY'
+import ast
+import json
 import socket
 import sys
 import time
@@ -89,6 +91,11 @@ assert evaluate('(lsp-encoding "txt")') == '"utf-8"'
 # didOpen -> one published diagnostic, read back.
 evaluate('(lsp-open "txt")')
 poll('(lsp-diagnostics "txt")', '((0 0 1 "boom"))')
+
+# The diagnostic reaches the viewer-neutral render model for the current buffer.
+model = json.loads(ast.literal_eval(evaluate('(render-view)')))
+assert model["diagnostics"] == [
+    {"line": 0, "character": 0, "severity": 1, "message": "boom"}], model["diagnostics"]
 
 # Hover text arrives through the async callback (stored in a register here).
 evaluate('(begin (set-register "hover" (list)) '

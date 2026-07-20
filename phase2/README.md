@@ -305,9 +305,17 @@ drives one persistent connection through the whole flow against `fake-lsp.py`:
 handshake and utf-8 negotiation, a published diagnostic read back, hover text,
 a two-entry reference list, and a definition that steers the live client to
 line 0 character 2 (byte 2); it also proves a readonly client reads diagnostics
-but is denied `lsp-stop`. Workspace symbols, incremental sync, a diagnostics
-view field, the references→picker visual, and workspace edits are the following
-layers.
+but is denied `lsp-stop`.
+
+Diagnostics reach the viewer through the render model: `lsp-current-diagnostics`
+finds the current buffer's diagnostics across every live server,
+`render-view` carries them as a `diagnostics` array, and `kmacs-view.py` shows a
+count in the status line with a colored row per diagnostic below — the same
+policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
+`lsp-test.sh` asserts the published diagnostic reaches the model. Still to come:
+forward-mapping diagnostics through edits (today they refresh on the next
+`didChange`), workspace symbols, incremental sync, the references→picker visual,
+and workspace edits.
 
 ### Cross-client steering
 

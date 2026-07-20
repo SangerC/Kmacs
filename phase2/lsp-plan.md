@@ -117,13 +117,15 @@ These are new `scm/` modules, built over the raw transport. None needs core work
 
 Phase 1 delegated all display to Kakoune. Phase 2 must render it:
 
-- **Diagnostics.** Store per uri (ports directly). Surface by: (a) a new
+- **Diagnostics.** Store per uri (ports directly). Surface by: (a) a
   `render-view` field carrying the current buffer's diagnostic ranges + severity
-  (the viewer paints them — same pattern as `proposals` and `picker`), and (b) a
-  `:lsp-diagnostics` command writing a scratch buffer (like `git-status`). Ranges
-  must **forward-map through edits** so lagging diagnostics stay glued to their
-  text while the human types — Phase 2 already does exactly this for proposal
-  overlays via the change stream; reuse that machinery.
+  (the viewer paints them — same pattern as `proposals` and `picker`) — **DONE
+  (step 7)**, and (b) a `:lsp-diagnostics` command writing a scratch buffer (like
+  `git-status`) — still to do. Ranges should **forward-map through edits** so
+  lagging diagnostics stay glued to their text while the human types — Phase 2
+  already does this for proposal overlays via the change stream; reuse that
+  machinery. **Not yet done** — step 7 renders diagnostics at their published
+  positions and relies on the next `didChange`/`publishDiagnostics` to refresh.
 - **Definition** → `steer-to` (already have jump).
 - **References / workspace symbols / code actions** → `open-picker` (already
   have the menu; selecting a location steers there).
@@ -206,7 +208,15 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    must name the client — the reason cross-client steering was built first).
    `lsp-test.sh` drives all three against `fake-lsp.py` on one persistent
    connection. Workspace symbols and the references→picker visual still to do.
-7. `render-view` diagnostics field + viewer painting with edit forward-mapping.
+7. ~~`render-view` diagnostics field + viewer painting~~ **DONE (without
+   forward-mapping yet).** `lsp-current-diagnostics` finds the current buffer's
+   diagnostics across servers; render-view carries a `diagnostics` array;
+   `kmacs-view.py` shows a count in the status line and a colored row per
+   diagnostic. `lsp-test.sh` asserts the diagnostic reaches the render model.
+   **Deferred:** forward-mapping diagnostics through edits (they refresh on the
+   next `didChange`/`publishDiagnostics`; the proposal-overlay change-stream
+   machinery is the intended reuse, but the (line,char)↔byte replay is non-trivial
+   and not yet done).
 8. v2: mutating features (rename/code-action) once cross-buffer atomic apply
    exists; incremental sync; completion menu (its own milestone).
 
