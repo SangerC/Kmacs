@@ -55,8 +55,10 @@ it there.
 7. **Migration (under way):** move Phase 1's stock Scheme extensions across,
    extending the native boundary only when a measured constraint demands it.
    The workspace model (identity, ordered roots, opaque metadata,
-   boundary-correct `root-of`) is migrated as pure Scheme policy needing no new
-   native primitive; its test names the Phase 1 invariant it preserves.
+   boundary-correct `root-of`) and its resolution provider chain (a
+   priority-ordered `explicit -> git -> bare` fallback) are migrated as pure
+   Scheme policy needing no new native primitive; their tests name the Phase 1
+   invariants they preserve.
 
 ## Scheme editor image
 
@@ -72,8 +74,9 @@ relocatable bootstrap for modules in `scm/`:
 - `movement.scm` owns character, line, and word movement over decoded Unicode
   records, including oriented extension selections;
 - `merge.scm` owns saved/current/disk diff3 policy and conflict presentation;
-- `workspace.scm` owns identity, ordered roots, opaque metadata, and
-  boundary-correct longest-prefix root resolution;
+- `workspace.scm` owns identity, ordered roots, opaque metadata,
+  boundary-correct longest-prefix root resolution, and a priority-ordered
+  resolution provider chain (explicit, git, bare);
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;

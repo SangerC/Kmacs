@@ -469,6 +469,33 @@ assert_eq "readonly cannot reconfigure the workspace" '"rejected"' \
              "applied")
            (lambda error "rejected"))')"
 
+# Resolution provider chain (§9.5): providers are asked in priority order and
+# the first to claim configures the workspace; an already-configured workspace
+# is never re-resolved over. Phase-1 invariant: git auto-resolve then explicit.
+provider_repo=$(mktemp -d)
+mkdir -p "$provider_repo/.git" "$provider_repo/sub"
+assert_eq "git provider walks up to .git and explicit blocks re-resolution" \
+    "((\"$provider_repo\") \"git\" \"explicit\" (\"$provider_repo\"))" \
+    "$(run x "(let* ((a (resolve-workspace \"$provider_repo/sub\"))
+                     (roots1 (workspace-roots))
+                     (b (resolve-workspace \"/elsewhere/plain\"))
+                     (roots2 (workspace-roots)))
+                (list roots1 (workspace-meta-get \"provider\") b roots2))")"
+rm -rf "$provider_repo"
+
+assert_eq "unclaimed paths fall through to the bare provider" \
+    '("bare" ("/lone/dir") "bare")' \
+    "$(run x \
+        '(list (resolve-workspace "/lone/dir") (workspace-roots)
+               (workspace-meta-get "provider"))')"
+
+assert_eq "a higher-priority provider is asked first" '"custom"' \
+    "$(run x \
+        '(begin (register-workspace-provider 99
+                  (lambda (path)
+                    (list "custom" "c" (list path) (list (cons "provider" "custom")))))
+                (resolve-workspace "/anything"))')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

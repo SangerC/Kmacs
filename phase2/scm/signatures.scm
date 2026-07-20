@@ -237,3 +237,10 @@
 (define-signature "workspace-meta-keys" "Return every workspace metadata key." 'list-of-string #f 'read)
 (define-signature "root-of" "Return the longest workspace root containing a path, or false." 'any #f 'read
   '(path string "Absolute path to resolve."))
+(define-signature "resolve-workspace"
+  "Resolve a path through the provider chain and configure the workspace; return the claiming provider name or false." 'any #f 'edit
+  '(path string "Absolute path to resolve."))
+(define-signature "register-workspace-provider"
+  "Register a resolution provider at a priority; higher priority is asked first." 'integer #f 'edit
+  '(priority integer "Provider priority; higher runs first.")
+  '(procedure any "Provider returning a (name id roots meta) claim or false."))
