@@ -147,6 +147,11 @@ resolve the requesting identity, while batch evaluation retains an independent
 fallback context. The multi-client regression enters insert mode through one
 client's keymap, proves a peer remains normal, then dispatches Escape only for
 the first client.
+Picker and completion state are transient: disconnect hooks discard them so a
+later connection reusing an identity cannot inherit an abandoned menu. Escape
+from insert mode also closes only that client's completion before returning it
+to normal mode; a two-client regression proves the peer remains normal with no
+menu throughout.
 
 The terminal viewer is interactive; the batch host remains as a deterministic
 image harness. Character, line, and next-word motion plus operator composition

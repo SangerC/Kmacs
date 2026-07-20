@@ -569,6 +569,15 @@ assert_eq "completion rejects a stale version without editing" \
                   (list result (car (reverse (messages)))
                         (core-buffer-text) (completion-open?))))')"
 
+assert_eq "disconnect hooks discard transient picker and completion state" \
+    '(#f #f)' \
+    "$(run x \
+        '(begin
+           (open-picker (list (list "held" (lambda () #t))))
+           (open-completion (list (list "x" "x")) 0 1 "x")
+           (run-hook "client-disconnected" "batch")
+           (list (picker-open?) (completion-open?)))')"
+
 # Cross-buffer changesets (§9.2): all names, versions, and edits preflight and
 # all next rope snapshots are constructed before any buffer pointer changes.
 assert_eq "changeset edits two buffers with one shared history identity" \
@@ -933,6 +942,16 @@ second.sendall(frame("EVAL", '(mode)'))
 assert receive(second) == '"normal"'
 first.sendall(frame("EVAL", '(begin (handle-key "escape") (mode))'))
 assert receive(first) == '"normal"'
+
+first.sendall(frame("EVAL", '(begin (set-mode "insert") '
+                             '(open-completion (list (list "alpha" "A")) 0 0 "") '
+                             '(list (completion-open?) (mode)))'))
+assert receive(first) == '(#t "insert")'
+second.sendall(frame("EVAL", '(list (completion-open?) (mode))'))
+assert receive(second) == '(#f "normal")'
+first.sendall(frame("EVAL", '(begin (handle-key "escape") '
+                             '(list (completion-open?) (mode)))'))
+assert receive(first) == '(#f "normal")'
 
 first.sendall(frame("EVAL", '(begin (handle-key "?") (messages))'))
 assert receive(first) == '("unbound key: ?")'

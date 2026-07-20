@@ -77,3 +77,7 @@
 (map-key "picker" "p" "picker-prev")
 (map-key "picker" "\r" "picker-choose")
 (map-key "picker" "escape" "picker-cancel")
+
+(add-hook "client-disconnected"
+  (lambda (client)
+    (set! *pickers* (remove-key client *pickers*))))

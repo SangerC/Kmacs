@@ -9,7 +9,11 @@
 (define-command "undo" undo "Restore the previous buffer snapshot.")
 (define-command "redo" redo "Restore the next buffer snapshot.")
 (define-command "enter-insert" (lambda () (set-mode "insert")) "Enter insert mode.")
-(define-command "enter-normal" (lambda () (set-mode "normal")) "Enter normal mode.")
+(define-command "enter-normal"
+  (lambda ()
+    (when (completion-open?) (close-completion))
+    (set-mode "normal"))
+  "Enter normal mode and dismiss the current client's completion menu.")
 (define-command "self-insert" (lambda (key) (insert-text key)) "Insert a typed key.")
 (define-command "forward-char" (lambda () (move-characters 1)) "Move one character forward.")
 (define-command "backward-char" (lambda () (move-characters -1)) "Move one character backward.")

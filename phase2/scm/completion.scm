@@ -109,3 +109,7 @@
 (map-key "insert" "\t" "completion-choose")
 (map-key "insert" "\x0e" "completion-next")
 (map-key "insert" "\x10" "completion-prev")
+
+(add-hook "client-disconnected"
+  (lambda (client)
+    (set! *completions* (remove-key client *completions*))))
