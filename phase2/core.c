@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -115,6 +116,7 @@ extern const TSLanguage *tree_sitter_scheme(void);
 
 struct SessionClient;
 static struct SessionClient *session_clients;   /* live table, set by the server loop */
+static char *session_socket_path;               /* live server socket, or NULL in batch */
 static s7_pointer core_client_view_changed(s7_scheme *sc, s7_pointer args);
 static s7_pointer core_all_views_changed(s7_scheme *sc, s7_pointer args);
 
@@ -862,6 +864,188 @@ static s7_pointer core_shared_register_read(s7_scheme *sc, s7_pointer args)
     s7_pointer result = s7_make_string_with_length(sc, bytes, (s7_int)length);
     free(bytes);
     return result;
+}
+
+/* ---- cross-session workspace registry (DESIGN §9.6) -------------------- */
+
+#define MAX_WORKSPACE_INFO (1024u * 1024u)
+
+static char *session_directory_path(void)
+{
+    const char *slash = session_socket_path ? strrchr(session_socket_path, '/') : NULL;
+    size_t length = slash ? (size_t)(slash - session_socket_path) : 1;
+    if (slash == session_socket_path)
+        length = 1;
+    char *result = checked_realloc(NULL, length + 1);
+    if (slash == session_socket_path)
+        result[0] = '/';
+    else if (slash)
+        memcpy(result, session_socket_path, length);
+    else
+        result[0] = '.';
+    result[length] = '\0';
+    return result;
+}
+
+static char *workspace_advertisement_path(const char *socket_path)
+{
+    size_t length = strlen(socket_path);
+    char *path = checked_realloc(NULL, length + sizeof(".kmacs"));
+    memcpy(path, socket_path, length);
+    memcpy(path + length, ".kmacs", sizeof(".kmacs"));
+    return path;
+}
+
+static s7_pointer core_workspace_announce(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer info = s7_car(args);
+    if (!s7_is_string(info))
+        return s7_wrong_type_arg_error(sc, "core-workspace-announce", 1, info, "a string");
+    if (!session_socket_path)
+        return core_error(sc, "no-session", "workspace advertisement requires a session");
+    size_t length = (size_t)s7_string_length(info);
+    if (length > MAX_WORKSPACE_INFO)
+        return core_error(sc, "input-too-large", "workspace advertisement exceeds 1 MiB");
+    char *target = workspace_advertisement_path(session_socket_path);
+    size_t target_length = strlen(target);
+    char *temporary = checked_realloc(NULL, target_length + sizeof(".tmp-XXXXXX"));
+    memcpy(temporary, target, target_length);
+    memcpy(temporary + target_length, ".tmp-XXXXXX", sizeof(".tmp-XXXXXX"));
+    int fd = mkstemp(temporary);
+    bool okay = fd >= 0;
+    if (okay)
+        okay = fchmod(fd, S_IRUSR | S_IWUSR) == 0;
+    size_t written = 0;
+    while (okay && written < length) {
+        ssize_t count = write(fd, s7_string(info) + written, length - written);
+        if (count > 0)
+            written += (size_t)count;
+        else if (count < 0 && errno == EINTR)
+            continue;
+        else
+            okay = false;
+    }
+    if (okay)
+        okay = fsync(fd) == 0;
+    if (fd >= 0 && close(fd) < 0)
+        okay = false;
+    if (okay)
+        okay = rename(temporary, target) == 0;
+    if (okay) {
+        char *directory_path = session_directory_path();
+        int directory = open(directory_path, O_RDONLY | O_DIRECTORY);
+        free(directory_path);
+        okay = directory >= 0 && fsync(directory) == 0;
+        if (directory >= 0 && close(directory) < 0)
+            okay = false;
+    }
+    int saved = errno;
+    if (!okay)
+        unlink(temporary);
+    free(temporary);
+    free(target);
+    if (!okay)
+        return core_error(sc, "file-error", strerror(saved));
+    return s7_t(sc);
+}
+
+static s7_pointer workspace_info_value(s7_scheme *sc, const char *path)
+{
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0)
+        return s7_f(sc);
+    struct stat metadata;
+    if (fstat(fd, &metadata) < 0 || !S_ISREG(metadata.st_mode) ||
+        metadata.st_uid != geteuid() || metadata.st_size < 0 ||
+        (uint64_t)metadata.st_size > MAX_WORKSPACE_INFO) {
+        close(fd);
+        return s7_f(sc);
+    }
+    size_t length = (size_t)metadata.st_size, offset = 0;
+    char *bytes = checked_realloc(NULL, length + 1);
+    while (offset < length) {
+        ssize_t count = read(fd, bytes + offset, length - offset);
+        if (count > 0)
+            offset += (size_t)count;
+        else if (count < 0 && errno == EINTR)
+            continue;
+        else
+            break;
+    }
+    close(fd);
+    s7_pointer result = offset == length ? s7_make_string_with_length(sc, bytes, (s7_int)length)
+                                         : s7_f(sc);
+    free(bytes);
+    return result;
+}
+
+static s7_pointer core_workspace_sessions(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!session_socket_path)
+        return core_error(sc, "no-session", "workspace discovery requires a session");
+    char *directory = session_directory_path();
+    DIR *entries = opendir(directory);
+    if (!entries) {
+        free(directory);
+        return core_error(sc, "file-error", strerror(errno));
+    }
+    s7_pointer result = s7_nil(sc);
+    struct dirent *entry;
+    while ((entry = readdir(entries))) {
+        if (entry->d_name[0] == '.')
+            continue;
+        size_t path_length = strlen(directory) + strlen(entry->d_name) + 2;
+        char *path = checked_realloc(NULL, path_length);
+        snprintf(path, path_length, "%s/%s", directory, entry->d_name);
+        struct stat metadata;
+        if (lstat(path, &metadata) == 0 && S_ISSOCK(metadata.st_mode) &&
+            metadata.st_uid == geteuid()) {
+            char *advertisement = workspace_advertisement_path(path);
+            s7_pointer info = workspace_info_value(sc, advertisement);
+            free(advertisement);
+            result = s7_cons(sc, s7_list(sc, 2, s7_make_string(sc, entry->d_name), info), result);
+        }
+        free(path);
+    }
+    closedir(entries);
+    free(directory);
+    return s7_reverse(sc, result);
+}
+
+static s7_pointer core_workspace_reap(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    if (!session_socket_path)
+        return core_error(sc, "no-session", "workspace reaping requires a session");
+    char *directory = session_directory_path();
+    DIR *entries = opendir(directory);
+    if (!entries) {
+        free(directory);
+        return core_error(sc, "file-error", strerror(errno));
+    }
+    s7_int reaped = 0;
+    struct dirent *entry;
+    while ((entry = readdir(entries))) {
+        size_t length = strlen(entry->d_name);
+        if (length <= 6 || strcmp(entry->d_name + length - 6, ".kmacs") != 0)
+            continue;
+        size_t path_length = strlen(directory) + length + 2;
+        char *advertisement = checked_realloc(NULL, path_length);
+        char *socket = checked_realloc(NULL, path_length - 6);
+        snprintf(advertisement, path_length, "%s/%s", directory, entry->d_name);
+        snprintf(socket, path_length - 6, "%s/%.*s", directory, (int)(length - 6), entry->d_name);
+        struct stat socket_metadata, ad_metadata;
+        if (lstat(socket, &socket_metadata) < 0 && errno == ENOENT &&
+            lstat(advertisement, &ad_metadata) == 0 && S_ISREG(ad_metadata.st_mode) &&
+            ad_metadata.st_uid == geteuid() && unlink(advertisement) == 0)
+            reaped++;
+        free(socket);
+        free(advertisement);
+    }
+    closedir(entries);
+    free(directory);
+    return s7_make_integer(sc, reaped);
 }
 
 static s7_pointer core_buffer_text(s7_scheme *sc, s7_pointer args)
@@ -2782,6 +2966,12 @@ static void define_primitives(s7_scheme *sc)
                        2, 0, false, "Atomically write a bounded shared register payload.");
     s7_define_function(sc, "core-shared-register-read", core_shared_register_read,
                        1, 0, false, "Read a bounded shared register payload.");
+    s7_define_function(sc, "core-workspace-announce", core_workspace_announce,
+                       1, 0, false, "Atomically advertise this session's workspace metadata.");
+    s7_define_function(sc, "core-workspace-sessions", core_workspace_sessions,
+                       0, 0, false, "List live sibling session sockets and workspace metadata.");
+    s7_define_function(sc, "core-workspace-reap", core_workspace_reap,
+                       0, 0, false, "Remove advertisements whose session socket is missing.");
     s7_define_function(sc, "core-stop", core_stop, 0, 0, false,
                        "Request a clean stop of the current session event loop.");
     s7_define_function(sc, "core-view-changed", core_view_changed, 0, 0, false,
@@ -2833,6 +3023,8 @@ static void cleanup(void)
     changeset_ledger_id = NULL;
     free(shared_register_dir);
     shared_register_dir = NULL;
+    free(session_socket_path);
+    session_socket_path = NULL;
     ts_parser_delete(ts_c_parser);
     ts_parser_delete(ts_scheme_parser);
     ts_c_parser = NULL;
@@ -3398,6 +3590,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
         cleanup_capability_map();
         return 1;
     }
+    session_socket_path = copy_c_string(socket_path);
     SessionClient clients[MAX_CLIENTS];
     for (size_t i = 0; i < MAX_CLIENTS; ++i)
         clients[i] = (SessionClient){.fd = -1};

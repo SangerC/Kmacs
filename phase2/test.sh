@@ -981,11 +981,12 @@ cleanup_session_test() {
     [ ! -e "$session_log" ] || rm "$session_log"
     [ ! -e "$capability_map" ] || rm "$capability_map"
     [ ! -e "$denied_side_effect" ] || rm "$denied_side_effect"
+    rm -f "$session_tmp"/*.kmacs "$session_tmp/ghost.sock"
     rmdir "$session_tmp" 2>/dev/null || true
 }
 trap cleanup_session_test EXIT HUP INT TERM
 
-printf '%s\n' 'helper readonly' 'first editor' 'second editor' 'reader readonly' \
+printf '%s\n' 'registry trusted' 'helper readonly' 'first editor' 'second editor' 'reader readonly' \
     >"$capability_map"
 bin/kmacs-core --server kmacs.scm abc "$session_socket" "$capability_map" \
     >"$session_log" 2>&1 &
@@ -1010,6 +1011,33 @@ PY
 
 assert_eq "session client helper binds an explicit identity" '"helper"' \
     "$(./kmacs-client.py --client helper "$session_socket" '(core-current-client)')"
+
+assert_eq "workspace registry discovers the live sibling session socket" \
+    '(("kmacs.sock" #f))' \
+    "$(./kmacs-client.py --client helper "$session_socket" '(workspace-sessions)')"
+assert_eq "workspace announcement becomes the switcher's default discovery metadata" \
+    '(("kmacs.sock" "project - clean"))' \
+    "$(./kmacs-client.py --client registry "$session_socket" \
+        '(begin (workspace-announce "project - clean") (workspace-sessions))')"
+
+printf stale >"$session_tmp/dead.sock.kmacs"
+python3 - "$session_tmp/ghost.sock" <<'PY'
+import socket
+import sys
+
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.bind(sys.argv[1])
+sock.close()
+PY
+printf conservative >"$session_tmp/ghost.sock.kmacs"
+assert_eq "workspace reaping removes only advertisements with a missing socket" '1' \
+    "$(./kmacs-client.py --client registry "$session_socket" '(workspace-reap)')"
+test ! -e "$session_tmp/dead.sock.kmacs"
+test -e "$session_tmp/ghost.sock.kmacs"
+assert_eq "editor clients cannot publish workspace registry metadata" '"rejected"' \
+    "$(./kmacs-client.py --client first "$session_socket" \
+        '(catch #t (lambda () (workspace-announce "forged") "accepted")
+                   (lambda error "rejected"))')"
 
 python3 - "$session_socket" "$denied_side_effect" <<'PY'
 import ast

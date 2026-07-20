@@ -275,6 +275,11 @@
   '(procedure any "Procedure accepting a session name."))
 (define-signature "workspace-sessions"
   "Return the workspace sessions reported by the discovery provider." 'list #f 'read)
+(define-signature "workspace-announce"
+  "Atomically advertise this session's workspace information after conservative reaping." 'boolean #t 'trusted
+  '(info string "Opaque display information for this workspace session."))
+(define-signature "workspace-reap"
+  "Remove stale advertisements only when their corresponding socket is absent." 'integer #t 'trusted)
 (define-signature "workspace-switch"
   "Activate a named workspace through the installed window provider." 'any #f 'edit
   '(session string "Session name to activate."))

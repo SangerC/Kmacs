@@ -83,9 +83,8 @@ it there.
    reuse, structural selections, highlighting, and filetype routing are across.
    The pure-Scheme and small-primitive extensions are now across.
    The workspace switcher policy is also across: injected discovery and host
-   window providers compose through the ordinary client-local picker. The
-   cross-session registry that will supply the default discovery provider is a
-   remaining native mechanism, kept separate from switcher policy.
+   window providers compose through the ordinary client-local picker, and the
+   native cross-session registry supplies secure default discovery.
    The first LSP migration slice is now complete: protocol-neutral
    bidirectional subprocess transport supports Scheme-owned framing, JSON,
    coordinates, lifecycle, incremental sync, diagnostics, navigation, hover, and
@@ -540,10 +539,18 @@ WezTerm, or another host.
 
 Both provider setters are trusted authority; editors can open the switcher and
 activate its vetted actions, while readonly clients can inspect discovery
-results. Tests inject deterministic providers, verify labels and picker-key
-selection, and reject malformed discovery entries. Phase 2 does not yet install
-a filesystem-backed session registry as the default discovery provider; that
-is the remaining mechanism checkpoint, not hidden inside this policy layer.
+results. The default discovery provider scans beside the running Unix socket
+and includes only same-owner socket nodes. `workspace-announce` atomically
+writes a bounded mode-`0600` metadata file and syncs its directory. Metadata
+reads reject symlinks, non-regular files, wrong owners, and oversized payloads.
+Opportunistic reaping is deliberately conservative: only a missing socket
+allows its same-owner regular advertisement to be removed; a stale socket is
+left alone.
+
+Tests inject deterministic providers to verify labels, picker-key selection,
+and malformed entries, then exercise the default provider in a live session.
+They prove metadata round-trips, readonly discovery, trusted-only publication,
+dead-advertisement cleanup, and preservation when a socket node still exists.
 
 ### Cross-session shared registers
 

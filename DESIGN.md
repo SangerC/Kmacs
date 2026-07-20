@@ -1532,11 +1532,12 @@ sockets, so a dead session's leftover file is already invisible);
 leftovers, conservatively (only a *missing* socket condemns a registry
 file; a stale socket left by a crash is kakoune's concern, never ours).
 
-*Delivered in phase 2, policy half:* the switcher again composes session
-discovery and window activation as providers over the stock picker. Both
-providers are injectable trusted policy, so the host remains outside the
-editor. The native registry-backed default discovery provider is still the
-remaining Phase 2 mechanism.
+*Delivered in phase 2:* the switcher again composes session discovery and
+window activation as providers over the stock picker. Both providers are
+injectable trusted policy, so the host remains outside the editor. Default
+discovery is now a native same-owner registry beside the actual session socket:
+advertisements publish atomically, reads reject unsafe file types/owners, and
+reaping retains the conservative missing-socket rule above.
 
 **The reference extension: the workspace switcher.** The supervision
 dashboard doubles as the design's proof piece — an in-editor scheme
