@@ -123,14 +123,42 @@
     (and (>= index 0) (< index (length *git-shown-entries*))
          (list-ref *git-shown-entries* index))))
 
-;; single-quote a path for /bin/sh (v1: assumes no single-quote in the path)
-(define (git--shell-quote text) (string-append "'" text "'"))
+;; POSIX single-quote, including the close/escaped-quote/reopen sequence needed
+;; for apostrophes in filenames. All path-bearing git actions pass through it.
+(define *git--quoted-apostrophe* (list->string (list #\' #\\ #\' #\')))
+
+(define (git--shell-quote text)
+  (let loop ((characters (string->list text)) (quoted "'"))
+    (if (null? characters)
+        (string-append quoted "'")
+        (loop (cdr characters)
+              (string-append quoted
+                (if (char=? (car characters) #\')
+                    *git--quoted-apostrophe*
+                    (string (car characters))))))))
+
+(define (git-blame-line file line)
+  "(git-blame-line file line) return the first porcelain blame line"
+  (unless (and (string? file) (integer? line) (> line 0))
+    (error 'invalid-git-line "git blame needs a path and positive line number"))
+  (let ((lines (git--split-lines
+                 (git-run (string-append "blame -L " (number->string line) ","
+                                         (number->string line) " --porcelain -- "
+                                         (git--shell-quote file))))))
+    (if (null? lines) "" (car lines))))
 
 (define (git-status)
   "(git-status) open the Magit-style status buffer and return its entry count"
   (git--render-status))
 
 (define-command "git-status" git-status "Open the Magit-style git status buffer.")
+
+(define-command "git-blame-line"
+  (lambda ()
+    (let ((path (core-buffer-path)))
+      (unless path (error 'no-file "current buffer has no backing file"))
+      (message (git-blame-line path (+ (git--cursor-line) 1)))))
+  "Show porcelain blame identity for the current file line.")
 
 (define-command "git-stage"
   (lambda ()

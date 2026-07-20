@@ -719,12 +719,19 @@ git_repo=$(mktemp -d)
     git config user.email test@example.com
     git config user.name test
     printf 'hello\n' > a.txt
-    git add a.txt
+    printf 'quoted\n' > "quote's.txt"
+    git add a.txt "quote's.txt"
     git commit -qm init
     git branch -M main
     printf 'x\n' >> a.txt
     printf 'n\n' > b.txt
 )
+blame_commit=$(cd "$git_repo" && git rev-parse HEAD)
+
+assert_eq "git blame safely quotes an apostrophe-bearing filename" \
+    "\"$blame_commit 1 1 1\"" \
+    "$(cd "$git_repo" && "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' \
+        '(git-blame-line "quote'"'"'s.txt" 1)')"
 
 assert_eq "git status is captured, parsed, and staged through the buffer keymap" \
     '("main" ((" M" "a.txt") ("??" "b.txt")) (" M" "a.txt") (("M " "a.txt") ("??" "b.txt")) "git-status")' \

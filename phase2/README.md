@@ -69,16 +69,18 @@ it there.
    primitive under the boundary rule: a synchronous `core-capture` shell
    mechanism. Git state is captured through it and parsed in Scheme, and the
    status buffer's cursor line maps back to a file so `s`/`u`/`g` stage,
-   unstage, and refresh — the phase-1 capture-parse-cursor-action loop over a
-   VCS-agnostic core. Roster steering closes last: a second migration-driven
+   unstage, and refresh. `git-blame-line` migrates the one-line porcelain blame
+   action too, with POSIX quoting that handles apostrophes in paths — the phase-1
+   capture-parse-cursor-action loop over a VCS-agnostic core. Roster steering
+   closes last: a second migration-driven
    primitive, `core-steer-client`, lets an editor move another client's view to
    a rostered location. An agent publishes its buffer and cursor as presence,
    and steering retargets the follower's native buffer slot, seeds the
    announced cursor, and pushes it a view event — the phase-1 jump/follow model
    with no new coordinate system. The LSP large-subsystem migration is now
-   across. Tree-sitter migration has begun with native runtime/grammar linking
-   and parse services; query handles, incremental reuse, and highlighting
-   remain. The pure-Scheme and small-primitive extensions are now across.
+   across. Tree-sitter runtime/grammar linking, query services, incremental
+   reuse, structural selections, highlighting, and filetype routing are across.
+   The pure-Scheme and small-primitive extensions are now across.
    The first LSP migration slice is now complete: protocol-neutral
    bidirectional subprocess transport supports Scheme-owned framing, JSON,
    coordinates, lifecycle, incremental sync, diagnostics, navigation, hover, and

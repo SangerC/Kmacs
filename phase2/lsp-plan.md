@@ -29,11 +29,11 @@ Phase-1 `lsp.scm` sits on these native FFI calls. Mapping each to Phase 2:
 | `kak-track-edits` / `kak-edits-since` | edit ring for incremental `didChange` | **Have** `core-changes-since` (content-bearing stream), but flat byte coords, not (line,col). See "Coordinates". |
 | `kak-utf16-column` / `kak-byte-column` | byte ↔ utf-16 column conversion | **Derivable in Scheme** from `core-buffer-codepoints` (gives codepoint + byte span per char); a codepoint > 0xFFFF is two utf-16 units. No native helper needed. |
 | `kak-read-file` | read a file's text for workspace-edit column conversion | **Have** `open-file` / `core-buffer-open`. |
-| `kak-apply-changeset` | multi-file all-or-nothing edit (rename, code action) | **Have:** `apply-changeset` preflights exact versions and constructs every next rope snapshot before publishing any. WAL group commit remains deferred. |
+| `kak-apply-changeset` | multi-file all-or-nothing edit (rename, code action) | **Have:** `apply-changeset` preflights exact versions and constructs every next rope snapshot before publishing any; journaled groups use one durable session-ledger commit point. |
 | `kak-show-location` | jump a client to a file:line (definition) | **Have** `steer-to` / `core-steer-client` (byte-offset cursor). |
 | `kak-picker` | references / symbols / code actions menu | **Have** `open-picker`. |
 | `kak-buffer-name/text/version`, `kak-selection-ranges` | buffer + cursor reads | **Have** `core-buffer-name/text/version`, `selections`/`selection-ranges`. |
-| Kakoune highlighters (`range-specs`), completion option, `info` boxes | diagnostics paint, completion menu, hover box | **Partial:** diagnostics paint through `render-view`; completion remains a separate milestone. See "Presentation gap". |
+| Kakoune highlighters (`range-specs`), completion option, `info` boxes | diagnostics paint, completion menu, hover box | **Have:** diagnostics paint through `render-view`, completion uses the generic client-local menu, and hover posts through the normal message surface. |
 
 ## Native gap (the only hard core work): bidirectional framed transport
 

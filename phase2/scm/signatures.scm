@@ -286,6 +286,8 @@
 (define-signature "git-current-branch" "Return the current git branch name." 'string #f 'read)
 (define-signature "git-status-entries" "Return parsed git status --porcelain (status-code path) entries." 'list #f 'read)
 (define-signature "git-status-text" "Return a human-readable git status summary." 'string #f 'read)
+(define-signature "git-blame-line" "Return the first porcelain blame line for a file and one-based line." 'string #f 'read
+  '(file string "Repository-relative file path.") '(line integer "One-based line number."))
 (define-signature "git-status" "Open the Magit-style git status buffer; return its entry count." 'integer #f 'edit)
 (define-signature "lsp-register-server" "Register the language server command for a filetype." 'string #t 'trusted
   '(ft string "Filetype key.") '(command string "Server command line."))
