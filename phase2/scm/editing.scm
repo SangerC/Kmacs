@@ -15,6 +15,22 @@
         (or (get-entry (selection-context-key) *selection-states*) '((0 0))))
   *selections*)
 
+;; Seed another client's selection for a named buffer, so a subsequent native
+;; view move (core-steer-client) lands that client on a chosen cursor. Ranges
+;; are not validated against the destination buffer here — that buffer is not
+;; the current one — so callers pass offsets they know are in range.
+(define (set-client-selection client buffer ranges)
+  (unless (and (list? ranges) (not (null? ranges))
+               (all? (lambda (range)
+                       (and (list? range) (= (length range) 2)
+                            (integer? (car range)) (integer? (cadr range))))
+                     ranges))
+    (error 'invalid-selection "a selection must be a non-empty list of two-integer ranges"))
+  (set! *selection-states*
+        (put-entry (string-append (canonical-name client) "\n" (canonical-name buffer))
+                   ranges *selection-states*))
+  ranges)
+
 (define (switch-buffer name)
   (save-selection-context)
   (core-buffer-switch name)

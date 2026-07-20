@@ -70,8 +70,16 @@ it there.
    mechanism. Git state is captured through it and parsed in Scheme, and the
    status buffer's cursor line maps back to a file so `s`/`u`/`g` stage,
    unstage, and refresh — the phase-1 capture-parse-cursor-action loop over a
-   VCS-agnostic core. Steering one client to another's location awaits a
-   cross-client view primitive the native layer does not yet expose.
+   VCS-agnostic core. Roster steering closes last: a second migration-driven
+   primitive, `core-steer-client`, lets an editor move another client's view to
+   a rostered location. An agent publishes its buffer and cursor as presence,
+   and steering retargets the follower's native buffer slot, seeds the
+   announced cursor, and pushes it a view event — the phase-1 jump/follow model
+   with no new coordinate system. What remains are the large-subsystem
+   migrations that each need substantial native support: the LSP client (a
+   persistent subprocess with `Content-Length` JSON-RPC framing and request
+   correlation) and tree-sitter (native grammar linking with an incremental
+   parse handle). The pure-Scheme and small-primitive extensions are now across.
 
 ## Scheme editor image
 
@@ -91,7 +99,8 @@ relocatable bootstrap for modules in `scm/`:
   boundary-correct longest-prefix root resolution, and a priority-ordered
   resolution provider chain (explicit, git, bare);
 - `roster.scm` owns self-reported per-identity presence joined with
-  derived-from-transactions edit activity into one who-is-working view;
+  derived-from-transactions edit activity into one who-is-working view, plus
+  steering a client to a rostered location over `core-steer-client`;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, and selection over the shared mode/keymap dispatch;
 - `git.scm` owns the stock Magit-style git status buffer: capture parsing,
@@ -233,6 +242,35 @@ status buffer, navigates two lines to the first entry, stages it through the
 `s` key, and verifies the porcelain code flips from ` M` to `M `. A second case
 proves a readonly profile reads the entries but is denied both `git-status` and
 `core-capture`.
+
+### Cross-client steering
+
+`core-steer-client` is the session's one cross-client control: given a target
+identity and a buffer, it retargets that connection's native buffer slot,
+adjusts viewer reference counts, and — if the target is watching — pushes it a
+view event so it repaints. It is the only place one connection reaches into
+another's native view; ordinary editing still touches only the requester's own
+slot. Selection stays Scheme policy keyed by `(client, buffer)`, so the caller
+seeds the destination cursor through `set-client-selection` and the steered
+client restores it on repaint. Outside a running session (the batch host) the
+primitive raises `no-session`, and steering a name that is not connected
+returns `#f` rather than erroring.
+
+`roster.scm` is the policy over it, completing the phase-1 jump/follow model.
+`announce-location` publishes the requester's current buffer and cursor offset
+as ordinary presence, so any agent — readonly included — can make itself
+followable. `steer-to` reads a rostered name's announced location and moves a
+client there; because it moves someone else's screen it is edit authority,
+while `announce-location` is read authority. The raw `core-steer-client`
+primitive is granted to no profile: the allowlist-complement sweep denies it to
+readonly and editor, so cross-client control is reachable only through the
+vetted `steer-to` policy. A byte offset is the phase-2 cursor coordinate, so no
+new line/column system is introduced.
+
+The session test parks one editor on a buffer, publishes that location, and
+then steers a *different* watching client to follow it: the follower receives a
+pushed event and its next render shows the announced buffer and seeded cursor.
+Steering a disconnected name is asserted to be a soft `#f` miss.
 
 ### Identity and authority
 

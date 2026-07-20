@@ -75,7 +75,7 @@
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register messages command-names command-documentation
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
-    announce-presence presence forget-presence roster
+    announce-presence presence forget-presence roster announce-location
     picker-items picker-index picker-open?
     git-current-branch git-status-entries git-status-text
     signature-names signature-documentation tool-schemas invoke-tool
@@ -102,7 +102,7 @@
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of
     resolve-workspace register-workspace-provider
-    announce-presence presence forget-presence roster
+    announce-presence presence forget-presence roster announce-location steer-to
     open-picker picker-items picker-index picker-open?
     git-current-branch git-status-entries git-status-text git-status
     mode set-mode option set-option register set-register messages

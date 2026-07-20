@@ -94,6 +94,9 @@ static EditorBuffer **active_client_buffer_slot;
 static EditorBuffer *last_changed_buffer;
 static size_t session_change_serial;
 
+struct SessionClient;
+static struct SessionClient *session_clients;   /* live table, set by the server loop */
+
 #define current (active_buffer->snapshot)
 #define undo_stack (active_buffer->undos)
 #define undo_count (active_buffer->undo_length)
@@ -1613,6 +1616,31 @@ static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
     return s7_list(sc, 2, s7_make_integer(sc, code), text);
 }
 
+/* Move another connected client's view; defined below the session client
+   type it manipulates. Returns 0 ok, 1 unknown buffer, 2 unknown/disconnected
+   client, 3 no active session. */
+static int steer_client(const char *target, const char *buffer_name);
+
+static s7_pointer core_steer_client(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer target = s7_car(args);
+    s7_pointer buffer_name = s7_cadr(args);
+    if (!s7_is_string(target))
+        return s7_wrong_type_arg_error(sc, "core-steer-client", 1, target, "a string");
+    if (!s7_is_string(buffer_name))
+        return s7_wrong_type_arg_error(sc, "core-steer-client", 2, buffer_name, "a string");
+    switch (steer_client(s7_string(target), s7_string(buffer_name))) {
+    case 0:
+        return s7_make_string(sc, s7_string(buffer_name));
+    case 1:
+        return core_error(sc, "unknown-buffer", "buffer does not exist");
+    case 2:
+        return s7_f(sc);
+    default:
+        return core_error(sc, "no-session", "steering requires the session event loop");
+    }
+}
+
 static void define_primitives(s7_scheme *sc)
 {
     s7_define_function(sc, "core-buffer-text", core_buffer_text, 0, 0, false,
@@ -1685,6 +1713,8 @@ static void define_primitives(s7_scheme *sc)
                        "Spawn a shell job whose output is delivered on the server event loop.");
     s7_define_function(sc, "core-capture", core_capture, 1, 0, false,
                        "Run a shell command to completion; return (exit-code merged-output).");
+    s7_define_function(sc, "core-steer-client", core_steer_client, 2, 0, false,
+                       "Move another client's view to a buffer and notify it; #f if not connected.");
 }
 
 static void cleanup(void)
@@ -1750,7 +1780,7 @@ static int run_batch(const char *image, const char *initial_text, const char *ex
 #define MAX_CLIENTS 32
 #define MAX_FRAME_SIZE (16u * 1024u * 1024u)
 
-typedef struct {
+typedef struct SessionClient {
     int fd;
     char *input;
     char *name;
@@ -1955,6 +1985,36 @@ static bool send_version_event(SessionClient *client, EditorBuffer *buffer)
     return length > 0 && send_result(client->fd, "EVENT", version);
 }
 
+/* Point another client's buffer slot at a named buffer and, if it is watching,
+   push it a view event so it repaints. Selection is Scheme policy keyed by
+   (client, buffer), so the steering layer seeds the destination cursor before
+   calling this; on repaint the target restores that context. */
+static int steer_client(const char *target, const char *buffer_name)
+{
+    if (!session_clients)
+        return 3;
+    EditorBuffer *buffer = find_buffer(buffer_name);
+    if (!buffer)
+        return 1;
+    for (size_t i = 0; i < MAX_CLIENTS; ++i) {
+        SessionClient *client = &session_clients[i];
+        if (client->fd < 0 || !client->name || strcmp(client->name, target) != 0)
+            continue;
+        if (client->buffer != buffer) {
+            if (client->buffer && client->buffer->viewers)
+                client->buffer->viewers--;
+            buffer->viewers++;
+            client->buffer = buffer;
+            if (current_client_name && strcmp(target, current_client_name) == 0)
+                active_buffer = buffer;
+        }
+        if (client->watching)
+            (void)send_version_event(client, buffer);
+        return 0;
+    }
+    return 2;
+}
+
 static void close_client(SessionClient *client, s7_scheme *sc)
 {
     if (client->name)
@@ -2133,6 +2193,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
     SessionClient clients[MAX_CLIENTS];
     for (size_t i = 0; i < MAX_CLIENTS; ++i)
         clients[i] = (SessionClient){.fd = -1};
+    session_clients = clients;
 
     while (server_running) {
         struct pollfd descriptors[MAX_CLIENTS + MAX_JOBS + 1];
@@ -2216,6 +2277,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
     for (size_t i = 0; i < MAX_CLIENTS; ++i)
         if (clients[i].fd >= 0)
             close_client(&clients[i], sc);
+    session_clients = NULL;
     close(listener);
     unlink(socket_path);
     stop_jobs();

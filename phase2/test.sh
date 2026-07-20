@@ -878,6 +878,26 @@ assert receive(first) == (
     '(("second" "editor" 1 1 (("status" . "reviewing"))) '
     '("first" "editor" 0 #f ()))')
 
+# Cross-client steering: first parks on notes and publishes that location, then
+# moves a DIFFERENT client (second) to follow. The native core-steer-client
+# retargets second's buffer slot and pushes it a view event; the announced
+# cursor is seeded so second lands exactly where first was.
+first.sendall(frame("EVAL", '(begin (switch-buffer "notes") '
+                            '(set-selections (list (list 2 2))) '
+                            '(announce-location))'))
+assert receive(first) == '"notes"'
+second.sendall(frame("WATCH", "version"))
+assert receive(second) == '#t'
+first.sendall(frame("EVAL", '(steer-to "first" "second")'))
+assert receive(first) == '"notes"'
+kind, payload = receive_frame(second)
+assert kind == "EVENT", (kind, payload)
+second.sendall(frame("EVAL", '(list (core-buffer-name) (selections))'))
+assert receive(second) == '("notes" ((2 2)))'
+# steering a name that is not connected is a soft miss, not an error
+first.sendall(frame("EVAL", '(steer-to "first" "ghost")'))
+assert receive(first) == '#f'
+
 first.sendall(frame("EVAL", '(core-stop)'))
 assert receive(first) == '#t'
 first.close()

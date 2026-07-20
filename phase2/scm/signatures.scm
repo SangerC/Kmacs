@@ -250,6 +250,10 @@
   '(name string "Client identity to inspect."))
 (define-signature "forget-presence" "Clear the requesting identity's announced presence." 'string #f 'read)
 (define-signature "roster" "Return every live client joined with profile, derived edit activity, and announced presence." 'list #f 'read)
+(define-signature "announce-location" "Publish the requester's current buffer and cursor as followable presence." 'string #f 'read)
+(define-signature "steer-to" "Move a client's view to where a rostered name announced it is; false if unavailable." 'any #f 'edit
+  '(name string "Rostered identity whose announced location to jump to.")
+  '(client string "Connected client to steer."))
 (define-signature "open-picker" "Present a labeled menu to the requesting client; each item is (label thunk)." 'integer #f 'edit
   '(items list "List of (label thunk) menu entries."))
 (define-signature "picker-items" "Return the requesting client's picker labels." 'list-of-string #f 'read)
