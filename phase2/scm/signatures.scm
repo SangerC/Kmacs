@@ -320,6 +320,12 @@
   '(ft string "Filetype key."))
 (define-signature "lsp-rename" "Rename the symbol at the cursor and atomically apply the returned WorkspaceEdit." 'boolean #f 'edit
   '(ft string "Filetype key.") '(new-name string "Replacement symbol name."))
+(define-signature "lsp-code-actions" "Request code actions; callback receives (title . action) entries." 'boolean #t 'read
+  '(ft string "Filetype key.") '(k any "Continuation receiving actions."))
+(define-signature "lsp-code-action-picker" "Request code actions and open the requesting client's action picker." 'boolean #f 'edit
+  '(ft string "Filetype key."))
+(define-signature "lsp-apply-action" "Apply a code action's WorkspaceEdit and/or command." 'boolean #t 'edit
+  '(ft string "Filetype key.") '(action any "Raw LSP CodeAction or Command object."))
 (define-signature "lsp-diagnostic-picker" "Present current-buffer diagnostics as navigable picker entries." 'integer #f 'edit
   '(ft string "Filetype key."))
 (define-signature "lsp-goto" "Steer a client to an LSP location, opening the file if needed." 'any #t 'trusted

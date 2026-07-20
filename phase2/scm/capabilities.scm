@@ -113,6 +113,7 @@
     lsp-reference-picker lsp-symbol-picker lsp-diagnostic-picker lsp-hover-message
     lsp-completion
     lsp-rename
+    lsp-code-action-picker
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook

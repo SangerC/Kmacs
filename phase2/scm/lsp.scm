@@ -100,6 +100,20 @@
                  (put-entry uri (list version text diagnostics)
                             (or (lsp-get id "diags") '())))
        (core-view-changed)))
+    ;; Server-driven edits (commonly following executeCommand) use the exact
+    ;; same normalization and atomic changeset boundary as rename/actions.
+    ((and (jget message "id")
+          (equal? (jget message "method") "workspace/applyEdit"))
+     (let ((applied
+             (catch #t
+               (lambda ()
+                 (lsp-apply-workspace-edit id "lsp-server"
+                                           (jref message "params" "edit"))
+                 #t)
+               (lambda failure #f))))
+       (lsp-send id
+         (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
+               (cons "result" (list (cons "applied" applied)))))))
     ;; any other server->client request -> answer empty (v1: no capability behind it)
     ((and (jget message "id") (jget message "method"))
      (lsp-send id (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
@@ -458,6 +472,61 @@
              (lambda (result)
                (lsp-apply-workspace-edit id "lsp-rename" result)))
            #t))))
+
+;; --- code actions ----------------------------------------------------------
+(define (lsp-raw-diagnostics id uri)
+  (let ((record (get-entry uri (or (lsp-get id "diags") '()))))
+    (if (and (pair? record) (vector? (caddr record))) (caddr record) (vector))))
+
+(define (lsp-code-actions ft k)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (let* ((uri (lsp-uri))
+                (encoding (or (lsp-get id "encoding") "utf-16"))
+                (range (car (selection-ranges)))
+                (text (core-buffer-text))
+                (start (lsp-position-of-byte text (car range) encoding))
+                (end (lsp-position-of-byte text (cadr range) encoding)))
+           (lsp-request id "textDocument/codeAction"
+             (list (cons "textDocument" (list (cons "uri" uri)))
+                   (cons "range"
+                     (list (cons "start" (lsp-position-json start))
+                           (cons "end" (lsp-position-json end))))
+                   (cons "context"
+                     (list (cons "diagnostics" (lsp-raw-diagnostics id uri)))))
+             (lambda (result)
+               (k (if (vector? result)
+                      (map (lambda (action)
+                             (cons (or (jget action "title") "action") action))
+                           (vector->list result))
+                      '()))))
+           #t))))
+
+(define (lsp-run-command id command)
+  (lsp-request id "workspace/executeCommand"
+    (list (cons "command" (jget command "command"))
+          (cons "arguments" (or (jget command "arguments") (vector))))
+    (lambda result #t)))
+
+(define (lsp-apply-action ft action)
+  (let ((id (lsp-id-of ft))
+        (edit (jget action "edit"))
+        (command (jget action "command")))
+    (when (and id edit) (lsp-apply-workspace-edit id "code-action" edit))
+    (when (and id command)
+      (lsp-run-command id (if (string? command) action command)))
+    #t))
+
+(define (lsp-code-action-picker ft)
+  (let ((client (or (core-current-client) "batch")))
+    (lsp-code-actions ft
+      (lambda (actions)
+        (open-picker-for
+          client
+          (map (lambda (entry)
+                 (let ((action (cdr entry)))
+                   (list (car entry) (lambda () (lsp-apply-action ft action)))))
+               actions))))))
 
 ;; Present references in the stock picker.  The response callback runs outside
 ;; a client evaluation, so both picker ownership and jump destination use the

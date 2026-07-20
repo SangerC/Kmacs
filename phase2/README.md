@@ -322,7 +322,7 @@ policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
 also reach the existing picker: the request captures its client before the
 asynchronous response, labeled locations are installed for that identity, and
 choosing one reuses the same steering path as definition. Still to come:
-Code-action policy remains. Diagnostics stay anchored before a
+Diagnostics stay anchored before a
 server refresh: their published version and synchronized text define the old
 coordinate space, then the exact buffer change stream forward-maps each marker
 with the same rules used by proposal overlays. Multi-root
@@ -387,6 +387,15 @@ asserts identical `changeset-N` history identities. A delayed second response
 races a local edit in only one target; its stale part rejects the whole rename,
 leaving the otherwise-valid file untouched while the async failure is
 contained.
+
+Code actions complete the WorkspaceEdit path. `lsp-code-actions` sends the
+current selection range and raw stored diagnostics; `lsp-code-action-picker`
+captures the requester and presents titles through the stock picker. Choosing
+an embedded `edit` applies author `code-action` through the atomic changeset;
+choosing a `command` sends `workspace/executeCommand`. A server-initiated
+`workspace/applyEdit` request is normalized through the same boundary as author
+`lsp-server` and answered with `{applied: true|false}`. The fake server verifies
+both the direct-edit and command-push routes end to end.
 
 ### Cross-client steering
 

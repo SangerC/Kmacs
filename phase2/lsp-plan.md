@@ -270,8 +270,12 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     base versions. `lsp-rename` applies the normalized entries as author
     `lsp-rename`; the test covers a successful two-file shared changeset and a
     one-stale-part race that leaves the valid file untouched.
-16. Port code-action query/picker/apply policy onto the same WorkspaceEdit and
-    changeset path, including server-driven `workspace/applyEdit`.
+16. ~~Code actions + server-driven applyEdit~~ **DONE.** Queries carry the
+    current selection range and stored diagnostics, results open in the
+    captured client's stock picker, embedded edits land as `code-action`, and
+    commands use `workspace/executeCommand`. Incoming `workspace/applyEdit`
+    requests reuse WorkspaceEdit normalization and the changeset boundary as
+    `lsp-server`, with an `{applied}` response. The fake peer drives both paths.
 
 ## Testing strategy
 
@@ -290,5 +294,5 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 - Crash-atomic changesets involving journal-enabled buffers — needs WAL
   prepare/group-commit records; the current primitive rejects them.
 - Nonblocking stdin write queue (v1 blocking write is fine at LSP frame sizes).
-- Server→client requests beyond `workspace/applyEdit` are answered empty, as in
-  Phase 1.
+- Server→client requests beyond implemented `workspace/applyEdit` are answered
+  empty, as in Phase 1.

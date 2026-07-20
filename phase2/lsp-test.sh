@@ -243,6 +243,25 @@ poll('(if (member "lsp frame handler error" (messages)) "contained" "waiting")',
 assert evaluate(f'(begin (switch-buffer "{rename_a}") (core-buffer-text))') == '"renamed alpha\n"'
 assert evaluate(f'(begin (switch-buffer "{rename_b}") (core-buffer-text))') == '"!renamed beta\n"'
 
+# Code actions use the same client-owned picker. The first carries an embedded
+# WorkspaceEdit and lands as author code-action through a changeset.
+evaluate(f'(begin (switch-buffer "{rename_a}") (lsp-code-action-picker "txt"))')
+poll('(picker-items)', '("Fix name" "Server command")')
+evaluate('(handle-key "\\r")')
+poll('(core-buffer-text)', '"fixed alpha\n"')
+assert evaluate('(cadr (car (reverse (core-transactions))))') == '"code-action"'
+
+# The command-only action triggers workspace/executeCommand; the fake server
+# pushes workspace/applyEdit, which is acknowledged and applied as lsp-server.
+evaluate(f'(begin (switch-buffer "{rename_b}") (lsp-sync "txt") '
+         f'       (switch-buffer "{rename_a}") (lsp-code-action-picker "txt"))')
+poll('(picker-items)', '("Fix name" "Server command")')
+evaluate('(picker-move 1)')
+evaluate('(handle-key "\\r")')
+poll(f'(begin (switch-buffer "{rename_b}") (core-buffer-text))',
+     '"server-!renamed beta\n"')
+assert evaluate('(cadr (car (reverse (core-transactions))))') == '"lsp-server"'
+
 # Polite shutdown terminates the server process.
 assert evaluate('(lsp-stop "txt")') == "#t"
 evaluate('(core-stop)')

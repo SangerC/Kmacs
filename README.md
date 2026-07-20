@@ -83,6 +83,9 @@ commit records.
 LSP rename now consumes that boundary: Scheme normalizes either WorkspaceEdit
 encoding and lands multi-file results as one `lsp-rename` changeset. A tested
 edit-before-response race makes one stale target reject every part.
+Code actions share the route: picker-selected edits become `code-action`
+changesets, commands use `workspace/executeCommand`, and pushed
+`workspace/applyEdit` requests become acknowledged `lsp-server` changesets.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

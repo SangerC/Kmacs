@@ -133,6 +133,28 @@ def main():
                        "edits": [{"range": {"start": {"line": 0, "character": 0},
                                              "end": {"line": 0, "character": 4}},
                                   "newText": new_name}]}]}})
+        elif method == "textDocument/codeAction":
+            uri = message["params"]["textDocument"]["uri"]
+            other = uri.replace("rename-a.txt", "rename-b.txt")
+            send({"jsonrpc": "2.0", "id": message["id"], "result": [
+                {"title": "Fix name", "kind": "quickfix",
+                 "edit": {"documentChanges": [
+                     {"textDocument": {"uri": uri, "version": versions[uri]},
+                      "edits": [{"range": {"start": {"line": 0, "character": 0},
+                                            "end": {"line": 0, "character": 7}},
+                                 "newText": "fixed"}]}]}},
+                {"title": "Server command", "kind": "refactor",
+                 "command": {"title": "server", "command": "fake.apply",
+                             "arguments": [other]}}]})
+        elif method == "workspace/executeCommand":
+            target = message["params"]["arguments"][0]
+            send({"jsonrpc": "2.0", "id": 9001, "method": "workspace/applyEdit",
+                  "params": {"edit": {"documentChanges": [
+                      {"textDocument": {"uri": target, "version": versions[target]},
+                       "edits": [{"range": {"start": {"line": 0, "character": 0},
+                                             "end": {"line": 0, "character": 0}},
+                                  "newText": "server-"}]}]}}})
+            send({"jsonrpc": "2.0", "id": message["id"], "result": None})
         elif method == "workspace/symbol":
             prefix = f"{TAG}_" if TAG else ""
             send({"jsonrpc": "2.0", "id": message["id"], "result": [
