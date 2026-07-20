@@ -601,6 +601,21 @@ assert_eq "readonly may read git but neither open its buffer nor run shell" \
                      (lambda error "denied")))')"
 rm -rf "$git_repo" "$git_reset_repo"
 
+# JSON reader/writer (scm/json.scm): object=alist, array=vector, null='null.
+# These name the awkward cases a real LSP byte stream hits.
+assert_eq "json parses nested objects and arrays" '2' \
+    "$(run x '(vector-ref (cdr (assoc "b" (cdr (assoc "a" (json-parse "{\"a\":{\"b\":[1,2,3]}}"))))) 1)')"
+assert_eq "json decodes a unicode escape to UTF-8 bytes" '2' \
+    "$(run x '(string-length (json-parse "\"\\u00e9\""))')"
+assert_eq "json combines a surrogate pair into one codepoint" '4' \
+    "$(run x '(string-length (json-parse "\"\\uD83D\\uDE00\""))')"
+assert_eq "json round-trips objects, arrays, literals, and escapes" \
+    '"{\"a\":1,\"b\":[true,false,null],\"s\":\"x\\ny\"}"' \
+    "$(run x '(json-serialize (json-parse "{\"a\":1,\"b\":[true,false,null],\"s\":\"x\\ny\"}"))')"
+assert_eq "json distinguishes empty object from empty array both ways" \
+    '("{}" "[]" () #())' \
+    "$(run x '(list (json-serialize (quote ())) (json-serialize (vector)) (json-parse "{}") (json-parse "[]"))')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

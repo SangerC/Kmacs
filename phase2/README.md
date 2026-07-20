@@ -91,6 +91,8 @@ The rewrite has begun above the transaction boundary. `kmacs.scm` is a small,
 relocatable bootstrap for modules in `scm/`:
 
 - `runtime.scm` contains pure data helpers;
+- `json.scm` is a Scheme JSON reader/writer (object=alist, array=vector,
+  null=`'null`) for protocol payloads, keeping the wire format out of the core;
 - `editor.scm` owns the live command registry, late-bound dispatch, hooks,
   validated options, multi-value registers, modes, and keymaps;
 - `editing.scm` owns selections, multicursor transforms, yank/delete/paste,

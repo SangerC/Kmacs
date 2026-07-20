@@ -5,6 +5,7 @@
   (load (string-append *kmacs-runtime* "/scm/" name ".scm")))
 
 (kmacs-load "runtime")
+(kmacs-load "json")
 (kmacs-load "editor")
 (kmacs-load "editing")
 (kmacs-load "activity")

@@ -80,11 +80,12 @@ These are new `scm/` modules, built over the raw transport. None needs core work
    JSON payload string per message. Retains a partial tail across chunks. This
    is the direct analogue of `dispatch-job-lines` in `jobs.scm`.
 
-2. **JSON** (`scm/json.scm`): parse (payload string → scheme data) and serialize
-   (scheme data → string). Shape convention to keep from Phase 1: objects =
-   alists of `("key" . value)`, arrays = vectors, null = `'null`. See "JSON"
-   for the build-vs-native decision — **recommendation: build it in Scheme**,
-   revisit only if profiling says otherwise.
+2. **JSON** (`scm/json.scm`): **DONE (step 2).** `json-parse` and
+   `json-serialize`, objects = alists of `("key" . value)`, arrays = vectors,
+   null = `'null`. `\uXXXX` escapes (including surrogate pairs) decode to UTF-8
+   bytes; empty object is `'()`, empty array is `#()`. `test.sh` covers nested
+   parsing, unicode/surrogate escapes, round-trip, and the empty-object/array
+   distinction.
 
 3. **Coordinates** (`scm/lsp-position.scm`): translate between LSP `(line,
    character)` and Phase-2 flat byte offsets, honoring the negotiated encoding
@@ -182,7 +183,7 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 1. ~~Native: bidirectional transport (spawn-3-fd, `core-job-write`,
    `core-job-kill`) + a raw echo test (spawn `cat`, write, read it back).~~
    **DONE** — `spawn-process`/`job-write`/`job-kill`, `async-test.sh` echo case.
-2. `scm/json.scm` + tests (round-trip, awkward inputs).
+2. ~~`scm/json.scm` + tests (round-trip, awkward inputs).~~ **DONE.**
 3. `scm/lsp-frame.scm` (Content-Length framing over chunks) + test.
 4. `scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.
 5. `scm/lsp.scm` handshake + `didOpen` + **full-text** `didChange` + diagnostics
