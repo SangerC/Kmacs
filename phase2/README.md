@@ -225,10 +225,13 @@ attempt cannot spawn a filesystem side effect. A persistent watcher then sees
 two process-authored versions arrive in an output buffer and verifies both the
 final text and exact incremental deltas.
 
-This is a local transport bootstrap, not the final remote protocol. Capability
-confinement is present, but OS peer authentication and encrypted remote
-transport are not. The typed tool-schema projection proven in Phase 1 sits
-above this framing next.
+This is a local transport bootstrap, not the final remote protocol. The Unix
+socket is forced to owner-only mode `0600`, and every accepted connection must
+present OS peer credentials whose user ID matches the server's effective user
+ID before it may send a claimed client identity. The capability map then binds
+that identity to its confined profile. Encrypted and authenticated remote
+transport remains separate work. The typed tool-schema projection proven in
+Phase 1 sits above this framing next.
 
 #### Bidirectional transport
 

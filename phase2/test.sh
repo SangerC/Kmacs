@@ -853,6 +853,13 @@ if [ ! -S "$session_socket" ]; then
     sed -n '1,80p' "$session_log" >&2
     exit 1
 fi
+test "$(python3 - "$session_socket" <<'PY'
+import os
+import stat
+import sys
+print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))
+PY
+)" = "0o600"
 
 assert_eq "session client helper binds an explicit identity" '"helper"' \
     "$(./kmacs-client.py --client helper "$session_socket" '(core-current-client)')"

@@ -62,6 +62,8 @@ Scheme-owned job state, hooks, and line-stream continuations, with process
 creation kept trusted-only and callback failures contained. A Scheme
 `spawn-buffer-job` policy turns streams into ordinary append-only buffers whose
 process-authored transactions wake viewers and feed the same change history.
+The local Unix socket is owner-only and rejects peers whose OS user ID differs
+from the server before applying the configured client-identity capability map.
 The first Phase 2 LSP slice is live over a bidirectional subprocess: Scheme owns
 Content-Length framing, JSON, position encoding, handshake and incremental sync,
 diagnostics, definition, references, hover, and references picker presentation;

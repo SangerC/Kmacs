@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -2712,12 +2714,34 @@ static int create_listener(const char *socket_path)
     struct sockaddr_un address = {.sun_family = AF_UNIX};
     strcpy(address.sun_path, socket_path);
     unlink(socket_path);
-    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) < 0 || listen(fd, 16) < 0) {
-        perror("kmacs-core: bind/listen");
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        perror("kmacs-core: bind");
         close(fd);
         return -1;
     }
+    if (chmod(socket_path, S_IRUSR | S_IWUSR) < 0 || listen(fd, 16) < 0) {
+        perror("kmacs-core: chmod/listen");
+        close(fd);
+        unlink(socket_path);
+        return -1;
+    }
     return fd;
+}
+
+static bool peer_is_session_owner(int fd)
+{
+#if defined(__linux__)
+    struct ucred credentials;
+    socklen_t length = sizeof(credentials);
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0 &&
+           length == sizeof(credentials) && credentials.uid == geteuid();
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    uid_t uid;
+    gid_t gid;
+    return getpeereid(fd, &uid, &gid) == 0 && uid == geteuid();
+#else
+#error "kmacs-core needs Unix peer credential support on this platform"
+#endif
 }
 
 static void read_job_output(AsyncJob *job, s7_scheme *sc)
@@ -2875,6 +2899,10 @@ static int run_server(const char *image, const char *initial_text, const char *s
         if (descriptors[0].revents & POLLIN) {
             int client_fd = accept(listener, NULL, NULL);
             if (client_fd >= 0) {
+                if (!peer_is_session_owner(client_fd)) {
+                    close(client_fd);
+                    continue;
+                }
                 size_t slot = 0;
                 while (slot < MAX_CLIENTS && clients[slot].fd >= 0)
                     ++slot;
