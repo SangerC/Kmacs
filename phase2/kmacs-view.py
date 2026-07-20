@@ -68,27 +68,41 @@ def send_key(session, key):
     session.evaluate(f"(handle-key {scheme_string(key)})")
 
 
+def styled_source(encoded, start, end, ranges):
+    pieces = []
+    cursor = start
+    for selection_start, selection_end in ranges:
+        selection_start = max(selection_start, start)
+        selection_end = min(selection_end, end)
+        if selection_start >= selection_end or selection_start < cursor:
+            continue
+        pieces.append(encoded[cursor:selection_start].decode(errors="replace"))
+        selected = encoded[selection_start:selection_end].decode(errors="replace")
+        pieces.append("\x1b[7m" + selected.replace(
+            "\n", "\x1b[0m\n\x1b[7m") + "\x1b[0m")
+        cursor = selection_end
+    pieces.append(encoded[cursor:end].decode(errors="replace"))
+    return "".join(pieces)
+
+
 def styled_rows(model):
     encoded = model["text"].encode()
     ranges = sorted((min(a, b), max(a, b)) for a, b in model["selections"] if a != b)
-    rows = []
-    offset = 0
-    for line in encoded.split(b"\n"):
-        end_offset = offset + len(line)
-        pieces = []
-        cursor = offset
-        for start, end in ranges:
-            start = max(start, offset)
-            end = min(end, end_offset)
-            if start >= end or start < cursor:
-                continue
-            pieces.append(encoded[cursor:start].decode(errors="replace"))
-            pieces.append("\x1b[7m" + encoded[start:end].decode(errors="replace") + "\x1b[0m")
-            cursor = end
-        pieces.append(encoded[cursor:end_offset].decode(errors="replace"))
-        rows.append("".join(pieces))
-        offset = end_offset + 1
-    return rows
+    overlays = sorted(model.get("proposals", []),
+                      key=lambda item: (item["start"], item["end"], item["name"]))
+    pieces = []
+    cursor = 0
+    for overlay in overlays:
+        start, end = overlay["start"], overlay["end"]
+        if not (0 <= start <= end <= len(encoded)) or start < cursor:
+            continue
+        pieces.append(styled_source(encoded, cursor, start, ranges))
+        style = "\x1b[2;31m" if overlay.get("conflict") else "\x1b[2;36m"
+        pieces.append(style + overlay["text"].replace(
+            "\n", "\x1b[0m\n" + style) + "\x1b[0m")
+        cursor = end
+    pieces.append(styled_source(encoded, cursor, len(encoded), ranges))
+    return "".join(pieces).split("\n")
 
 
 def screen_rows(model):

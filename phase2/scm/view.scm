@@ -13,6 +13,15 @@
     "\"latest\":" (if (cadddr activity)
                          (number->string (cadddr activity)) "null") "}"))
 
+(define (proposal-overlay-json overlay)
+  (string-append
+    "{\"name\":\"" (json-escape (car overlay)) "\","
+    "\"author\":\"" (json-escape (cadr overlay)) "\","
+    "\"start\":" (number->string (caddr overlay)) ","
+    "\"end\":" (number->string (cadddr overlay)) ","
+    "\"text\":\"" (json-escape (list-ref overlay 4)) "\","
+    "\"conflict\":" (if (list-ref overlay 5) "true" "false") "}"))
+
 (define (render-view)
   (string-append
     "{\"text\":\"" (json-escape (core-buffer-text)) "\","
@@ -25,6 +34,7 @@
     "\"client\":\"" (json-escape (or (core-current-client) "")) "\","
     "\"profile\":\"" (json-escape (or (core-current-profile) "")) "\","
     "\"selections\":[" (join (map selection-json (selections)) ",") "],"
+    "\"proposals\":[" (join (map proposal-overlay-json (proposal-overlays)) ",") "],"
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
     (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))

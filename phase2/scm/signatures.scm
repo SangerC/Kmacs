@@ -211,6 +211,8 @@
 (define-signature "proposal-names" "Return pending proposal branch names." 'list-of-string #f 'read)
 (define-signature "proposal" "Return source, base version, author, and edits for a proposal." 'any #f 'read
   '(name string "Proposal branch name."))
+(define-signature "proposal-overlays"
+  "Return current-buffer proposal ghosts rebased through intervening edits." 'list #f 'read)
 (define-signature "propose-edits" "Create an inert copy-on-write proposal branch." 'string #f 'read
   '(name string "Unique proposal branch name.") '(author string "Proposed edit author.")
   '(edits list "List of source-version (start end replacement) edits."))

@@ -48,11 +48,13 @@ history and journal path as every other edit. Named
 buffers can also fork an immutable rope root in O(1), providing the
 copy-on-write branch mechanism for Scheme-owned proposal workflows. Readonly
 agents can create or withdraw inert branches; accepting one requires editor
-authority and conflict-aware rebasing onto its source. A thin MCP
+authority and conflict-aware rebasing onto its source. Pending proposal edits
+are projected as viewer-neutral ghost overlays and painted by the terminal
+client without entering buffer text or history. A thin MCP
 stdio adapter serves and invokes that live schema without handwritten
 editor-tool glue. A first terminal viewer sends keys
 through the same Scheme command path and paints a signed, viewer-neutral state
-model, subscribing to server-pushed version events for external edits.
+model, subscribing to server-pushed content and same-version view events.
 Subprocess output now runs through that same nonblocking event loop into
 Scheme-owned job state, hooks, and line-stream continuations, with process
 creation kept trusted-only and callback failures contained. A Scheme

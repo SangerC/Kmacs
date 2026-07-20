@@ -263,10 +263,12 @@ phase2/kmacs-view.py --client human /tmp/kmacs.sock
 
 It enters raw terminal mode, translates input into calls to the Scheme
 `handle-key`, and repaints from the signed `render-view` JSON model. Scheme owns
-the buffer text, oriented selections, mode, messages, version, identity, and
-profile shown by that model; the viewer only applies terminal styling. Selected
-byte ranges render with reverse video and a status line shows live session
-state. Ctrl-C detaches the viewer without stopping the server.
+the buffer text, oriented selections, proposal overlays, mode, messages,
+version, identity, and profile shown by that model; the viewer only applies
+terminal styling. Selected byte ranges render with reverse video, proposal
+replacements as dim cyan ghost text, conflicted ghosts as dim red insertions,
+and a status line shows live session state. Ctrl-C detaches the viewer without
+stopping the server.
 
 `--keys-json` provides a headless path through the identical key and rendering
 stack. `viewer-test.sh` uses it to enter insert mode, type `Hi`, return to
@@ -283,7 +285,9 @@ sequences only for changed rows (plus status when its state changes); the first
 frame alone clears the screen. Selection styling is clipped and reset per row,
 so independently damaged rows never inherit stale terminal attributes. The
 test exercises a middle-row edit and proves untouched content rows are absent
-from the emitted damage.
+from the emitted damage. It also proves a readonly proposal produces a pushed
+same-version frame, is present in the render model, and paints as ghost text
+while the underlying model text remains byte-identical.
 
 ## Bootstrap
 
@@ -410,6 +414,16 @@ authority and applies the original authored edits to the source through
 `core-rebase-transaction`, so disjoint intervening edits map forward while a
 true overlap rejects atomically. On conflict the proposal remains pending and
 the accepting client's original buffer view is restored.
+
+`proposal-overlays` derives virtual replacements for the requesting client's
+current source buffer. It forward-maps their byte ranges through the same
+content-bearing transaction deltas used by acceptance. If an intervening edit
+overlaps the target, the ghost becomes a conflict-marked insertion anchored at
+the changed span, keeping both the proposal and the live human text visible.
+Creating and withdrawing proposals emit same-version view notifications, so
+subscribed viewers repaint even though buffer bytes and history never change.
+The signed render model exposes name, author, mapped range, full replacement
+text, and conflict state; terminal styling remains a presentation concern.
 Scheme validates edit shapes, byte bounds, and overlap before creating the
 branch, so malformed input cannot leave an orphan buffer or move the caller.
 Accepted and rejected branches are removed from the native registry when no
@@ -418,7 +432,8 @@ buffer; if another client is inspecting a withdrawn preview, its immutable
 buffer stays valid until session teardown even though it is no longer pending.
 
 Tests prove the source is unchanged while its preview differs, accept a stale
-but disjoint proposal with its original authorship, reject without mutation,
+but disjoint proposal with its original authorship, forward-map an inert ghost,
+retain changed source text beside a conflicting ghost, reject without mutation,
 and preserve both proposal and caller view after a true conflict. The session
 test also verifies readonly tool-schema visibility for propose/reject and the
 absence and denial of acceptance.

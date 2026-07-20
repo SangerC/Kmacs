@@ -20,7 +20,7 @@ cleanup() {
     fi
     for path in "$socket_path" "$capability_map" "$server_log" \
                 "$test_tmp/editor.json" "$test_tmp/observer.json" \
-                "$test_tmp/watcher.out"; do
+                "$test_tmp/watcher.out" "$test_tmp/ghost-watcher.out"; do
         [ ! -e "$path" ] || rm "$path"
     done
     rmdir "$test_tmp" 2>/dev/null || true
@@ -28,7 +28,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 printf '%s\n' 'viewer editor' 'observer readonly' 'watcher readonly' \
-    'external editor' 'stop editor' >"$capability_map"
+    'ghost-watcher readonly' 'external editor' 'stop editor' >"$capability_map"
 bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
 server_pid=$!
@@ -91,6 +91,37 @@ assert state["client"] == "watcher"
 assert state["profile"] == "readonly"
 PY
 
+./kmacs-view.py --client ghost-watcher --watch-once "$socket_path" \
+    >"$test_tmp/ghost-watcher.out" &
+watcher_pid=$!
+attempt=0
+while ! grep -q '^READY$' "$test_tmp/ghost-watcher.out" 2>/dev/null && \
+      [ "$attempt" -lt 100 ]; do
+    sleep 0.01
+    attempt=$((attempt + 1))
+done
+grep -q '^READY$' "$test_tmp/ghost-watcher.out"
+./kmacs-client.py --client observer "$socket_path" \
+    '(propose-edits "greeting" "observer" (list (list 0 2 "HELLO")))' \
+    >/dev/null
+wait "$watcher_pid"
+watcher_pid=
+
+python3 - "$test_tmp/ghost-watcher.out" <<'PY'
+import json
+import sys
+
+lines = open(sys.argv[1]).read().splitlines()
+assert lines[0] == "READY"
+state = json.loads(lines[1])
+assert state["text"] == "Hi!"
+assert state["version"] == 3
+assert state["proposals"] == [{
+    "name": "greeting", "author": "observer", "start": 0, "end": 2,
+    "text": "HELLO", "conflict": False,
+}]
+PY
+
 python3 - ./kmacs-view.py <<'PY'
 import contextlib
 import importlib.util
@@ -101,7 +132,7 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[1])
 viewer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(viewer)
-base = {"text": "one\ntwo\nthree", "selections": [], "mode": "normal",
+base = {"text": "one\ntwo\nthree", "selections": [], "proposals": [], "mode": "normal",
         "buffer": "*scratch*", "modified": False, "version": 1,
         "client": "viewer", "profile": "editor"}
 changed = dict(base, text="one\nTWO\nthree", version=2)
@@ -113,6 +144,23 @@ assert "\x1b[2J" not in damage
 assert "\x1b[2;1H" in damage and "TWO" in damage
 assert "\x1b[1;1H" not in damage and "\x1b[3;1H" not in damage
 assert "\x1b[4;1H" in damage
+
+ghost = dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
+                              "end": 7, "text": "TWO", "conflict": False}])
+rows = viewer.styled_rows(ghost)
+assert rows[1] == "\x1b[2;36mTWO\x1b[0m"
+assert ghost["text"] == base["text"]
+
+conflict = dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
+                                 "end": 4, "text": "MINE", "conflict": True}])
+rows = viewer.styled_rows(conflict)
+assert "\x1b[2;31mMINE\x1b[0mtwo" == rows[1]
+
+multiline = dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
+                                  "end": 7, "text": "TWO\nMORE", "conflict": False}])
+rows = viewer.styled_rows(multiline)
+assert rows[1] == "\x1b[2;36mTWO\x1b[0m"
+assert rows[2].startswith("\x1b[2;36mMORE\x1b[0m")
 PY
 
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null

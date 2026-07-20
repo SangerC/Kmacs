@@ -163,6 +163,22 @@ assert_eq "conflicting acceptance keeps proposal and restores caller view" \
                (switch-buffer "*scratch*")
                (list result view pending (core-buffer-text)))))')"
 
+assert_eq "proposal ghosts rebase without changing source bytes" \
+    '((("p" "agent" 2 3 "B" #f)) "Xabc" 1)' \
+    "$(run abc \
+        '(begin
+           (propose-edits "p" "agent" (list (list 1 2 "B")))
+           (core-apply-transaction "human" 0 (list (list 0 0 "X")))
+           (list (proposal-overlays) (core-buffer-text) (core-buffer-version)))')"
+
+assert_eq "conflicting proposal ghosts preserve changed source text" \
+    '((("p" "agent" 0 0 "X" #t)) "Hbc" 1)' \
+    "$(run abc \
+        '(begin
+           (propose-edits "p" "agent" (list (list 0 1 "X")))
+           (core-apply-transaction "human" 0 (list (list 0 1 "H")))
+           (list (proposal-overlays) (core-buffer-text) (core-buffer-version)))')"
+
 assert_eq "invalid proposal input creates no branch" \
     '("rejected" "*scratch*" ("*scratch*") ())' \
     "$(run abc \
@@ -560,6 +576,7 @@ assert "open_file" not in readonly_names
 assert "reload_buffer" not in readonly_names
 assert "merge_disk_buffer" not in readonly_names
 assert "propose_edits" in readonly_names
+assert "proposal_overlays" in readonly_names
 assert "accept_proposal" not in readonly_names
 reader.sendall(frame("EVAL", '(invoke-tool "core_changes_since" (list 0))'))
 assert receive(reader) == '()'
@@ -570,6 +587,8 @@ reader.sendall(frame("EVAL", '(propose-edits "readonly-preview" "reader" '
 assert receive(reader) == '"readonly-preview"'
 reader.sendall(frame("EVAL", '(core-buffer-text)'))
 assert receive(reader) == '"abc"'
+reader.sendall(frame("EVAL", '(length (proposal-overlays))'))
+assert receive(reader) == '1'
 reader.sendall(frame("EVAL", '(accept-proposal "readonly-preview")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
