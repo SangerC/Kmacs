@@ -336,3 +336,11 @@
 (define-signature "ts-query" "Run a tree-sitter query; return (capture node-type start-byte end-byte) entries." 'list #f 'read
   '(language string "Registered grammar name.")
   '(query string "Tree-sitter S-expression query source."))
+(define-signature "ts-node-at" "Return (node-type start-byte end-byte) for the innermost named node at an offset." 'any #f 'read
+  '(language string "Registered grammar name.") '(offset integer "Byte offset."))
+(define-signature "ts-select" "Replace selections with every node captured by a tree-sitter query." 'integer #f 'edit
+  '(language string "Registered grammar name.") '(query string "Tree-sitter query source."))
+(define-signature "ts-expand" "Expand every selection to its next containing named syntax node." 'integer #f 'edit
+  '(language string "Registered grammar name."))
+(define-signature "ts-children" "Replace selections with the named children of their spanning syntax nodes." 'integer #f 'edit
+  '(language string "Registered grammar name."))

@@ -92,7 +92,9 @@ changesets, commands use `workspace/executeCommand`, and pushed
 The second large subsystem migration has started too: Phase 2 links the
 vendored tree-sitter runtime with C and Scheme grammars and exposes signed
 grammar discovery, current-snapshot parsing, and query capture byte ranges as
-the base for structural selection and highlighting.
+the base for structural selection and highlighting. Query-driven
+multi-selection, node-at, parent expansion, and named-child selection now run as
+Scheme policy over those native byte-range services.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

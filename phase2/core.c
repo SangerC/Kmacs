@@ -1753,6 +1753,114 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
     return result;
 }
 
+static TSTree *ts_parse_active(s7_scheme *sc, const char *grammar)
+{
+    TSParser *parser = ts_parser_for(grammar);
+    if (!parser) {
+        core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+        return NULL;
+    }
+    if (current->length > UINT32_MAX) {
+        core_error(sc, "buffer-too-large", "tree-sitter input exceeds 32-bit length");
+        return NULL;
+    }
+    TSTree *tree = ts_parser_parse_string(parser, NULL, snapshot_text(current),
+                                          (uint32_t)current->length);
+    if (!tree)
+        core_error(sc, "parse-error", "tree-sitter parse failed");
+    return tree;
+}
+
+static s7_pointer ts_node_record(s7_scheme *sc, TSNode node)
+{
+    if (ts_node_is_null(node))
+        return s7_f(sc);
+    return s7_list(sc, 3, s7_make_string(sc, ts_node_type(node)),
+                   s7_make_integer(sc, ts_node_start_byte(node)),
+                   s7_make_integer(sc, ts_node_end_byte(node)));
+}
+
+static bool ts_byte_range_args(s7_scheme *sc, const char *procedure, s7_pointer args,
+                               const char **grammar, uint32_t *start, uint32_t *end)
+{
+    s7_pointer name = s7_car(args), start_value = s7_cadr(args), end_value = s7_caddr(args);
+    if (!s7_is_string(name)) {
+        s7_wrong_type_arg_error(sc, procedure, 1, name, "a string");
+        return false;
+    }
+    if (!s7_is_integer(start_value) || !s7_is_integer(end_value)) {
+        core_error(sc, "invalid-range", "syntax byte offsets must be integers");
+        return false;
+    }
+    s7_int a = s7_integer(start_value), b = s7_integer(end_value);
+    if (a < 0 || b < a || (uint64_t)b > current->length || (uint64_t)b > UINT32_MAX) {
+        core_error(sc, "invalid-range", "syntax byte range is outside the buffer");
+        return false;
+    }
+    *grammar = s7_string(name);
+    *start = (uint32_t)a;
+    *end = (uint32_t)b;
+    return true;
+}
+
+static s7_pointer core_ts_node_at(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args), offset_value = s7_cadr(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-ts-node-at", 1, name, "a string");
+    if (!s7_is_integer(offset_value))
+        return s7_wrong_type_arg_error(sc, "core-ts-node-at", 2, offset_value, "an integer");
+    s7_int offset = s7_integer(offset_value);
+    if (offset < 0 || (uint64_t)offset > current->length || (uint64_t)offset > UINT32_MAX)
+        return core_error(sc, "invalid-range", "syntax byte offset is outside the buffer");
+    TSTree *tree = ts_parse_active(sc, s7_string(name));
+    if (!tree)
+        return s7_f(sc);
+    TSNode node = ts_node_named_descendant_for_byte_range(
+        ts_tree_root_node(tree), (uint32_t)offset, (uint32_t)offset);
+    s7_pointer result = ts_node_record(sc, node);
+    ts_tree_delete(tree);
+    return result;
+}
+
+static s7_pointer core_ts_expand(s7_scheme *sc, s7_pointer args)
+{
+    const char *grammar = NULL;
+    uint32_t start = 0, end = 0;
+    if (!ts_byte_range_args(sc, "core-ts-expand", args, &grammar, &start, &end))
+        return s7_f(sc);
+    TSTree *tree = ts_parse_active(sc, grammar);
+    if (!tree)
+        return s7_f(sc);
+    TSNode node = ts_node_named_descendant_for_byte_range(ts_tree_root_node(tree), start, end);
+    if (!ts_node_is_null(node) && ts_node_start_byte(node) == start &&
+        ts_node_end_byte(node) == end) {
+        do { node = ts_node_parent(node); }
+        while (!ts_node_is_null(node) && !ts_node_is_named(node));
+    }
+    s7_pointer result = ts_node_record(sc, node);
+    ts_tree_delete(tree);
+    return result;
+}
+
+static s7_pointer core_ts_children(s7_scheme *sc, s7_pointer args)
+{
+    const char *grammar = NULL;
+    uint32_t start = 0, end = 0;
+    if (!ts_byte_range_args(sc, "core-ts-children", args, &grammar, &start, &end))
+        return s7_f(sc);
+    TSTree *tree = ts_parse_active(sc, grammar);
+    if (!tree)
+        return s7_f(sc);
+    TSNode node = ts_node_named_descendant_for_byte_range(ts_tree_root_node(tree), start, end);
+    s7_pointer result = s7_nil(sc);
+    uint32_t count = ts_node_named_child_count(node);
+    for (uint32_t i = count; i > 0; --i)
+        result = s7_cons(sc, ts_node_record(sc, ts_node_named_child(node, i - 1)), result);
+    ts_tree_delete(tree);
+    return result;
+}
+
 static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,
                        bool done, int status)
 {
@@ -2054,6 +2162,12 @@ static void define_primitives(s7_scheme *sc)
                        "Parse the current buffer and return its root node type.");
     s7_define_function(sc, "core-ts-query", core_ts_query, 2, 0, false,
                        "Run a tree-sitter query and return capture/type/byte ranges.");
+    s7_define_function(sc, "core-ts-node-at", core_ts_node_at, 2, 0, false,
+                       "Return the innermost named node at a byte offset.");
+    s7_define_function(sc, "core-ts-expand", core_ts_expand, 3, 0, false,
+                       "Return the next named node containing a byte range.");
+    s7_define_function(sc, "core-ts-children", core_ts_children, 3, 0, false,
+                       "Return named children of the node spanning a byte range.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
                        "Spawn a shell job whose output is delivered on the server event loop.");
     s7_define_function(sc, "core-spawn-process", core_spawn_process, 1, 0, false,

@@ -629,6 +629,27 @@ assert_eq "tree-sitter query errors are contained" '"query-error"' \
     "$(run x '(catch #t (lambda () (ts-query "c" "(not_a_c_node) @x") "accepted")
                     (lambda failure "query-error"))')"
 
+assert_eq "tree-sitter query drives structural multi-selection" \
+    '(2 ((4 5) (11 12)))' \
+    "$(run 'int a; int b;' \
+        '(list (ts-select "c" "(identifier) @id") (selections))')"
+
+assert_eq "tree-sitter node-at returns the innermost named byte range" \
+    '("identifier" 4 8)' \
+    "$(run 'int main(void) { return 0; }' '(ts-node-at "c" 5)')"
+
+assert_eq "tree-sitter expand climbs from an exact node to its named parent" \
+    '(1 ((4 14)))' \
+    "$(run 'int main(void) { return 0; }' \
+        '(begin (set-selections (list (list 4 8)))
+                (list (ts-expand "c") (selections)))')"
+
+assert_eq "tree-sitter children split a function into named parts" \
+    '(3 ((0 3) (4 14) (15 28)))' \
+    "$(run 'int main(void) { return 0; }' \
+        '(begin (set-selections (list (list 0 28)))
+                (list (ts-children "c") (selections)))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The
