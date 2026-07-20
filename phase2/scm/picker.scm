@@ -17,8 +17,14 @@
         (else (error 'wrong-type-arg "picker item must be (label thunk)"))))
 
 (define (open-picker items)
+  (open-picker-for (picker-owner) items))
+
+;; Async policy (notably LSP responses) runs from the job-output hook without a
+;; current request identity.  Capture the client when the request is made and
+;; use this explicit form when the response arrives.
+(define (open-picker-for client items)
   (let ((normalized (map normalize-picker-item items)))
-    (set! *pickers* (put-entry (picker-owner) (cons normalized 0) *pickers*))
+    (set! *pickers* (put-entry client (cons normalized 0) *pickers*))
     (set-mode "picker")
     (core-view-changed)
     (length normalized)))

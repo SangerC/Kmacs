@@ -68,6 +68,12 @@ def main():
         elif method == "textDocument/hover":
             send({"jsonrpc": "2.0", "id": message["id"],
                   "result": {"contents": "hovered"}})
+        elif method == "workspace/symbol":
+            send({"jsonrpc": "2.0", "id": message["id"], "result": [
+                {"name": "hello_symbol", "kind": 12,
+                 "location": location(open_uri, 0, 2)},
+                {"name": "line_symbol", "kind": 12,
+                 "location": location(open_uri, 1, 0)}]})
         elif method == "shutdown":
             send({"jsonrpc": "2.0", "id": message["id"], "result": None})
         elif method == "exit":

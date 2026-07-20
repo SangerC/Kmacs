@@ -102,6 +102,19 @@ evaluate('(begin (set-register "hover" (list)) '
          '  (lsp-hover "txt" (lambda (text) (set-register "hover" (list (or text "none"))))))')
 poll('(register "hover")', '("hovered")')
 
+# The user-facing hover surface posts into the ordinary message stream, causing
+# a viewer event through the same Scheme policy path as other editor messages.
+evaluate('(clear-messages)')
+evaluate('(lsp-hover-message "txt")')
+poll('(messages)', '("hovered")')
+
+# Published diagnostics are also actionable through the stock picker.  The
+# label carries severity and coordinates; choosing it jumps to the diagnostic.
+evaluate('(lsp-diagnostic-picker "txt")')
+poll('(picker-items)', '("error 1:1  boom")')
+evaluate('(handle-key "\\r")')
+poll('(list (picker-open?) (selections))', '(#f ((0 0)))')
+
 # References: list of (path line character); check count and first coordinates.
 evaluate('(begin (set-register "refs" (list)) '
          '  (lsp-references "txt" '
@@ -110,6 +123,28 @@ evaluate('(begin (set-register "refs" (list)) '
          '            (number->string (cadr (car locs))) '
          '            (number->string (caddr (car locs))))))))')
 poll('(register "refs")', '("2" "1" "0")')
+
+# The user-facing references command captures this client, then opens its stock
+# picker when the asynchronous response arrives.  Choosing the first entry
+# reuses lsp-goto and lands at line 1, column 0 (byte 6 in "hello\n").
+evaluate('(lsp-reference-picker "txt")')
+poll('(picker-items)', f'("{source_file}:2:1" "{source_file}:1:3")')
+evaluate('(handle-key "\\r")')
+poll('(list (picker-open?) (selections))', '(#f ((6 6)))')
+
+# Workspace symbols use the same async, client-owned picker path.  The raw API
+# preserves Phase 1's (name path line character) representation; the high-level
+# command labels both results and choosing one jumps through lsp-goto.
+evaluate('(begin (set-register "symbols" (list)) '
+         '  (lsp-workspace-symbols "txt" "hello" '
+         '    (lambda (symbols) (set-register "symbols" '
+         '      (list (car (car symbols)) (number->string (length symbols)))))))')
+poll('(register "symbols")', '("hello_symbol" "2")')
+evaluate('(lsp-symbol-picker "txt" "hello")')
+poll('(picker-items)',
+     f'("hello_symbol  {source_file}:1:3" "line_symbol  {source_file}:2:1")')
+evaluate('(handle-key "\\r")')
+poll('(list (picker-open?) (selections))', '(#f ((2 2)))')
 
 # Definition steers THIS live client to the target: the async callback names
 # the captured identity, opens the file, and seeds the cursor at (0,2) = byte 2.

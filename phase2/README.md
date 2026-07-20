@@ -80,10 +80,12 @@ it there.
    persistent subprocess with `Content-Length` JSON-RPC framing and request
    correlation) and tree-sitter (native grammar linking with an incremental
    parse handle). The pure-Scheme and small-primitive extensions are now across.
-   The LSP migration is scoped in [`lsp-plan.md`](lsp-plan.md): its one hard
-   native gap is a bidirectional subprocess transport (today's jobs are
-   stdout-only with no stdin), while framing, JSON, coordinates, and the
-   protocol state machine are all Scheme policy.
+   The first LSP migration slice is now complete: protocol-neutral
+   bidirectional subprocess transport supports Scheme-owned framing, JSON,
+   coordinates, lifecycle, full-text sync, diagnostics, navigation, hover, and
+   references and workspace-symbol picker presentation.
+   [`lsp-plan.md`](lsp-plan.md) records the v2 work deliberately deferred behind
+   larger editor mechanisms.
 
 ## Scheme editor image
 
@@ -312,10 +314,18 @@ finds the current buffer's diagnostics across every live server,
 `render-view` carries them as a `diagnostics` array, and `kmacs-view.py` shows a
 count in the status line with a colored row per diagnostic below — the same
 policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
-`lsp-test.sh` asserts the published diagnostic reaches the model. Still to come:
+`lsp-test.sh` asserts the published diagnostic reaches the model. References
+also reach the existing picker: the request captures its client before the
+asynchronous response, labeled locations are installed for that identity, and
+choosing one reuses the same steering path as definition. Still to come:
 forward-mapping diagnostics through edits (today they refresh on the next
-`didChange`), workspace symbols, incremental sync, the references→picker visual,
-and workspace edits.
+`didChange`), incremental sync, multi-root workspace-symbol fan-out, and
+workspace edits. Single-server `workspace/symbol` search is present: results
+normalize to `(name path line character)` and open as client-owned picker jumps.
+Hover has a direct presentation surface too: `lsp-hover-message` posts its
+asynchronous result through the ordinary viewer-visible message stream.
+`lsp-diagnostic-picker` turns the current buffer's published diagnostics into
+severity-labeled jump actions without inventing another menu implementation.
 
 ### Cross-client steering
 

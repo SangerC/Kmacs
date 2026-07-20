@@ -1,7 +1,14 @@
 # Phase 2 LSP migration — scoping notes
 
-Status: **not started.** This is a plan, not code. It scopes migrating Phase 1's
-LSP client (`kakoune/scm/lsp.scm`, ~860 lines) into the Phase 2 thin-core model.
+Status: **v1 implemented.** Steps 1–8 below now provide transport, JSON,
+framing, coordinate conversion, lifecycle and full-text sync, diagnostics,
+definition/hover/references, references picker presentation, and viewer-painted
+diagnostics. Workspace-symbol search and picker jumps are also present for the
+current single server per filetype; hover posts through the normal message
+stream and diagnostics can be opened as navigable picker entries. This document
+records the deliberately
+deferred v2 work from
+Phase 1's LSP client (`kakoune/scm/lsp.scm`, ~860 lines).
 Read `README.md` first for the architecture and the migration rule ("extend the
 native boundary only when a measured constraint demands it").
 
@@ -17,8 +24,8 @@ Phase-1 `lsp.scm` sits on these native FFI calls. Mapping each to Phase 2:
 
 | Phase-1 primitive | Purpose | Phase-2 status |
 | --- | --- | --- |
-| `kak-lsp-spawn` / `kak-lsp-send` / `kak-lsp-on-message` / `kak-lsp-kill` | coprocess transport: spawn, framed write, framed read → callback, kill | **GAP — native.** See "Native gap" below. |
-| JSON ⇄ scheme (inside `send`/`on-message`) | encode requests, decode responses | **GAP — decision.** No JSON in the image today (only hand-rolled JSON *output* in `view.scm`). See "JSON". |
+| `kak-lsp-spawn` / `kak-lsp-send` / `kak-lsp-on-message` / `kak-lsp-kill` | coprocess transport: spawn, framed write, framed read → callback, kill | **Have:** protocol-neutral bidirectional jobs plus Scheme framing. |
+| JSON ⇄ scheme (inside `send`/`on-message`) | encode requests, decode responses | **Have:** pure-Scheme parser and serializer. |
 | `kak-track-edits` / `kak-edits-since` | edit ring for incremental `didChange` | **Have** `core-changes-since` (content-bearing stream), but flat byte coords, not (line,col). See "Coordinates". |
 | `kak-utf16-column` / `kak-byte-column` | byte ↔ utf-16 column conversion | **Derivable in Scheme** from `core-buffer-codepoints` (gives codepoint + byte span per char); a codepoint > 0xFFFF is two utf-16 units. No native helper needed. |
 | `kak-read-file` | read a file's text for workspace-edit column conversion | **Have** `open-file` / `core-buffer-open`. |
@@ -26,7 +33,7 @@ Phase-1 `lsp.scm` sits on these native FFI calls. Mapping each to Phase 2:
 | `kak-show-location` | jump a client to a file:line (definition) | **Have** `steer-to` / `core-steer-client` (byte-offset cursor). |
 | `kak-picker` | references / symbols / code actions menu | **Have** `open-picker`. |
 | `kak-buffer-name/text/version`, `kak-selection-ranges` | buffer + cursor reads | **Have** `core-buffer-name/text/version`, `selections`/`selection-ranges`. |
-| Kakoune highlighters (`range-specs`), completion option, `info` boxes | diagnostics paint, completion menu, hover box | **GAP — presentation.** Phase-2 renders through `render-view`; no completion UI exists. See "Presentation gap". |
+| Kakoune highlighters (`range-specs`), completion option, `info` boxes | diagnostics paint, completion menu, hover box | **Partial:** diagnostics paint through `render-view`; completion remains a separate milestone. See "Presentation gap". |
 
 ## Native gap (the only hard core work): bidirectional framed transport
 
@@ -101,15 +108,16 @@ These are new `scm/` modules, built over the raw transport. None needs core work
    `test.sh` covers line/column mapping, round-trips, the astral utf-16-vs-utf-8
    difference, and column clamping past the line end.
 
-4. **Protocol** (`scm/lsp.scm`): **step 5 DONE (lifecycle + diagnostics).**
+4. **Protocol** (`scm/lsp.scm`): **v1 DONE (steps 5–8).**
    Per-connection state is an alist in `*lsp-state*`; `next-id`, a
    pending-continuation map, the `initialize`/`initialized` handshake with
    positionEncoding negotiation, `didOpen`, full-text `didChange`, and a per-uri
    diagnostics store are implemented and tested against a fake server. The async
    wiring is `job-output` chunk → `lsp-frame` → `lsp-receive` (JSON parse) →
-   `lsp-on-message`. **Still to port (steps 6+):** definition, references,
-   hover, completion, workspace symbols, rename, code actions, and the
-   multi-instance fan-out (§6.4).
+   `lsp-on-message`. Definition, references, hover, captured-client jumps, and
+   references picker presentation, and workspace-symbol search/presentation are
+   implemented. Deferred to v2: completion, rename/code actions, incremental
+   sync, and multi-instance fan-out for workspace symbols (§6.4).
 
 5. **Presentation** (in `scm/lsp.scm` + `view.scm`): see next section.
 
@@ -120,8 +128,8 @@ Phase 1 delegated all display to Kakoune. Phase 2 must render it:
 - **Diagnostics.** Store per uri (ports directly). Surface by: (a) a
   `render-view` field carrying the current buffer's diagnostic ranges + severity
   (the viewer paints them — same pattern as `proposals` and `picker`) — **DONE
-  (step 7)**, and (b) a `:lsp-diagnostics` command writing a scratch buffer (like
-  `git-status`) — still to do. Ranges should **forward-map through edits** so
+  (step 7)**, plus a navigable `lsp-diagnostic-picker` over the same stored
+  results. Ranges should **forward-map through edits** so
   lagging diagnostics stay glued to their text while the human types — Phase 2
   already does this for proposal overlays via the change stream; reuse that
   machinery. **Not yet done** — step 7 renders diagnostics at their published
@@ -129,7 +137,8 @@ Phase 1 delegated all display to Kakoune. Phase 2 must render it:
 - **Definition** → `steer-to` (already have jump).
 - **References / workspace symbols / code actions** → `open-picker` (already
   have the menu; selecting a location steers there).
-- **Hover** → `message`, or a transient scratch buffer for multi-line.
+- **Hover** → `message` — **DONE:** `lsp-hover-message` posts the asynchronous
+  result through the standard viewer-visible message stream.
 - **Completion** → **there is no completion UI in Phase 2 at all.** Phase 1 rode
   Kakoune's insert-completion menu (filtering, ranking, timestamp validation).
   Building that is a feature in its own right, arguably bigger than the rest of
@@ -217,7 +226,20 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    next `didChange`/`publishDiagnostics`; the proposal-overlay change-stream
    machinery is the intended reuse, but the (line,char)↔byte replay is non-trivial
    and not yet done).
-8. v2: mutating features (rename/code-action) once cross-buffer atomic apply
+8. ~~References picker presentation~~ **DONE.** `lsp-reference-picker` captures
+   the requesting identity, turns asynchronous locations into labeled stock
+   picker actions, and each choice reuses `lsp-goto`. `lsp-test.sh` proves the
+   correct client's picker opens and choosing a result steers its cursor.
+9. ~~Workspace symbols~~ **DONE for the v1 single-server model.**
+   `lsp-workspace-symbols` normalizes both protocol symbol shapes to Phase 1's
+   `(name path line character)` representation; `lsp-symbol-picker` turns them
+   into captured-client jump actions. Multi-root scatter/gather remains paired
+   with the deferred multi-instance server model.
+10. ~~Hover and diagnostic actions~~ **DONE.** `lsp-hover-message` presents
+    hover through the ordinary render-model message stream;
+    `lsp-diagnostic-picker` labels stored diagnostics by severity and coordinate
+    and turns each into a captured-client jump.
+11. v2: mutating features (rename/code-action) once cross-buffer atomic apply
    exists; incremental sync; completion menu (its own milestone).
 
 ## Testing strategy

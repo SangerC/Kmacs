@@ -5,8 +5,9 @@
 ;;; is all Scheme policy over the byte transport, so the core stays
 ;;; language-agnostic. Scope (v1): one server per filetype; full-text sync;
 ;;; diagnostics stored per uri and read on demand; server->client requests
-;;; answered empty. Definitions, hover, references, incremental sync, and
-;;; workspace edits are later layers (see lsp-plan.md).
+;;; answered empty. Definition, hover, references, and workspace symbols
+;;; (including picker presentation) are present; multi-instance fan-out,
+;;; incremental sync, and workspace edits are later layers (see lsp-plan.md).
 ;;;
 ;;; JSON shape reminder (json.scm): objects are alists of ("key" . value),
 ;;; arrays are vectors, null is 'null.
@@ -237,6 +238,69 @@
                          (and (> (string-length text) 0) text))))))
            #t))))
 
+;; High-level hover presentation.  The raw callback form remains useful to
+;; extensions and agents; this form feeds the ordinary Scheme-owned message
+;; stream that every viewer already renders.
+(define (lsp-hover-message ft)
+  (lsp-hover ft (lambda (text) (message (or text "no hover information")))))
+
+;; Present references in the stock picker.  The response callback runs outside
+;; a client evaluation, so both picker ownership and jump destination use the
+;; identity captured at request time.
+(define (lsp-reference-label location)
+  (string-append (car location) ":"
+                 (number->string (+ 1 (cadr location))) ":"
+                 (number->string (+ 1 (caddr location)))))
+
+(define (lsp-reference-picker ft)
+  (let ((client (or (core-current-client) "batch")))
+    (lsp-references ft
+      (lambda (locations)
+        (open-picker-for
+          client
+          (map (lambda (location)
+                 (list (lsp-reference-label location)
+                       (lambda () (lsp-goto client ft location))))
+               locations))))))
+
+;; --- workspace symbols -----------------------------------------------------
+;; SymbolInformation and WorkspaceSymbol both carry a name and location in the
+;; shapes supported here.  Normalize them to (name path line character), the
+;; same stable representation Phase 1 exposed to Scheme and agents.
+(define (lsp-symbol->list symbol)
+  (let ((location (jget symbol "location")))
+    (and location
+         (let ((parsed (lsp-location->list location)))
+           (and parsed (cons (or (jget symbol "name") "?") parsed))))))
+
+(define (lsp-symbols->list result)
+  (if (not (vector? result)) '()
+      (let loop ((items (vector->list result)) (out '()))
+        (if (null? items) (reverse out)
+            (let ((symbol (lsp-symbol->list (car items))))
+              (loop (cdr items) (if symbol (cons symbol out) out)))))))
+
+(define (lsp-workspace-symbols ft query k)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (begin
+           (lsp-request id "workspace/symbol" (list (cons "query" query))
+             (lambda (result) (k (lsp-symbols->list result))))
+           #t))))
+
+(define (lsp-symbol-picker ft query)
+  (let ((client (or (core-current-client) "batch")))
+    (lsp-workspace-symbols ft query
+      (lambda (symbols)
+        (open-picker-for
+          client
+          (map (lambda (symbol)
+                 (let ((location (cdr symbol)))
+                   (list (string-append (car symbol) "  "
+                                        (lsp-reference-label location))
+                         (lambda () (lsp-goto client ft location)))))
+               symbols))))))
+
 ;; --- presentation over async results ----------------------------------------
 ;; A response arrives during job-output processing, with no current client, so
 ;; the presentation must name the client captured when the request was made.
@@ -248,7 +312,13 @@
           (encoding (or (lsp-encoding ft) "utf-16")))
       (let ((name (open-file path)))
         (let ((offset (lsp-byte-of-position (core-buffer-text) line character encoding)))
-          (set-client-selection client name (list (list offset offset)))
+          ;; A picker choice runs inside the target client's evaluation, whose
+          ;; normal context save would overwrite an out-of-band store update.
+          ;; Async definition callbacks have no current client and use the
+          ;; explicit store instead.
+          (if (equal? client (core-current-client))
+              (set-selections (list (list offset offset)))
+              (set-client-selection client name (list (list offset offset))))
           (core-steer-client client name))))))
 
 ;; --- diagnostics ------------------------------------------------------------
@@ -267,6 +337,32 @@
   (let ((id (lsp-id-of ft)))
     (if (not id) '()
         (lsp-diagnostic-list (get-entry (lsp-uri) (or (lsp-get id "diags") '()))))))
+
+(define (lsp-diagnostic-severity severity)
+  (let ((value (or severity 1)))
+    (cond ((= value 1) "error")
+          ((= value 2) "warning")
+          ((= value 3) "info")
+          (else "hint"))))
+
+;; A navigable diagnostics view over the stock picker. Diagnostics belong to
+;; the current URI, so every action targets the captured path and converts the
+;; published protocol coordinate only when it is chosen.
+(define (lsp-diagnostic-picker ft)
+  (let ((client (or (core-current-client) "batch"))
+        (path (or (core-buffer-path) (core-buffer-name)))
+        (diagnostics (lsp-diagnostics ft)))
+    (open-picker-for
+      client
+      (map (lambda (diagnostic)
+             (let ((location (list path (car diagnostic) (cadr diagnostic))))
+               (list
+                 (string-append (lsp-diagnostic-severity (caddr diagnostic)) " "
+                                (number->string (+ 1 (car diagnostic))) ":"
+                                (number->string (+ 1 (cadr diagnostic))) "  "
+                                (cadddr diagnostic))
+                 (lambda () (lsp-goto client ft location)))))
+           diagnostics))))
 
 ;; the current buffer's diagnostics regardless of filetype, for the view: scan
 ;; every live server for one holding diagnostics under this buffer's uri

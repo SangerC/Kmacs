@@ -62,6 +62,13 @@ Scheme-owned job state, hooks, and line-stream continuations, with process
 creation kept trusted-only and callback failures contained. A Scheme
 `spawn-buffer-job` policy turns streams into ordinary append-only buffers whose
 process-authored transactions wake viewers and feed the same change history.
+The first Phase 2 LSP slice is live over a bidirectional subprocess: Scheme owns
+Content-Length framing, JSON, position encoding, handshake and full-text sync,
+diagnostics, definition, references, hover, and references picker presentation;
+workspace symbols use the same client-owned picker jump path, and the viewer
+paints diagnostics from the neutral render model. Hover results enter the
+ordinary message stream, while diagnostics also open as navigable picker
+entries.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

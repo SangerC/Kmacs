@@ -78,7 +78,7 @@
     announce-presence presence forget-presence roster announce-location
     picker-items picker-index picker-open?
     git-current-branch git-status-entries git-status-text
-    lsp-ready? lsp-encoding lsp-diagnostics
+    lsp-ready? lsp-encoding lsp-diagnostics lsp-hover-message
     signature-names signature-documentation tool-schemas invoke-tool
     render-view))
 
@@ -107,6 +107,7 @@
     open-picker picker-items picker-index picker-open?
     git-current-branch git-status-entries git-status-text git-status
     lsp-ready? lsp-encoding lsp-diagnostics lsp-open lsp-sync
+    lsp-reference-picker lsp-symbol-picker lsp-diagnostic-picker lsp-hover-message
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook

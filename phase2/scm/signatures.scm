@@ -290,7 +290,18 @@
   '(ft string "Filetype key.") '(k any "Continuation receiving the location or #f."))
 (define-signature "lsp-references" "Request references to the symbol at the cursor; the callback receives a list of (path line character)." 'boolean #t 'read
   '(ft string "Filetype key.") '(k any "Continuation receiving the locations."))
+(define-signature "lsp-reference-picker" "Request references at the cursor and present them in the requesting client's picker." 'boolean #f 'edit
+  '(ft string "Filetype key."))
+(define-signature "lsp-workspace-symbols" "Search workspace symbols; the callback receives (name path line character) entries." 'boolean #t 'read
+  '(ft string "Filetype key.") '(query string "Symbol query.")
+  '(k any "Continuation receiving normalized symbols."))
+(define-signature "lsp-symbol-picker" "Search workspace symbols and present jump targets in the requesting client's picker." 'boolean #f 'edit
+  '(ft string "Filetype key.") '(query string "Symbol query."))
 (define-signature "lsp-hover" "Request hover text at the cursor; the callback receives a string or #f." 'boolean #t 'read
   '(ft string "Filetype key.") '(k any "Continuation receiving the hover text or #f."))
+(define-signature "lsp-hover-message" "Request hover text at the cursor and post it to the editor message stream." 'boolean #f 'read
+  '(ft string "Filetype key."))
+(define-signature "lsp-diagnostic-picker" "Present current-buffer diagnostics as navigable picker entries." 'integer #f 'edit
+  '(ft string "Filetype key."))
 (define-signature "lsp-goto" "Steer a client to an LSP location, opening the file if needed." 'any #t 'trusted
   '(client string "Client to move.") '(ft string "Filetype key.") '(location any "A (path line character) location."))
