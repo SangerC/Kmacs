@@ -56,6 +56,7 @@
   (set! *client-profiles* (put-entry name profile *client-profiles*))
   (set! *client-modes* (put-entry name "normal" *client-modes*))
   (run-hook "client-connected" name profile)
+  (notify-all-views)
   name)
 
 (define (client-disconnected name)
@@ -63,6 +64,7 @@
   (set! *client-profiles* (remove-key name *client-profiles*))
   (set! *client-modes* (remove-key name *client-modes*))
   (run-hook "client-disconnected" name)
+  (notify-all-views)
   name)
 
 (define (client-profile name)

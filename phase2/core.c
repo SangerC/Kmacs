@@ -3293,6 +3293,9 @@ static int run_server(const char *image, const char *initial_text, const char *s
             if (session_change_serial != serial_before)
                 broadcast_pending_version_events(clients, sc);
         }
+        /* HUP/read-zero disconnect paths run Scheme hooks outside an EVAL
+           serial guard. Flush any roster/view marks they produced. */
+        broadcast_pending_version_events(clients, sc);
     }
 
     for (size_t i = 0; i < MAX_CLIENTS; ++i)

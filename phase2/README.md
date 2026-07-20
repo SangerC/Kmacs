@@ -203,7 +203,10 @@ without depending on whichever buffer happened to be active when output
 arrived. Session-wide state uses the same pending mechanism across every live
 client: roster presence and ownerless async notices repaint viewers even when
 they are on different buffers. The event regression proves both targeted and
-all-client delivery. Startup-only dirty marks are cleared before accepting clients because
+all-client delivery, including roster repaints when a third client joins and
+leaves. Disconnect hooks run on HUP/read-zero paths, so the loop flushes their
+pending view marks after every client-processing pass rather than only after an
+evaluation frame. Startup-only dirty marks are cleared before accepting clients because
 their first render already contains the complete initialized state.
 
 ## Asynchronous jobs

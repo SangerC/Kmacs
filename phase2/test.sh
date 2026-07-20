@@ -930,6 +930,8 @@ def receive(client):
 
 first = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+first.settimeout(3)
+second.settimeout(3)
 first.connect(path)
 second.connect(path)
 
@@ -951,6 +953,18 @@ kind, payload = receive_frame(first)
 assert kind == "EVENT" and payload == "0", (kind, payload)
 readable, _, _ = select.select([second], [], [], 0.15)
 assert not readable, "peer received another client's view-only event"
+
+joining = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+joining.settimeout(3)
+joining.connect(path)
+joining.sendall(frame("HELLO", "reader"))
+assert receive(joining) == '#t'
+assert receive_frame(first) == ("EVENT", "0")
+assert receive_frame(second) == ("EVENT", "0")
+joining.close()
+assert receive_frame(first) == ("EVENT", "0")
+assert receive_frame(second) == ("EVENT", "0")
+
 first.sendall(frame("EVAL", '(announce-presence "status" "testing-events")'))
 assert receive(first) == '"testing-events"'
 assert receive_frame(first) == ("EVENT", "0")
@@ -964,6 +978,8 @@ second.close()
 time.sleep(0.12)
 first = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 second = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+first.settimeout(3)
+second.settimeout(3)
 first.connect(path)
 second.connect(path)
 first.sendall(frame("HELLO", "first"))
