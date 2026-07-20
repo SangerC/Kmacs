@@ -86,6 +86,13 @@ typedef struct {
     size_t history_space;
     s7_int version;
     size_t initial_length;
+    TSTree *syntax_trees[2];
+    char *syntax_texts[2];
+    size_t syntax_lengths[2];
+    s7_int syntax_versions[2];
+    size_t syntax_full_parses[2];
+    size_t syntax_incremental_parses[2];
+    size_t syntax_incremental_edits[2];
 } EditorBuffer;
 
 static EditorBuffer **buffers;
@@ -436,6 +443,10 @@ static void stack_clear(Snapshot **stack, size_t *count);
 
 static void destroy_buffer(EditorBuffer *buffer)
 {
+    for (size_t grammar = 0; grammar < 2; ++grammar) {
+        ts_tree_delete(buffer->syntax_trees[grammar]);
+        free(buffer->syntax_texts[grammar]);
+    }
     snapshot_free(buffer->snapshot);
     snapshot_free(buffer->saved_snapshot);
     stack_clear(buffer->undos, &buffer->undo_length);
@@ -1671,6 +1682,148 @@ static TSParser *ts_parser_for(const char *name)
     return *slot;
 }
 
+static int ts_grammar_index(const char *name)
+{
+    if (strcmp(name, "c") == 0) return 0;
+    if (strcmp(name, "scheme") == 0) return 1;
+    return -1;
+}
+
+static TSPoint ts_point_for_byte(const char *text, size_t length, size_t offset)
+{
+    TSPoint point = {0, 0};
+    if (offset > length)
+        offset = length;
+    size_t line_start = 0;
+    for (size_t i = 0; i < offset; ++i) {
+        if (text[i] == '\n') {
+            point.row++;
+            line_start = i + 1;
+        }
+    }
+    point.column = (uint32_t)(offset - line_start);
+    return point;
+}
+
+static char *ts_replace_text(const char *text, size_t length, size_t start, size_t end,
+                             const char *replacement, size_t replacement_length,
+                             size_t *next_length)
+{
+    *next_length = length - (end - start) + replacement_length;
+    char *next = checked_realloc(NULL, *next_length + 1);
+    memcpy(next, text, start);
+    if (replacement_length)
+        memcpy(next + start, replacement, replacement_length);
+    memcpy(next + start + replacement_length, text + end, length - end);
+    next[*next_length] = '\0';
+    return next;
+}
+
+static TSTree *ts_full_parse_active(s7_scheme *sc, const char *grammar, int index)
+{
+    TSParser *parser = ts_parser_for(grammar);
+    if (!parser) {
+        core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+        return NULL;
+    }
+    if (current->length > UINT32_MAX) {
+        core_error(sc, "buffer-too-large", "tree-sitter input exceeds 32-bit length");
+        return NULL;
+    }
+    TSTree *tree = ts_parser_parse_string(parser, NULL, snapshot_text(current),
+                                          (uint32_t)current->length);
+    if (!tree) {
+        core_error(sc, "parse-error", "tree-sitter parse failed");
+        return NULL;
+    }
+    ts_tree_delete(active_buffer->syntax_trees[index]);
+    free(active_buffer->syntax_texts[index]);
+    active_buffer->syntax_trees[index] = tree;
+    active_buffer->syntax_texts[index] = checked_realloc(NULL, current->length + 1);
+    memcpy(active_buffer->syntax_texts[index], snapshot_text(current), current->length + 1);
+    active_buffer->syntax_lengths[index] = current->length;
+    active_buffer->syntax_versions[index] = buffer_version;
+    active_buffer->syntax_full_parses[index]++;
+    return tree;
+}
+
+static TSTree *ts_tree_active(s7_scheme *sc, const char *grammar)
+{
+    int index = ts_grammar_index(grammar);
+    if (index < 0) {
+        core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+        return NULL;
+    }
+    if (!active_buffer->syntax_trees[index])
+        return ts_full_parse_active(sc, grammar, index);
+    if (active_buffer->syntax_versions[index] == buffer_version)
+        return active_buffer->syntax_trees[index];
+    if (active_buffer->syntax_versions[index] > buffer_version)
+        return ts_full_parse_active(sc, grammar, index);
+
+    char *text = active_buffer->syntax_texts[index];
+    size_t text_length = active_buffer->syntax_lengths[index];
+    s7_int expected = active_buffer->syntax_versions[index] + 1;
+    size_t edits_applied = 0;
+    for (size_t h = 0; h < active_buffer->history_length; ++h) {
+        LogEntry *entry = &active_buffer->history[h];
+        if (entry->version < expected)
+            continue;
+        if (entry->version != expected) {
+            active_buffer->syntax_texts[index] = text;
+            active_buffer->syntax_lengths[index] = text_length;
+            return ts_full_parse_active(sc, grammar, index);
+        }
+        ptrdiff_t shift = 0;
+        for (size_t d = 0; d < entry->delta_count; ++d) {
+            Delta *delta = &entry->deltas[d];
+            size_t start = (size_t)((ptrdiff_t)delta->start + shift);
+            size_t old_end = (size_t)((ptrdiff_t)delta->old_end + shift);
+            if (old_end > text_length) {
+                active_buffer->syntax_texts[index] = text;
+                active_buffer->syntax_lengths[index] = text_length;
+                return ts_full_parse_active(sc, grammar, index);
+            }
+            size_t next_length = 0;
+            char *next = ts_replace_text(text, text_length, start, old_end,
+                                         delta->text, delta->new_length, &next_length);
+            TSInputEdit edit = {
+                .start_byte = (uint32_t)start,
+                .old_end_byte = (uint32_t)old_end,
+                .new_end_byte = (uint32_t)(start + delta->new_length),
+                .start_point = ts_point_for_byte(text, text_length, start),
+                .old_end_point = ts_point_for_byte(text, text_length, old_end),
+                .new_end_point = ts_point_for_byte(next, next_length,
+                                                   start + delta->new_length),
+            };
+            ts_tree_edit(active_buffer->syntax_trees[index], &edit);
+            free(text);
+            text = next;
+            text_length = next_length;
+            shift += (ptrdiff_t)delta->new_length -
+                     (ptrdiff_t)(delta->old_end - delta->start);
+            edits_applied++;
+        }
+        expected++;
+    }
+    active_buffer->syntax_texts[index] = text;
+    active_buffer->syntax_lengths[index] = text_length;
+    if (expected - 1 != buffer_version || text_length != current->length ||
+        (text_length && memcmp(text, snapshot_text(current), text_length) != 0))
+        return ts_full_parse_active(sc, grammar, index);
+    TSParser *parser = ts_parser_for(grammar);
+    TSTree *next_tree = ts_parser_parse_string(parser, active_buffer->syntax_trees[index],
+                                               text, (uint32_t)text_length);
+    if (!next_tree)
+        return ts_full_parse_active(sc, grammar, index);
+    ts_tree_delete(active_buffer->syntax_trees[index]);
+    active_buffer->syntax_trees[index] = next_tree;
+    active_buffer->syntax_versions[index] = buffer_version;
+    active_buffer->syntax_incremental_parses[index]++;
+    active_buffer->syntax_incremental_edits[index] += edits_applied;
+    return next_tree;
+}
+
 static s7_pointer core_ts_languages(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
@@ -1682,17 +1835,10 @@ static s7_pointer core_ts_parse(s7_scheme *sc, s7_pointer args)
     s7_pointer name = s7_car(args);
     if (!s7_is_string(name))
         return s7_wrong_type_arg_error(sc, "core-ts-parse", 1, name, "a string");
-    TSParser *parser = ts_parser_for(s7_string(name));
-    if (!parser)
-        return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
-    if (current->length > UINT32_MAX)
-        return core_error(sc, "buffer-too-large", "tree-sitter input exceeds 32-bit length");
-    TSTree *tree = ts_parser_parse_string(parser, NULL, snapshot_text(current),
-                                          (uint32_t)current->length);
+    TSTree *tree = ts_tree_active(sc, s7_string(name));
     if (!tree)
-        return core_error(sc, "parse-error", "tree-sitter parse failed");
+        return s7_f(sc);
     s7_pointer result = s7_make_string(sc, ts_node_type(ts_tree_root_node(tree)));
-    ts_tree_delete(tree);
     return result;
 }
 
@@ -1704,14 +1850,12 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
         return s7_wrong_type_arg_error(sc, "core-ts-query", 1, name, "a string");
     if (!s7_is_string(source))
         return s7_wrong_type_arg_error(sc, "core-ts-query", 2, source, "a string");
-    TSParser *parser = ts_parser_for(s7_string(name));
     const TSLanguage *language = ts_language_for(s7_string(name));
-    if (!parser || !language)
+    if (!language)
         return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
     if (current->length > UINT32_MAX || s7_string_length(source) > UINT32_MAX)
         return core_error(sc, "input-too-large", "tree-sitter input exceeds 32-bit length");
-    TSTree *tree = ts_parser_parse_string(parser, NULL, snapshot_text(current),
-                                          (uint32_t)current->length);
+    TSTree *tree = ts_tree_active(sc, s7_string(name));
     if (!tree)
         return core_error(sc, "parse-error", "tree-sitter parse failed");
     uint32_t error_offset = 0;
@@ -1720,7 +1864,6 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
                                   (uint32_t)s7_string_length(source),
                                   &error_offset, &error_type);
     if (!query) {
-        ts_tree_delete(tree);
         char message[128];
         snprintf(message, sizeof(message), "tree-sitter query error %d at byte %u",
                  (int)error_type, error_offset);
@@ -1749,26 +1892,12 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
     result = s7_reverse(sc, result);
     ts_query_cursor_delete(cursor);
     ts_query_delete(query);
-    ts_tree_delete(tree);
     return result;
 }
 
 static TSTree *ts_parse_active(s7_scheme *sc, const char *grammar)
 {
-    TSParser *parser = ts_parser_for(grammar);
-    if (!parser) {
-        core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
-        return NULL;
-    }
-    if (current->length > UINT32_MAX) {
-        core_error(sc, "buffer-too-large", "tree-sitter input exceeds 32-bit length");
-        return NULL;
-    }
-    TSTree *tree = ts_parser_parse_string(parser, NULL, snapshot_text(current),
-                                          (uint32_t)current->length);
-    if (!tree)
-        core_error(sc, "parse-error", "tree-sitter parse failed");
-    return tree;
+    return ts_tree_active(sc, grammar);
 }
 
 static s7_pointer ts_node_record(s7_scheme *sc, TSNode node)
@@ -1819,7 +1948,6 @@ static s7_pointer core_ts_node_at(s7_scheme *sc, s7_pointer args)
     TSNode node = ts_node_named_descendant_for_byte_range(
         ts_tree_root_node(tree), (uint32_t)offset, (uint32_t)offset);
     s7_pointer result = ts_node_record(sc, node);
-    ts_tree_delete(tree);
     return result;
 }
 
@@ -1839,7 +1967,6 @@ static s7_pointer core_ts_expand(s7_scheme *sc, s7_pointer args)
         while (!ts_node_is_null(node) && !ts_node_is_named(node));
     }
     s7_pointer result = ts_node_record(sc, node);
-    ts_tree_delete(tree);
     return result;
 }
 
@@ -1857,8 +1984,22 @@ static s7_pointer core_ts_children(s7_scheme *sc, s7_pointer args)
     uint32_t count = ts_node_named_child_count(node);
     for (uint32_t i = count; i > 0; --i)
         result = s7_cons(sc, ts_node_record(sc, ts_node_named_child(node, i - 1)), result);
-    ts_tree_delete(tree);
     return result;
+}
+
+static s7_pointer core_ts_status(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-ts-status", 1, name, "a string");
+    int index = ts_grammar_index(s7_string(name));
+    if (index < 0)
+        return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+    return s7_list(sc, 4,
+                   s7_make_integer(sc, active_buffer->syntax_versions[index]),
+                   s7_make_integer(sc, (s7_int)active_buffer->syntax_full_parses[index]),
+                   s7_make_integer(sc, (s7_int)active_buffer->syntax_incremental_parses[index]),
+                   s7_make_integer(sc, (s7_int)active_buffer->syntax_incremental_edits[index]));
 }
 
 static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,
@@ -2168,6 +2309,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return the next named node containing a byte range.");
     s7_define_function(sc, "core-ts-children", core_ts_children, 3, 0, false,
                        "Return named children of the node spanning a byte range.");
+    s7_define_function(sc, "core-ts-status", core_ts_status, 1, 0, false,
+                       "Return cached version/full parses/incremental parses/edits.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
                        "Spawn a shell job whose output is delivered on the server event loop.");
     s7_define_function(sc, "core-spawn-process", core_spawn_process, 1, 0, false,

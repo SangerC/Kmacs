@@ -650,6 +650,19 @@ assert_eq "tree-sitter children split a function into named parts" \
         '(begin (set-selections (list (list 0 28)))
                 (list (ts-children "c") (selections)))')"
 
+assert_eq "tree-sitter incrementally replays deltas and matches a fresh full parse" \
+    '((("id" "identifier" 4 5) ("id" "identifier" 11 12)) (1 1 1 1) #t)' \
+    "$(run 'int a;' \
+        '(begin (ts-query "c" "(identifier) @id")
+                (core-apply-transaction "human" 0 (list (list 6 6 " int b;")))
+                (let ((incremental (ts-query "c" "(identifier) @id"))
+                      (status (ts-status "c"))
+                      (text (core-buffer-text)))
+                  (core-buffer-create "fresh-syntax" text)
+                  (switch-buffer "fresh-syntax")
+                  (list incremental status
+                        (equal? incremental (ts-query "c" "(identifier) @id")))))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

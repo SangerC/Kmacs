@@ -95,6 +95,9 @@ grammar discovery, current-snapshot parsing, and query capture byte ranges as
 the base for structural selection and highlighting. Query-driven
 multi-selection, node-at, parent expansion, and named-child selection now run as
 Scheme policy over those native byte-range services.
+Per-buffer/version trees now replay exact transaction deltas through
+`TSInputEdit` and reuse unchanged subtrees; equivalence tests compare the
+incremental captures with a fresh full parse.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

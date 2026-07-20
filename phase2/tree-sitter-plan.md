@@ -1,6 +1,6 @@
 # Phase 2 tree-sitter migration
 
-Status: **checkpoints 1–3 implemented.** Phase 2 links the repository's vendored
+Status: **checkpoints 1–4 implemented.** Phase 2 links the repository's vendored
 tree-sitter v0.25.9 runtime plus C and Scheme grammars as an in-process pure-C
 library service. `ts-languages` and `ts-parse` prove grammar discovery and
 current-buffer parsing through signed read authority. `ts-query` compiles
@@ -28,9 +28,12 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
    into selections. Narrow native services return node-at, next containing
    named node, and named children as byte records; Scheme owns multicursor
    replacement policy for `ts-select`, `ts-expand`, and `ts-children`.
-4. **Incremental tree handles:** cache a tree per `(buffer, grammar, version)`,
-   feed exact `core-changes-since` deltas through `ts_tree_edit`, and prove the
-   incremental tree byte-identical to a full parse after edits.
+4. **Incremental tree handles (done, first form):** cache a tree and its source
+   snapshot per `(buffer, grammar, version)`. Replay exact history deltas in
+   transaction order, compensating for several edits sharing one base, apply
+   `TSInputEdit`s, and pass the edited tree back to `ts_parser_parse_string` for
+   subtree reuse. `ts-status` proves the incremental path ran; tests compare its
+   captures with a fresh full parse of identical bytes.
 5. **Highlight model:** compile Scheme-configured queries, emit neutral byte
    spans/faces in `render-view`, and paint them in the terminal viewer with row
    damage tests.

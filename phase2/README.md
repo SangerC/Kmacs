@@ -380,6 +380,12 @@ form: `ts-select` turns every query capture into a multicursor selection;
 parents; and `ts-children` splits selections into named child nodes. Native
 services return only node/type/byte records, while Scheme owns how multicursor
 state changes.
+Trees are cached per buffer, grammar, and public version together with the exact
+source snapshot they describe. Later requests replay content-bearing history as
+`TSInputEdit`s—adjusting coordinates when several edits share one transaction
+base—then reparse with the edited old tree for subtree reuse. `ts-status`
+exposes cached version and full/incremental counters for verification; the test
+proves an incremental query matches a fresh full parse of identical bytes.
 [`tree-sitter-plan.md`](tree-sitter-plan.md) scopes query ranges, structural
 selections, incremental tree handles, and neutral highlight spans.
 

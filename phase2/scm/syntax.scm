@@ -12,6 +12,7 @@
     (length ranges)))
 
 (define (ts-node-at language offset) (core-ts-node-at language offset))
+(define (ts-status language) (core-ts-status language))
 
 (define (ts-expand language)
   (let ((ranges
