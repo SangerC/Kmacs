@@ -322,7 +322,7 @@ policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
 also reach the existing picker: the request captures its client before the
 asynchronous response, labeled locations are installed for that identity, and
 choosing one reuses the same steering path as definition. Still to come:
-workspace edits remain. Diagnostics stay anchored before a
+WorkspaceEdit protocol normalization remains. Diagnostics stay anchored before a
 server refresh: their published version and synchronized text define the old
 coordinate space, then the exact buffer change stream forward-maps each marker
 with the same rules used by proposal overlays. Multi-root
@@ -360,6 +360,23 @@ utf-16 LSP ranges. It compensates for multiple edits whose native coordinates
 share one transaction base, and falls back to a whole-text change when history
 continuity is unavailable or the server requests full sync. The fake server
 independently applies the ranged edits and verifies exact reconstruction.
+
+### Atomic multi-buffer changesets
+
+`apply-changeset` is the native prerequisite for LSP rename, code actions, and
+agent refactors spanning files. Its entries are `(buffer-name base-version
+edits)`. The core resolves every name, rejects duplicates and stale versions,
+validates all byte ranges, and constructs every resulting immutable rope before
+changing any live buffer. Only then does it publish each snapshot, version,
+undo entry, authorship record, and one shared `changeset-N` history identity.
+A rejected part therefore leaves every buffer byte- and version-identical.
+
+Changesets also fixed event fan-out: the core retains a pending-notification bit
+per changed buffer, so watchers on every affected buffer wake after one request
+instead of only watchers of the final part. The first form deliberately rejects
+journal-enabled buffers. Independent WAL records could recover only half a
+changeset after a crash; support waits for an explicit prepare/group-commit WAL
+format rather than weakening the atomicity claim.
 
 ### Cross-client steering
 

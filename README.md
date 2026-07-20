@@ -75,6 +75,11 @@ client-local filtering/navigation and version-stamped stale-result rejection;
 the viewer paints its neutral model. LSP completion captures request context,
 normalizes `CompletionList` results into that menu, and safely rejects a reply
 that raced with a newer edit.
+Phase 2 now also has exact-version atomic multi-buffer changesets: every named
+part and next rope snapshot preflights before any live buffer changes, all parts
+share authorship and a changeset history identity, and viewers of every affected
+buffer are notified. Journal-enabled parts remain rejected pending WAL group
+commit records.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

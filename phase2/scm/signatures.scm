@@ -176,6 +176,10 @@
 (define-signature "core-changes-since"
   "Return (version author kind edits) transactions after a buffer version." 'list #f 'read
   '(version integer "Exclusive starting buffer version."))
+(define-signature "apply-changeset"
+  "Atomically apply (buffer base-version edits) entries across named buffers." 'list #f 'edit
+  '(author string "Authorship recorded on every buffer part.")
+  '(entries list "List of (buffer-name exact-base-version edits)."))
 (define-signature "core-buffer-slice" "Return a half-open byte range." 'string #f 'read
   '(start integer "Start byte offset.") '(end integer "Exclusive end byte offset."))
 (define-signature "core-current-client" "Return the bound request identity." 'string #f 'read)

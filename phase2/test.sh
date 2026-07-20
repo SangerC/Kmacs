@@ -569,6 +569,44 @@ assert_eq "completion rejects a stale version without editing" \
                   (list result (car (reverse (messages)))
                         (core-buffer-text) (completion-open?))))')"
 
+# Cross-buffer changesets (§9.2): all names, versions, and edits preflight and
+# all next rope snapshots are constructed before any buffer pointer changes.
+assert_eq "changeset edits two buffers with one shared history identity" \
+    '((1 1) "A-one" "B-two" "changeset-1" "changeset-1")' \
+    "$(run ignored \
+        '(begin (core-buffer-create "a" "one")
+                (core-buffer-create "b" "two")
+                (apply-changeset "refactor"
+                  (list (list "a" 0 (list (list 0 0 "A-")))
+                        (list "b" 0 (list (list 0 0 "B-")))))
+                (switch-buffer "a")
+                (let ((av (core-buffer-version)) (at (core-buffer-text))
+                      (ak (caddr (car (core-changes-since 0)))))
+                  (switch-buffer "b")
+                  (list (list av (core-buffer-version)) at (core-buffer-text)
+                        ak (caddr (car (core-changes-since 0))))))')"
+
+assert_eq "one stale changeset part leaves every buffer untouched" \
+    '("stale" "!A" "B" 1 0)' \
+    "$(run ignored \
+        '(begin (core-buffer-create "a" "A")
+                (core-buffer-create "b" "B")
+                (switch-buffer "a")
+                (insert-text "!" "human")
+                (let ((result
+                        (catch #t
+                          (lambda ()
+                            (apply-changeset "refactor"
+                              (list (list "a" 1 (list (list 0 1 "X")))
+                                    (list "b" 9 (list (list 0 1 "Y")))))
+                            "applied")
+                          (lambda failure "stale"))))
+                  (let ((av (core-buffer-version)))
+                    (switch-buffer "b")
+                    (let ((bt (core-buffer-text)) (bv (core-buffer-version)))
+                      (switch-buffer "a")
+                      (list result (core-buffer-text) bt av bv)))))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

@@ -61,6 +61,7 @@ typedef struct {
     char *name;
     char *path;
     bool modified;
+    bool notify_pending;
     size_t viewers;
     FILE *journal;
     char *journal_path;
@@ -974,9 +975,10 @@ static void free_deltas(Delta *deltas, size_t count)
     free(deltas);
 }
 
-static Snapshot *apply_edits(Edit *edits, size_t count)
+static Snapshot *apply_edits_to(EditorBuffer *buffer, Edit *edits, size_t count)
 {
-    size_t new_length = current->length;
+    Snapshot *source_snapshot = buffer->snapshot;
+    size_t new_length = source_snapshot->length;
     for (size_t i = 0; i < count; ++i) {
         size_t removed = edits[i].end - edits[i].start;
         if (edits[i].length > SIZE_MAX - (new_length - removed)) {
@@ -988,11 +990,11 @@ static Snapshot *apply_edits(Edit *edits, size_t count)
     Rope *root = NULL;
     size_t source = 0;
     for (size_t i = 0; i < count; ++i) {
-        root = rope_concat(root, rope_slice(current->root, source, edits[i].start));
+        root = rope_concat(root, rope_slice(source_snapshot->root, source, edits[i].start));
         root = rope_concat(root, rope_from_text(edits[i].text, edits[i].length));
         source = edits[i].end;
     }
-    root = rope_concat(root, rope_slice(current->root, source, current->length));
+    root = rope_concat(root, rope_slice(source_snapshot->root, source, source_snapshot->length));
     Snapshot *next = snapshot_from_rope(root);
     if (next->length != new_length) {
         fprintf(stderr, "kmacs-core: rope length mismatch\n");
@@ -1011,7 +1013,7 @@ static s7_pointer commit_edits_as(s7_scheme *sc, const char *author, const char 
     Delta *deltas = NULL;
     deltas = deltas_from_edits(edits, count);
     Snapshot *next = NULL;
-    next = apply_edits(edits, count);
+    next = apply_edits_to(active_buffer, edits, count);
     free(edits);
     if (!next || !deltas) {
         snapshot_free(next);
@@ -1030,6 +1032,7 @@ static s7_pointer commit_edits_as(s7_scheme *sc, const char *author, const char 
     current = next;
     buffer_version++;
     active_buffer->modified = true;
+    active_buffer->notify_pending = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
     log_change(author, kind, deltas, count);
@@ -1136,6 +1139,127 @@ static s7_pointer core_apply_transaction(s7_scheme *sc, s7_pointer args)
     return commit_edits(sc, s7_string(author), edits, count);
 }
 
+typedef struct {
+    EditorBuffer *buffer;
+    Edit *edits;
+    size_t edit_count;
+    Delta *deltas;
+    Snapshot *next;
+} ChangesetEntry;
+
+static void free_changeset_entries(ChangesetEntry *entries, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        free(entries[i].edits);
+        if (entries[i].deltas)
+            free_deltas(entries[i].deltas, entries[i].edit_count);
+        snapshot_free(entries[i].next);
+    }
+    free(entries);
+}
+
+/* Atomic multi-buffer exact-version edit. Every name, version, range, and
+   replacement is validated and every next snapshot is constructed before any
+   live buffer pointer changes. Journal-enabled buffers are rejected until the
+   WAL has a group commit record; silently writing independent WAL entries would
+   violate crash atomicity. */
+static s7_pointer core_apply_changeset(s7_scheme *sc, s7_pointer args)
+{
+    static size_t changeset_counter;
+    s7_pointer author_value = s7_car(args);
+    s7_pointer values = s7_cadr(args);
+    if (!s7_is_string(author_value))
+        return s7_wrong_type_arg_error(sc, "core-apply-changeset", 1, author_value,
+                                       "a string");
+    if (!s7_is_list(sc, values))
+        return s7_wrong_type_arg_error(sc, "core-apply-changeset", 2, values, "a list");
+    s7_int length = s7_list_length(sc, values);
+    if (length < 0)
+        return core_error(sc, "invalid-changeset", "changeset entries must form a proper list");
+    size_t count = (size_t)length;
+    ChangesetEntry *entries = checked_realloc(NULL, count * sizeof(*entries));
+    memset(entries, 0, count * sizeof(*entries));
+    s7_pointer cursor = values;
+    for (size_t i = 0; i < count; ++i, cursor = s7_cdr(cursor)) {
+        s7_pointer value = s7_car(cursor);
+        if (!s7_is_list(sc, value) || s7_list_length(sc, value) != 3) {
+            free_changeset_entries(entries, count);
+            return core_error(sc, "invalid-changeset",
+                              "each entry must be (buffer-name base-version edits)");
+        }
+        s7_pointer name = s7_car(value);
+        s7_pointer base = s7_cadr(value);
+        if (!s7_is_string(name) || !s7_is_integer(base)) {
+            free_changeset_entries(entries, count);
+            return core_error(sc, "invalid-changeset",
+                              "buffer name must be a string and base version an integer");
+        }
+        EditorBuffer *buffer = find_buffer(s7_string(name));
+        if (!buffer) {
+            free_changeset_entries(entries, count);
+            return core_error(sc, "unknown-buffer", "changeset buffer does not exist");
+        }
+        for (size_t prior = 0; prior < i; ++prior)
+            if (entries[prior].buffer == buffer) {
+                free_changeset_entries(entries, count);
+                return core_error(sc, "duplicate-buffer",
+                                  "changeset names a buffer more than once");
+            }
+        if (s7_integer(base) != buffer->version) {
+            free_changeset_entries(entries, count);
+            return core_error(sc, "stale", "changeset base version does not match");
+        }
+        if (buffer->journal) {
+            free_changeset_entries(entries, count);
+            return core_error(sc, "journal-group-unsupported",
+                              "changesets cannot include a journal-enabled buffer yet");
+        }
+        entries[i].buffer = buffer;
+        entries[i].edits = parse_edits(sc, s7_caddr(value), buffer->snapshot->length,
+                                       &entries[i].edit_count);
+        if (!entries[i].edits && entries[i].edit_count != 0) {
+            free_changeset_entries(entries, count);
+            return s7_f(sc);
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (!entries[i].edit_count)
+            continue;
+        entries[i].deltas = deltas_from_edits(entries[i].edits, entries[i].edit_count);
+        entries[i].next = apply_edits_to(entries[i].buffer, entries[i].edits,
+                                         entries[i].edit_count);
+    }
+    char kind[64];
+    snprintf(kind, sizeof(kind), "changeset-%zu", ++changeset_counter);
+    EditorBuffer *previous = active_buffer;
+    for (size_t i = 0; i < count; ++i) {
+        EditorBuffer *buffer = entries[i].buffer;
+        if (!entries[i].edit_count)
+            continue;
+        stack_push(&buffer->undos, &buffer->undo_length, &buffer->undo_space,
+                   buffer->snapshot);
+        stack_clear(buffer->redos, &buffer->redo_length);
+        buffer->snapshot = entries[i].next;
+        entries[i].next = NULL;
+        buffer->version++;
+        buffer->modified = true;
+        buffer->notify_pending = true;
+        last_changed_buffer = buffer;
+        session_change_serial++;
+        active_buffer = buffer;
+        log_change(s7_string(author_value), kind, entries[i].deltas,
+                   entries[i].edit_count);
+    }
+    active_buffer = previous;
+    s7_pointer result = s7_nil(sc);
+    for (size_t i = count; i-- > 0;)
+        result = s7_cons(sc,
+                         s7_list(sc, 2, s7_make_string(sc, entries[i].buffer->name),
+                                 s7_make_integer(sc, entries[i].buffer->version)), result);
+    free_changeset_entries(entries, count);
+    return result;
+}
+
 static bool delta_conflicts(const Delta *delta, size_t start, size_t end)
 {
     if (start == end)
@@ -1233,6 +1357,7 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
     current = undo_stack[--undo_count];
     buffer_version++;
     active_buffer->modified = true;
+    active_buffer->notify_pending = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
     delta = (Delta){0, old_length, current->length, (char *)snapshot_text(current)};
@@ -1257,6 +1382,7 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
     current = redo_stack[--redo_count];
     buffer_version++;
     active_buffer->modified = true;
+    active_buffer->notify_pending = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
     delta = (Delta){0, old_length, current->length, (char *)snapshot_text(current)};
@@ -1455,7 +1581,7 @@ static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
             for (size_t i = 0; i < count; ++i)
                 edits[i] = (Edit){deltas[i].start, deltas[i].old_end,
                                   deltas[i].text, deltas[i].new_length};
-            Snapshot *next = apply_edits(edits, count);
+            Snapshot *next = apply_edits_to(active_buffer, edits, count);
             free(edits);
             if (next->length != (size_t)result_encoded) {
                 snapshot_free(next);
@@ -1495,6 +1621,7 @@ static s7_pointer core_stop(s7_scheme *sc, s7_pointer args)
 static s7_pointer core_view_changed(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
+    active_buffer->notify_pending = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
     return s7_t(sc);
@@ -1781,6 +1908,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return decoded (codepoint start-byte end-byte) records.");
     s7_define_function(sc, "core-apply-transaction", core_apply_transaction, 3, 0, false,
                        "Atomically apply (start end text) edits at an exact base version.");
+    s7_define_function(sc, "core-apply-changeset", core_apply_changeset, 2, 0, false,
+                       "Atomically apply exact-version edits across named buffers.");
     s7_define_function(sc, "core-rebase-transaction", core_rebase_transaction, 3, 0, false,
                        "Forward-map and atomically apply edits from an older version.");
     s7_define_function(sc, "core-undo", core_undo, 1, 0, false,
@@ -2143,6 +2272,17 @@ static void broadcast_version_events(SessionClient clients[MAX_CLIENTS],
     }
 }
 
+static void broadcast_pending_version_events(SessionClient clients[MAX_CLIENTS],
+                                             s7_scheme *sc)
+{
+    for (size_t i = 0; i < buffer_count; ++i) {
+        if (!buffers[i]->notify_pending)
+            continue;
+        buffers[i]->notify_pending = false;
+        broadcast_version_events(clients, buffers[i], sc);
+    }
+}
+
 static int create_listener(const char *socket_path)
 {
     if (strlen(socket_path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
@@ -2335,17 +2475,17 @@ static int run_server(const char *image, const char *initial_text, const char *s
                 size_t serial_before = session_change_serial;
                 read_job_output(&jobs[i], sc);
                 if (session_change_serial != serial_before)
-                    broadcast_version_events(clients, last_changed_buffer, sc);
+                    broadcast_pending_version_events(clients, sc);
             }
         }
         size_t serial_before_reap = session_change_serial;
         reap_jobs(sc);
         if (session_change_serial != serial_before_reap)
-            broadcast_version_events(clients, last_changed_buffer, sc);
+            broadcast_pending_version_events(clients, sc);
         size_t serial_before_disk = session_change_serial;
         check_disk_changes(sc);
         if (session_change_serial != serial_before_disk)
-            broadcast_version_events(clients, last_changed_buffer, sc);
+            broadcast_pending_version_events(clients, sc);
         for (size_t i = 0; i < MAX_CLIENTS && server_running; ++i) {
             if (clients[i].fd < 0)
                 continue;
@@ -2376,7 +2516,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
             if (!process_client(&clients[i], sc))
                 close_client(&clients[i], sc);
             if (session_change_serial != serial_before)
-                broadcast_version_events(clients, last_changed_buffer, sc);
+                broadcast_pending_version_events(clients, sc);
         }
     }
 

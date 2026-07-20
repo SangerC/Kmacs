@@ -169,6 +169,9 @@
   (replace-selections replacement (if (null? rest) "interactive" (car rest)))
   (core-buffer-version))
 
+(define (apply-changeset author entries)
+  (core-apply-changeset author entries))
+
 (define (selected-texts)
   (map (lambda (range) (core-buffer-slice (car range) (cadr range)))
        (selection-ranges)))

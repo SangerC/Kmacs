@@ -97,7 +97,7 @@
     selections selection-ranges selected-texts
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     accept-proposal accept-proposals
-    set-selections replace-selections insert-text replace-selection switch-buffer
+    set-selections replace-selections insert-text replace-selection apply-changeset switch-buffer
     open-file save-buffer reload-buffer merge-disk-buffer fork-buffer
     yank-selections delete-selections paste-register undo redo
     move-characters move-line-boundary select-next-word
