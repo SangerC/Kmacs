@@ -1532,6 +1532,12 @@ sockets, so a dead session's leftover file is already invisible);
 leftovers, conservatively (only a *missing* socket condemns a registry
 file; a stale socket left by a crash is kakoune's concern, never ours).
 
+*Delivered in phase 2, policy half:* the switcher again composes session
+discovery and window activation as providers over the stock picker. Both
+providers are injectable trusted policy, so the host remains outside the
+editor. The native registry-backed default discovery provider is still the
+remaining Phase 2 mechanism.
+
 **The reference extension: the workspace switcher.** The supervision
 dashboard doubles as the design's proof piece — an in-editor scheme
 extension that enumerates servers via the session registry, shows each

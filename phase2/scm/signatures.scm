@@ -267,6 +267,19 @@
   "Register a resolution provider at a priority; higher priority is asked first." 'integer #f 'edit
   '(priority integer "Provider priority; higher runs first.")
   '(procedure any "Provider returning a (name id roots meta) claim or false."))
+(define-signature "set-workspace-session-provider"
+  "Install the trusted provider that discovers cross-session workspaces." 'boolean #t 'trusted
+  '(procedure any "Zero-argument procedure returning (session info-or-#f) entries."))
+(define-signature "set-workspace-window-provider"
+  "Install the trusted host provider that activates a workspace session." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting a session name."))
+(define-signature "workspace-sessions"
+  "Return the workspace sessions reported by the discovery provider." 'list #f 'read)
+(define-signature "workspace-switch"
+  "Activate a named workspace through the installed window provider." 'any #f 'edit
+  '(session string "Session name to activate."))
+(define-signature "workspace-switcher"
+  "Present discovered workspace sessions in the requesting client's picker." 'integer #f 'edit)
 (define-signature "announce-presence" "Announce a string presence field for the requesting identity." 'string #f 'read
   '(key string "Presence field name.") '(value string "Presence field value."))
 (define-signature "presence" "Return a client's announced presence fields (default the requester)." 'list #f 'read

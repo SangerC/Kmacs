@@ -82,6 +82,10 @@ it there.
    across. Tree-sitter runtime/grammar linking, query services, incremental
    reuse, structural selections, highlighting, and filetype routing are across.
    The pure-Scheme and small-primitive extensions are now across.
+   The workspace switcher policy is also across: injected discovery and host
+   window providers compose through the ordinary client-local picker. The
+   cross-session registry that will supply the default discovery provider is a
+   remaining native mechanism, kept separate from switcher policy.
    The first LSP migration slice is now complete: protocol-neutral
    bidirectional subprocess transport supports Scheme-owned framing, JSON,
    coordinates, lifecycle, incremental sync, diagnostics, navigation, hover, and
@@ -119,6 +123,8 @@ relocatable bootstrap for modules in `scm/`:
   steering a client to a rostered location over `core-steer-client`;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, and selection over the shared mode/keymap dispatch;
+- `workspace-switcher.scm` composes injected session-discovery and host-window
+  providers into picker actions without teaching the editor about the host;
 - `completion.scm` owns per-identity completion menus: stable prefix/substring
   ranking, navigation, version-stamped replacement ranges, and stale-result
   rejection;
@@ -522,6 +528,22 @@ The session test parks one editor on a buffer, publishes that location, and
 then steers a *different* watching client to follow it: the follower receives a
 pushed event and its next render shows the announced buffer and seeded cursor.
 Steering a disconnected name is asserted to be a soft `#f` miss.
+
+### Workspace switcher policy
+
+`workspace-switcher.scm` preserves the viewer-not-host boundary from §9.6.
+`workspace-sessions` asks an installed discovery provider for `(session
+info-or-#f)` entries, turns them into labeled picker actions, and
+`workspace-switch` delegates the chosen session to an installed window
+provider. The editor does not know whether that provider targets tmux, kitty,
+WezTerm, or another host.
+
+Both provider setters are trusted authority; editors can open the switcher and
+activate its vetted actions, while readonly clients can inspect discovery
+results. Tests inject deterministic providers, verify labels and picker-key
+selection, and reject malformed discovery entries. Phase 2 does not yet install
+a filesystem-backed session registry as the default discovery provider; that
+is the remaining mechanism checkpoint, not hidden inside this policy layer.
 
 ### Cross-session shared registers
 

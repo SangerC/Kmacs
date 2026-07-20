@@ -496,6 +496,29 @@ assert_eq "a higher-priority provider is asked first" '"custom"' \
                     (list "custom" "c" (list path) (list (cons "provider" "custom")))))
                 (resolve-workspace "/anything"))')"
 
+# Workspace switcher (§9.6): discovery and host activation remain providers;
+# the migrated extension composes them through the stock client-local picker.
+assert_eq "workspace switcher labels sessions and activates the chosen provider entry" \
+    '(("alpha - frontend" "beta") "beta" #f "normal")' \
+    "$(run x \
+        '(begin (define activated "none")
+                (set-workspace-session-provider
+                  (lambda () (list (list "alpha" "frontend")
+                                   (list "beta" #f))))
+                (set-workspace-window-provider
+                  (lambda (session) (set! activated session)))
+                (workspace-switcher)
+                (let ((labels (picker-items)))
+                  (handle-key "j")
+                  (handle-key "\r")
+                  (list labels activated (picker-open?) (mode))))')"
+
+assert_eq "workspace switcher rejects malformed discovery entries" '"rejected"' \
+    "$(run x \
+        '(begin (set-workspace-session-provider (lambda () (list (list "bad" 7))))
+                (catch #t (lambda () (workspace-switcher) "accepted")
+                          (lambda error "rejected")))')"
+
 # Agent roster (§4.1): presence is self-reported per identity and cleared on
 # demand; the phase-1 invariant preserved is that edit activity is never
 # self-reported (the session roster test below derives it from transactions).
