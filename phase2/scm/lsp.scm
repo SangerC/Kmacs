@@ -399,6 +399,66 @@
                                     start cursor query (core-byte-length text))))
            #t))))
 
+;; --- WorkspaceEdit + rename ------------------------------------------------
+(define (lsp-text-edits text edits encoding)
+  (if (not (vector? edits)) '()
+      (map
+        (lambda (edit)
+          (let ((start (jget (jget edit "range") "start"))
+                (end (jget (jget edit "range") "end")))
+            (list
+              (lsp-byte-of-position text (jget start "line")
+                                    (jget start "character") encoding)
+              (lsp-byte-of-position text (jget end "line")
+                                    (jget end "character") encoding)
+              (or (jget edit "newText") ""))))
+        (vector->list edits))))
+
+;; Normalize both WorkspaceEdit encodings directly into the native changeset
+;; shape. Opening targets is resource policy already provided by open-file; the
+;; original active buffer is restored before publishing the atomic changeset.
+(define (lsp-workspace-edit-entries id workspace-edit)
+  (let ((encoding (or (lsp-get id "encoding") "utf-16"))
+        (original (core-buffer-name))
+        (document-changes (and (pair? workspace-edit)
+                               (jget workspace-edit "documentChanges")))
+        (changes (and (pair? workspace-edit) (jget workspace-edit "changes"))))
+    (define (entry uri edits requested-version)
+      (let* ((path (lsp-uri->path uri))
+             (name (open-file path))
+             (text (core-buffer-text))
+             (synced (get-entry uri (or (lsp-get id "synced") '())))
+             (base (if (integer? requested-version) requested-version
+                       (or synced (core-buffer-version)))))
+        (list name base (lsp-text-edits text edits encoding))))
+    (let ((result
+            (cond
+              ((vector? document-changes)
+               (map (lambda (change)
+                      (let ((document (jget change "textDocument")))
+                        (entry (jget document "uri") (jget change "edits")
+                               (jget document "version"))))
+                    (vector->list document-changes)))
+              ((pair? changes)
+               (map (lambda (binding) (entry (car binding) (cdr binding) #f)) changes))
+              (else '()))))
+      (core-buffer-switch original)
+      result)))
+
+(define (lsp-apply-workspace-edit id author workspace-edit)
+  (let ((entries (lsp-workspace-edit-entries id workspace-edit)))
+    (and (pair? entries) (apply-changeset author entries))))
+
+(define (lsp-rename ft new-name)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (begin
+           (lsp-request id "textDocument/rename"
+             (append (lsp-cursor-params ft) (list (cons "newName" new-name)))
+             (lambda (result)
+               (lsp-apply-workspace-edit id "lsp-rename" result)))
+           #t))))
+
 ;; Present references in the stock picker.  The response callback runs outside
 ;; a client evaluation, so both picker ownership and jump destination use the
 ;; identity captured at request time.

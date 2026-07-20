@@ -264,8 +264,14 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     wake viewers of every changed buffer. Journal-enabled buffers are rejected
     until the WAL has an explicit group-commit record, preserving honest crash
     semantics.
-15. Port WorkspaceEdit normalization, rename, and code actions onto the signed
-    `apply-changeset` policy wrapper.
+15. ~~WorkspaceEdit normalization + rename~~ **DONE.** Scheme accepts both
+    `documentChanges` and `changes`, opens targets, converts ranges against each
+    file under the negotiated encoding, and preserves response/synchronized
+    base versions. `lsp-rename` applies the normalized entries as author
+    `lsp-rename`; the test covers a successful two-file shared changeset and a
+    one-stale-part race that leaves the valid file untouched.
+16. Port code-action query/picker/apply policy onto the same WorkspaceEdit and
+    changeset path, including server-driven `workspace/applyEdit`.
 
 ## Testing strategy
 

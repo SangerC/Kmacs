@@ -6,6 +6,8 @@ test_tmp=$(mktemp -d)
 socket_path=$test_tmp/session.sock
 server_log=$test_tmp/server.log
 source_file=$test_tmp/main.txt
+rename_a=$test_tmp/rename-a.txt
+rename_b=$test_tmp/rename-b.txt
 server_pid=
 
 cleanup() {
@@ -18,6 +20,8 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 printf 'hello\n' > "$source_file"
+printf 'same alpha\n' > "$rename_a"
+printf 'same beta\n' > "$rename_b"
 bin/kmacs-core --server kmacs.scm '' "$socket_path" >"$server_log" 2>&1 &
 server_pid=$!
 attempt=0
@@ -30,14 +34,15 @@ test -S "$socket_path"
 # One persistent client drives the whole flow: LSP responses steer THIS live
 # connection, so an ephemeral request/response client would not be a valid
 # steer target.
-python3 - "$socket_path" "$source_file" "$PWD/fake-lsp.py" "$test_tmp" <<'PY'
+python3 - "$socket_path" "$source_file" "$PWD/fake-lsp.py" "$test_tmp" \
+    "$rename_a" "$rename_b" <<'PY'
 import ast
 import json
 import socket
 import sys
 import time
 
-sock_path, source_file, server_cmd, root = sys.argv[1:5]
+sock_path, source_file, server_cmd, root, rename_a, rename_b = sys.argv[1:7]
 
 client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 client.connect(sock_path)
@@ -211,6 +216,32 @@ assert evaluate('(eval-string "(length (lsp-diagnostics \\"txt\\"))" '
 assert evaluate('(catch #t (lambda () '
                 '  (eval-string "(lsp-stop \\"txt\\")" (capability-environment "readonly")) "allowed") '
                 '(lambda error "denied"))') == '"denied"'
+
+# Rename returns a versioned two-file WorkspaceEdit. Scheme opens and converts
+# both targets, then the native changeset publishes them under one history id.
+evaluate(f'(begin (open-file "{rename_a}") (lsp-open "txt") '
+         f'       (open-file "{rename_b}") (lsp-open "txt") '
+         f'       (open-file "{rename_a}") (set-selections (list (list 0 0))) '
+         f'       (lsp-rename "txt" "renamed"))')
+poll('(core-buffer-text)', '"renamed alpha\n"')
+assert evaluate(f'(begin (switch-buffer "{rename_b}") (core-buffer-text))') == '"renamed beta\n"'
+kind_b = evaluate('(caddr (car (core-changes-since 0)))')
+assert kind_b.startswith('"changeset-'), kind_b
+assert evaluate(f'(begin (switch-buffer "{rename_a}") '
+                '       (caddr (car (core-changes-since 0))))') == kind_b
+
+# After both renamed files sync, race a delayed second rename with a local edit
+# in only B. B's stale exact version rejects the whole changeset: A remains
+# byte-identical and the contained async error leaves the session responsive.
+evaluate('(lsp-sync "txt")')
+evaluate(f'(begin (switch-buffer "{rename_b}") (lsp-sync "txt") '
+         f'       (switch-buffer "{rename_a}") (lsp-rename "txt" "stale"))')
+evaluate(f'(begin (switch-buffer "{rename_b}") '
+         '       (set-selections (list (list 0 0))) (insert-text "!" "human"))')
+poll('(if (member "lsp frame handler error" (messages)) "contained" "waiting")',
+     '"contained"')
+assert evaluate(f'(begin (switch-buffer "{rename_a}") (core-buffer-text))') == '"renamed alpha\n"'
+assert evaluate(f'(begin (switch-buffer "{rename_b}") (core-buffer-text))') == '"!renamed beta\n"'
 
 # Polite shutdown terminates the server process.
 assert evaluate('(lsp-stop "txt")') == "#t"

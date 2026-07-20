@@ -52,6 +52,8 @@ def byte_offset(text, position):
 def main():
     open_uri = None
     document = ""
+    documents = {}
+    versions = {}
     while True:
         message = read_message()
         if message is None:
@@ -64,6 +66,8 @@ def main():
         elif method == "textDocument/didOpen":
             open_uri = message["params"]["textDocument"]["uri"]
             document = message["params"]["textDocument"]["text"]
+            documents[open_uri] = document
+            versions[open_uri] = message["params"]["textDocument"]["version"]
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                   "params": {"uri": open_uri,
                              "version": message["params"]["textDocument"]["version"],
@@ -72,6 +76,8 @@ def main():
                                  "end": {"line": 0, "character": 1}},
                        "severity": 1, "message": "boom"}]}})
         elif method == "textDocument/didChange":
+            change_uri = message["params"]["textDocument"]["uri"]
+            document = documents[change_uri]
             incremental = all("range" in change
                               for change in message["params"]["contentChanges"])
             for change in message["params"]["contentChanges"]:
@@ -83,13 +89,15 @@ def main():
                     data = document.encode()
                     document = (data[:start] + change["text"].encode() + data[end:]).decode()
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                  "params": {"uri": open_uri,
+                  "params": {"uri": change_uri,
                              "version": message["params"]["textDocument"]["version"],
                              "diagnostics": [
                       {"range": {"start": {"line": 0, "character": 0},
                                  "end": {"line": 0, "character": 1}},
                        "severity": 3,
                        "message": ("incremental:" if incremental else "full:") + document}]}})
+            documents[change_uri] = document
+            versions[change_uri] = message["params"]["textDocument"]["version"]
         elif method == "textDocument/definition":
             # jump to line 0, character 2 of the same document
             send({"jsonrpc": "2.0", "id": message["id"],
@@ -109,6 +117,22 @@ def main():
                                                         "range": {
                           "start": message["params"]["position"],
                           "end": message["params"]["position"]}}}]}})
+        elif method == "textDocument/rename":
+            uri = message["params"]["textDocument"]["uri"]
+            other = uri.replace("rename-a.txt", "rename-b.txt")
+            new_name = message["params"]["newName"]
+            if new_name == "stale":
+                time.sleep(0.03)
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "result": {"documentChanges": [
+                      {"textDocument": {"uri": uri, "version": versions[uri]},
+                       "edits": [{"range": {"start": {"line": 0, "character": 0},
+                                             "end": {"line": 0, "character": 4}},
+                                  "newText": new_name}]},
+                      {"textDocument": {"uri": other, "version": versions[other]},
+                       "edits": [{"range": {"start": {"line": 0, "character": 0},
+                                             "end": {"line": 0, "character": 4}},
+                                  "newText": new_name}]}]}})
         elif method == "workspace/symbol":
             prefix = f"{TAG}_" if TAG else ""
             send({"jsonrpc": "2.0", "id": message["id"], "result": [

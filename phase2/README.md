@@ -322,7 +322,7 @@ policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
 also reach the existing picker: the request captures its client before the
 asynchronous response, labeled locations are installed for that identity, and
 choosing one reuses the same steering path as definition. Still to come:
-WorkspaceEdit protocol normalization remains. Diagnostics stay anchored before a
+Code-action policy remains. Diagnostics stay anchored before a
 server refresh: their published version and synchronized text define the old
 coordinate space, then the exact buffer change stream forward-maps each marker
 with the same rules used by proposal overlays. Multi-root
@@ -377,6 +377,16 @@ instead of only watchers of the final part. The first form deliberately rejects
 journal-enabled buffers. Independent WAL records could recover only half a
 changeset after a crash; support waits for an explicit prepare/group-commit WAL
 format rather than weakening the atomicity claim.
+
+LSP rename is the first changeset consumer. Scheme normalizes both
+`WorkspaceEdit.documentChanges` and `WorkspaceEdit.changes`, opens each target,
+converts its 0-based range under the negotiated position encoding, and uses the
+server's synchronized/versioned base with `apply-changeset` author
+`lsp-rename`. The hermetic server renames two files in one response and the test
+asserts identical `changeset-N` history identities. A delayed second response
+races a local edit in only one target; its stale part rejects the whole rename,
+leaving the otherwise-valid file untouched while the async failure is
+contained.
 
 ### Cross-client steering
 

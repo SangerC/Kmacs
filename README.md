@@ -80,6 +80,9 @@ part and next rope snapshot preflights before any live buffer changes, all parts
 share authorship and a changeset history identity, and viewers of every affected
 buffer are notified. Journal-enabled parts remain rejected pending WAL group
 commit records.
+LSP rename now consumes that boundary: Scheme normalizes either WorkspaceEdit
+encoding and lands multi-file results as one `lsp-rename` changeset. A tested
+edit-before-response race makes one stale target reject every part.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

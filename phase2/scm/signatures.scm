@@ -318,6 +318,8 @@
   '(ft string "Filetype key."))
 (define-signature "lsp-completion" "Request completion at the cursor and open the requesting client's version-stamped menu." 'boolean #f 'edit
   '(ft string "Filetype key."))
+(define-signature "lsp-rename" "Rename the symbol at the cursor and atomically apply the returned WorkspaceEdit." 'boolean #f 'edit
+  '(ft string "Filetype key.") '(new-name string "Replacement symbol name."))
 (define-signature "lsp-diagnostic-picker" "Present current-buffer diagnostics as navigable picker entries." 'integer #f 'edit
   '(ft string "Filetype key."))
 (define-signature "lsp-goto" "Steer a client to an LSP location, opening the file if needed." 'any #t 'trusted
