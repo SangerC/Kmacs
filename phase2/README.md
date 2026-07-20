@@ -95,6 +95,8 @@ relocatable bootstrap for modules in `scm/`:
   null=`'null`) for protocol payloads, keeping the wire format out of the core;
 - `lsp-frame.scm` frames a process's stdout by `Content-Length`, the
   length-prefixed analogue of `spawn-line-job`, for the LSP transport;
+- `lsp-position.scm` translates LSP `(line, character)` positions and flat byte
+  offsets under utf-8 or utf-16, as pure functions over any text;
 - `editor.scm` owns the live command registry, late-bound dispatch, hooks,
   validated options, multi-value registers, modes, and keymaps;
 - `editing.scm` owns selections, multicursor transforms, yank/delete/paste,

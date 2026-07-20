@@ -634,6 +634,23 @@ assert_eq "lsp framing skips extra headers and signals closed at exit" '("{}" cl
                      (dispatch-frames 5 "Content-Length: 2\r\nContent-Type: x\r\n\r\n{}" #t 0)
                      got)')"
 
+# Position translation (scm/lsp-position.scm): LSP (line,character) <-> flat byte
+# offset, with character counted in utf-8 bytes or utf-16 units. The migrated
+# phase-1 invariant is that a utf-16 server sees an astral char as two units.
+assert_eq "lsp byte offset maps to a 0-based line and column" '(1 1)' \
+    "$(run x '(lsp-position-of-byte "abc\ndef" 5 "utf-8")')"
+assert_eq "lsp position maps back to the same byte offset" '5' \
+    "$(run x '(lsp-byte-of-position "abc\ndef" 1 1 "utf-8")')"
+# an astral codepoint (emoji, 4 UTF-8 bytes) is two utf-16 units but one byte-run
+assert_eq "lsp utf-16 counts an astral char as two units" '(0 3)' \
+    "$(run x '(lsp-position-of-byte (string-append "a" (string (integer->char 240) (integer->char 159) (integer->char 152) (integer->char 128)) "b") 5 "utf-16")')"
+assert_eq "lsp utf-8 counts an astral char by its bytes" '(0 5)' \
+    "$(run x '(lsp-position-of-byte (string-append "a" (string (integer->char 240) (integer->char 159) (integer->char 152) (integer->char 128)) "b") 5 "utf-8")')"
+assert_eq "lsp utf-16 position inverts back to the byte offset" '5' \
+    "$(run x '(lsp-byte-of-position (string-append "a" (string (integer->char 240) (integer->char 159) (integer->char 152) (integer->char 128)) "b") 0 3 "utf-16")')"
+assert_eq "lsp column past the line end clamps to the line" '2' \
+    "$(run x '(lsp-byte-of-position "ab\ncd" 0 99 "utf-8")')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

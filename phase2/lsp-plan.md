@@ -92,10 +92,14 @@ These are new `scm/` modules, built over the raw transport. None needs core work
    parsing, unicode/surrogate escapes, round-trip, and the empty-object/array
    distinction.
 
-3. **Coordinates** (`scm/lsp-position.scm`): translate between LSP `(line,
-   character)` and Phase-2 flat byte offsets, honoring the negotiated encoding
-   (utf-8 = byte columns, utf-16 = unit columns). All computable from
-   `core-buffer-codepoints` + a newline scan. See "Coordinates".
+3. **Coordinates** (`scm/lsp-position.scm`): **DONE (step 4).**
+   `lsp-position-of-byte` and `lsp-byte-of-position` translate between LSP
+   `(line, character)` and flat byte offsets under a utf-8 or utf-16 encoding.
+   Pure functions over any text string (live buffer or a file), so no
+   `core-buffer-codepoints` dependency: a UTF-8 lead byte gives the sequence
+   length and a 4-byte sequence is exactly the astral case (two utf-16 units).
+   `test.sh` covers line/column mapping, round-trips, the astral utf-16-vs-utf-8
+   difference, and column clamping past the line end.
 
 4. **Protocol** (`scm/lsp.scm`): ports almost verbatim from Phase 1 —
    per-connection state hash-tables, `next-id`, pending-continuation map,
@@ -190,7 +194,7 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    **DONE** — `spawn-process`/`job-write`/`job-kill`, `async-test.sh` echo case.
 2. ~~`scm/json.scm` + tests (round-trip, awkward inputs).~~ **DONE.**
 3. ~~`scm/lsp-frame.scm` (Content-Length framing over chunks) + test.~~ **DONE.**
-4. `scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.
+4. ~~`scm/lsp-position.scm` (byte ↔ line/char, utf-8/utf-16) + test.~~ **DONE.**
 5. `scm/lsp.scm` handshake + `didOpen` + **full-text** `didChange` + diagnostics
    store; prove against a real small server (e.g. a stub or `pylsp`/`gopls` if
    present) with a session test: open a file with a known error, receive

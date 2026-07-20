@@ -18,6 +18,7 @@
 (kmacs-load "stock")
 (kmacs-load "jobs")
 (kmacs-load "lsp-frame")
+(kmacs-load "lsp-position")
 (kmacs-load "journal")
 (kmacs-load "proposals")
 (kmacs-load "capabilities")
