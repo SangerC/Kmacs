@@ -7,17 +7,36 @@
 (define *registers* '())
 (define *keymaps* '())
 (define *client-modes* '())
-(define *messages* '())
+(define *message-sequence* 0)
+(define *message-log* '())              ; newest first: (sequence owner-or-#f text)
+(define *message-cutoffs* '())          ; client/batch -> last cleared sequence
 (define *clients* '())
 (define *client-profiles* '())
 
-(define (message text)
-  (set! *messages* (cons text *messages*))
+(define (message-for owner text)
+  (set! *message-sequence* (+ *message-sequence* 1))
+  (set! *message-log* (cons (list *message-sequence* owner text) *message-log*))
   (core-view-changed)
   text)
 
-(define (messages) (reverse *messages*))
-(define (clear-messages) (set! *messages* '()))
+(define (message text) (message-for (core-current-client) text))
+
+(define (messages)
+  (let* ((owner (or (core-current-client) "batch"))
+         (cutoff (or (get-entry owner *message-cutoffs*) 0)))
+    (let loop ((entries (reverse *message-log*)) (result '()))
+      (if (null? entries) (reverse result)
+          (let ((entry (car entries)))
+            (loop (cdr entries)
+                  (if (and (> (car entry) cutoff)
+                           (or (not (cadr entry)) (equal? owner (cadr entry))))
+                      (cons (caddr entry) result) result)))))))
+
+(define (clear-messages)
+  (let ((owner (or (core-current-client) "batch")))
+    (set! *message-cutoffs*
+          (put-entry owner *message-sequence* *message-cutoffs*)))
+  '())
 
 (define (clients) (reverse *clients*))
 

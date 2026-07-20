@@ -934,6 +934,11 @@ assert receive(second) == '"normal"'
 first.sendall(frame("EVAL", '(begin (handle-key "escape") (mode))'))
 assert receive(first) == '"normal"'
 
+first.sendall(frame("EVAL", '(begin (handle-key "?") (messages))'))
+assert receive(first) == '("unbound key: ?")'
+second.sendall(frame("EVAL", '(messages)'))
+assert receive(second) == '()'
+
 first.sendall(frame("EVAL", '(list (core-current-client) (clients))'))
 assert receive(first) == '("first" ("first" "second"))'
 

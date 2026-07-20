@@ -588,6 +588,15 @@ replacements as dim cyan ghost text, conflicted ghosts as dim red insertions,
 and a status line shows live session state. Ctrl-C detaches the viewer without
 stopping the server.
 
+Messages have explicit ownership too. Synchronous commands post to their
+requesting identity; asynchronous callbacks that captured a requester use
+`message-for` (notably hover), while job/disk failures with no single owner post
+session notices visible to every client. Each identity has its own clear
+cutoff, so acknowledging a shared notice in one viewer does not erase it from
+another. The multi-client test covers private isolation; async job and disk
+tests cover ownerless session delivery, and the LSP test covers captured-owner
+delivery.
+
 `--keys-json` provides a headless path through the identical key and rendering
 stack. `viewer-test.sh` uses it to enter insert mode, type `Hi`, return to
 normal mode, and validate the resulting selection/version. A second readonly

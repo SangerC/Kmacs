@@ -362,7 +362,10 @@
 ;; extensions and agents; this form feeds the ordinary Scheme-owned message
 ;; stream that every viewer already renders.
 (define (lsp-hover-message ft)
-  (lsp-hover ft (lambda (text) (message (or text "no hover information")))))
+  (let ((client (or (core-current-client) "batch")))
+    (lsp-hover ft
+      (lambda (text)
+        (message-for client (or text "no hover information"))))))
 
 ;; --- completion ------------------------------------------------------------
 (define (lsp-completion-byte? byte)
