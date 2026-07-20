@@ -218,7 +218,8 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    callback runs with no current client, so definition/references presentation
    must name the client — the reason cross-client steering was built first).
    `lsp-test.sh` drives all three against `fake-lsp.py` on one persistent
-   connection. Workspace symbols and the references→picker visual still to do.
+   connection. Workspace symbols and references picker presentation were
+   completed in steps 8–9 below.
 7. ~~`render-view` diagnostics field + viewer painting~~ **DONE, including
    forward-mapping.** `lsp-current-diagnostics` finds the current buffer's
    diagnostics across servers; render-view carries a `diagnostics` array;

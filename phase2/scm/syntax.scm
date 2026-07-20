@@ -107,3 +107,42 @@
   (list (list "comment" "comment") (list "string" "string")
         (list "value" "value") (list "keyword" "keyword")
         (list "function" "function")))
+
+;;; Filetype routing is Scheme policy and buffer-local. User-facing structural
+;;; commands infer their grammar instead of requiring language arguments.
+(define *ts-filetypes* '())             ; filetype -> grammar
+(define *ts-buffer-filetypes* '())      ; buffer -> filetype
+
+(define (ts-register-filetype filetype language)
+  (unless (member language (ts-languages))
+    (error 'unknown-grammar "cannot route to an unregistered grammar"))
+  (set! *ts-filetypes* (put-entry filetype language *ts-filetypes*))
+  language)
+
+(define (set-buffer-filetype filetype)
+  (let ((language (get-entry filetype *ts-filetypes*)))
+    (unless language (error 'unknown-filetype "no tree-sitter grammar for filetype"))
+    (set! *ts-buffer-filetypes*
+          (put-entry (core-buffer-name) filetype *ts-buffer-filetypes*))
+    (ts-highlight-enable language)
+    filetype))
+
+(define (buffer-filetype)
+  (or (get-entry (core-buffer-name) *ts-buffer-filetypes*) ""))
+
+(define (ts-current-language)
+  (let ((language (get-entry (buffer-filetype) *ts-filetypes*)))
+    (or language (error 'unknown-filetype "current buffer has no syntax grammar"))))
+
+(define (syntax-select query) (ts-select (ts-current-language) query))
+(define (syntax-expand) (ts-expand (ts-current-language)))
+(define (syntax-children) (ts-children (ts-current-language)))
+(define (syntax-node-at offset) (ts-node-at (ts-current-language) offset))
+
+(define-command "syntax-expand" syntax-expand
+  "Expand selections to their next containing named syntax nodes.")
+(define-command "syntax-children" syntax-children
+  "Replace selections with named children of their syntax nodes.")
+
+(ts-register-filetype "c" "c")
+(ts-register-filetype "scheme" "scheme")

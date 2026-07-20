@@ -676,6 +676,25 @@ assert_eq "tree-sitter highlight spans advance through incremental edits" \
                 (core-apply-transaction "human" 0 (list (list 0 0 " ")))
                 (ts-current-highlight-spans))')"
 
+assert_eq "Scheme filetype routing infers grammar, selection, and highlighting" \
+    '("c" "c" 2 ((4 5) (11 12)) ((0 3 "type" "type") (7 10 "type" "type")))' \
+    "$(run 'int a; int b;' \
+        '(begin (set-buffer-filetype "c")
+                (list (buffer-filetype) (ts-current-language)
+                      (syntax-select "(identifier) @id") (selections)
+                      (ts-current-highlight-spans)))')"
+
+assert_eq "buffer filetype routing is independent across named buffers" \
+    '("scheme" "c")' \
+    "$(run '(define x 1)' \
+        '(begin (set-buffer-filetype "scheme")
+                (core-buffer-create "other-language" "int x;")
+                (switch-buffer "other-language")
+                (set-buffer-filetype "c")
+                (let ((other (buffer-filetype)))
+                  (switch-buffer "*scratch*")
+                  (list (buffer-filetype) other)))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

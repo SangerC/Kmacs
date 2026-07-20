@@ -322,8 +322,8 @@ policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
 `lsp-test.sh` asserts the published diagnostic reaches the model. References
 also reach the existing picker: the request captures its client before the
 asynchronous response, labeled locations are installed for that identity, and
-choosing one reuses the same steering path as definition. Still to come:
-Diagnostics stay anchored before a
+choosing one reuses the same steering path as definition. Diagnostics stay
+anchored before a
 server refresh: their published version and synchronized text define the old
 coordinate space, then the exact buffer change stream forward-maps each marker
 with the same rules used by proposal overlays. Multi-root
@@ -394,6 +394,12 @@ exports neutral byte spans with faces/captures; the terminal viewer alone maps
 faces to ANSI, composes them around proposal overlays, and lets selections take
 visual precedence. Tests cover exact C spans, movement after an edit, and
 terminal styling.
+Grammar routing is likewise Scheme-owned and buffer-local. Filetypes map to
+registered grammars; `set-buffer-filetype` selects the current buffer's route
+and enables its highlighter. `syntax-select`, `syntax-node-at`, `syntax-expand`,
+and `syntax-children` infer that grammar, so interactive policy does not leak a
+language argument into every command. Tests prove two named buffers retain
+independent routes.
 [`tree-sitter-plan.md`](tree-sitter-plan.md) scopes query ranges, structural
 selections, incremental tree handles, and neutral highlight spans.
 

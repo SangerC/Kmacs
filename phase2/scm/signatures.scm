@@ -353,3 +353,15 @@
   '(language string "Configured grammar name."))
 (define-signature "ts-highlight-disable" "Disable tree-sitter highlighting for the current buffer." 'boolean #f 'edit)
 (define-signature "ts-current-highlight-spans" "Return neutral (start end face capture) highlight spans." 'list #f 'read)
+(define-signature "ts-register-filetype" "Route a filetype name to a registered tree-sitter grammar." 'string #f 'edit
+  '(filetype string "Editor filetype name.") '(language string "Registered grammar name."))
+(define-signature "set-buffer-filetype" "Set the current buffer's filetype and enable its configured highlighting." 'string #f 'edit
+  '(filetype string "Registered filetype name."))
+(define-signature "buffer-filetype" "Return the current buffer's filetype or an empty string." 'string #f 'read)
+(define-signature "ts-current-language" "Return the grammar routed from the current buffer's filetype." 'string #f 'read)
+(define-signature "syntax-select" "Select query captures using the current buffer's inferred grammar." 'integer #f 'edit
+  '(query string "Tree-sitter query source."))
+(define-signature "syntax-expand" "Expand selections using the inferred current grammar." 'integer #f 'edit)
+(define-signature "syntax-children" "Select named children using the inferred current grammar." 'integer #f 'edit)
+(define-signature "syntax-node-at" "Return the inferred grammar's innermost node at a byte offset." 'any #f 'read
+  '(offset integer "Byte offset."))
