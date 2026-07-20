@@ -383,6 +383,13 @@ static const char *snapshot_text(Snapshot *snapshot)
     return snapshot->flattened;
 }
 
+static bool snapshots_equal(Snapshot *left, Snapshot *right)
+{
+    return left->length == right->length &&
+           (left->length == 0 ||
+            memcmp(snapshot_text(left), snapshot_text(right), left->length) == 0);
+}
+
 static EditorBuffer *find_buffer(const char *name)
 {
     for (size_t i = 0; i < buffer_count; ++i)
@@ -1985,9 +1992,30 @@ static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
             if (next->length != (size_t)result_encoded) {
                 snapshot_free(next);
                 failure = "journal result length mismatch";
+            } else if (strcmp(kind, "undo") == 0) {
+                if (!undo_count || !snapshots_equal(next, undo_stack[undo_count - 1])) {
+                    snapshot_free(next);
+                    failure = "journal undo does not match recovered history";
+                } else {
+                    stack_push(&redo_stack, &redo_count, &redo_capacity, current);
+                    snapshot_free(next);
+                    current = undo_stack[--undo_count];
+                }
+            } else if (strcmp(kind, "redo") == 0) {
+                if (!redo_count || !snapshots_equal(next, redo_stack[redo_count - 1])) {
+                    snapshot_free(next);
+                    failure = "journal redo does not match recovered history";
+                } else {
+                    stack_push(&undo_stack, &undo_count, &undo_capacity, current);
+                    snapshot_free(next);
+                    current = redo_stack[--redo_count];
+                }
             } else {
-                snapshot_free(current);
+                stack_push(&undo_stack, &undo_count, &undo_capacity, current);
+                stack_clear(redo_stack, &redo_count);
                 current = next;
+            }
+            if (!failure) {
                 buffer_version = (s7_int)version_encoded;
                 log_change(author, kind, deltas, count);
                 recovered->modified = true;

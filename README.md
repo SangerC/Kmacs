@@ -35,7 +35,9 @@ snapshots structurally share unchanged text across edits and undo. That history
 now exposes exact replacement bytes to incremental LSP, journal, syntax, and
 replication consumers. Opt-in write-ahead journals flush those same authored
 records before mutation and recover exact text and history after `SIGKILL`,
-including edit, undo, and redo transactions. Named
+including edit, undo, and redo transactions. Recovery also rebuilds the
+snapshot stacks, so earlier transactions remain undoable and redo branches
+remain usable in the new process. Named
 buffers carry independent histories while connections retain per-buffer views
 and selections. File paths now open as shared named buffers, with native dirty
 tracking, atomic saves, and clean-buffer disk reloads exposed only to

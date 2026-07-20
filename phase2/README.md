@@ -49,9 +49,10 @@ it there.
    buffers, and completion status while clients stay responsive.
 6. **Recovery (done, first form):** opt-in per-buffer write-ahead journals
    replay exact bytes, versions, authorship, edits, undo, and redo after a
-   process crash; event-loop disk watching reloads clean files and protects
-   dirty buffers; an opt-in Scheme diff3 policy merges external changes into
-   dirty buffers and marks overlapping edits in place.
+   process crash and reconstruct persistent undo/redo stacks; event-loop disk
+   watching reloads clean files and protects dirty buffers; an opt-in Scheme
+   diff3 policy merges external changes into dirty buffers and marks
+   overlapping edits in place.
 7. **Migration (under way):** move Phase 1's stock Scheme extensions across,
    extending the native boundary only when a measured constraint demands it.
    The workspace model (identity, ordered roots, opaque metadata,
@@ -889,22 +890,27 @@ stream explicitly.
 `journal-recover` validates the binary header and replays records into a new
 named buffer using the same rope edit construction as live transactions. The
 recovered buffer retains the original monotonic versions and content-bearing
-authored history, and is marked modified for an explicit save decision. A
-truncated final record is ignored: it was written before its corresponding
-memory mutation, so the preceding complete version is the correct crash state.
-Malformed baselines and structurally invalid complete records reject recovery
-and remove the partial buffer.
+authored history, reconstructs the live undo and redo snapshot stacks, and is
+marked modified for an explicit save decision. Recovered transactions can
+therefore be undone and redone normally in the new process. Undo/redo records
+whose target is absent from the reconstructed stack are corruption rather than
+ordinary edits. A truncated final record is ignored: it was written before its
+corresponding memory mutation, so the preceding complete version is the correct
+crash state. Malformed baselines and structurally invalid complete records
+reject recovery and remove the partial buffer.
 
 Journaling is trusted Tier A filesystem authority and is absent from confined
-profiles and MCP schemas. Durability matches the Phase 1 contract: every record
-is `fflush`ed, surviving an editor process crash such as `SIGKILL`; it does not
-promise OS/power-loss durability via per-edit `fsync`.
+profiles and MCP schemas. Every complete transaction is flushed and `fsync`ed
+before its corresponding in-memory mutation; a journaled multi-buffer
+changeset similarly syncs all prepares and then its single session-ledger
+commit point before publication.
 
 `journal-test.sh` enables a journal, commits two authored edits plus undo/redo,
 kills the server with `SIGKILL`, and recovers from a new process. It verifies
-byte-identical content, version 4, authorship, kinds, and every replacement.
-It also proves a torn redo tail recovers version 3, an invalid header creates no
-buffer, and readonly code cannot create a journal file.
+byte-identical content, versions, authorship, kinds, every replacement, and
+usable recovered undo/redo history. It also proves an impossible undo record is
+rejected, a torn tail stops at the preceding complete transaction, an invalid
+header creates no buffer, and readonly code cannot create a journal file.
 
 ```sh
 make phase2-test

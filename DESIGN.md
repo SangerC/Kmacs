@@ -1141,6 +1141,13 @@ an editor crash, not an OS crash (per-keystroke fsync fails the §8.4
 budget); file-backed buffers only; persistent undo and cross-session replay
 remain the unclaimed parts of the §7.5 trio.
 
+*Delivered in phase 2: persistent undo.* Native WAL recovery now reconstructs
+the same immutable snapshot stacks maintained by live edit, undo, and redo
+commits. Recovered history remains undoable across the process boundary, redo
+branches resume normally, and an undo/redo record that cannot match the
+reconstructed stack rejects the WAL as corrupt. Cross-session selective replay
+remains separate product work.
+
 ### 7.6 API stability, and the new twist: agents have knowledge cutoffs
 
 Emacs never breaks and is immortal; Neovim breaks often and churns. Kmacs

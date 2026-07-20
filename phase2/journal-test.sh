@@ -16,6 +16,7 @@ commit_b=$test_tmp/commit-b.wal
 commit_ledger=$test_tmp/commit.ledger
 corrupt_path=$test_tmp/corrupt.wal
 invalid_path=$test_tmp/invalid.wal
+invalid_undo_path=$test_tmp/invalid-undo.wal
 server_log=$test_tmp/server.log
 server_pid=
 
@@ -24,7 +25,7 @@ cleanup() {
         kill -9 "$server_pid" 2>/dev/null || true
         wait "$server_pid" 2>/dev/null || true
     fi
-    rm -f "$socket_path" "$journal_path" "$corrupt_path" "$invalid_path" \
+    rm -f "$socket_path" "$journal_path" "$corrupt_path" "$invalid_path" "$invalid_undo_path" \
           "$other_journal" "$ledger_path" "$ledger_backup" "$server_log" "$test_tmp/live.out"
     rm -f "$prepare_a" "$prepare_b" "$prepare_ledger" \
           "$commit_a" "$commit_b" "$commit_ledger"
@@ -141,6 +142,20 @@ recovered=$(bin/kmacs-core kmacs.scm '' \
 
 expected='("QbcDEF!" 5 #t ((1 "agent" "edit") (2 "human" "edit") (3 "human" "undo") (4 "human" "redo") (5 "group" "changeset-1")) (((0 1 "X")) ((3 6 "DEF!")) ((0 7 "Xbcdef")) ((0 6 "XbcDEF!")) ((0 1 "Q"))) ("Rther" 1 ((1 "group" "changeset-1"))))'
 test "$recovered" = "$expected"
+
+# Replay rebuilds the live snapshot stacks, rather than only reproducing the
+# final bytes. The committed changeset and the earlier edit remain undoable,
+# and redo resumes from the recovered branch.
+persistent_undo=$(bin/kmacs-core kmacs.scm '' \
+    "(begin
+       (journal-recover \"$journal_path\" \"persistent-undo\")
+       (undo \"recovery\")
+       (let ((first (list (core-buffer-text) (core-buffer-version))))
+         (undo \"recovery\")
+         (let ((second (list (core-buffer-text) (core-buffer-version))))
+           (redo \"recovery\")
+           (list first second (core-buffer-text) (core-buffer-version)))))")
+test "$persistent_undo" = '(("XbcDEF!" 6) ("Xbcdef" 7) "XbcDEF!" 8)'
 
 cp "$journal_path" "$corrupt_path"
 corrupt_size=$(wc -c <"$corrupt_path")
@@ -279,8 +294,35 @@ invalid_result=$(bin/kmacs-core kmacs.scm '' \
        (list result (core-buffer-names)))")
 test "$invalid_result" = '("rejected" ("*scratch*"))'
 
+# A syntactically valid undo transaction without an earlier snapshot cannot
+# have arisen from the core. Reject it instead of manufacturing an undo stack.
+python3 - "$invalid_undo_path" <<'PY'
+import struct
+import sys
+
+path = sys.argv[1]
+baseline = b"abc"
+author = b"forged"
+kind = b"undo"
+replacement = b"xyz"
+record = (
+    b"KMACSJ1\n" + b"S" + struct.pack("<Q", len(baseline)) + baseline +
+    b"T" + struct.pack("<Q", 1) +
+    struct.pack("<Q", len(author)) + author +
+    struct.pack("<Q", len(kind)) + kind +
+    struct.pack("<Q", 1) + struct.pack("<Q", len(replacement)) +
+    struct.pack("<QQQ", 0, len(baseline), len(replacement)) + replacement
+)
+open(path, "wb").write(record)
+PY
+invalid_undo=$(bin/kmacs-core kmacs.scm '' \
+    "(catch #t
+       (lambda () (journal-recover \"$invalid_undo_path\" \"forged-undo\") \"accepted\")
+       (lambda failure \"rejected\"))")
+test "$invalid_undo" = '"rejected"'
+
 trap - EXIT HUP INT TERM
-rm -f "$journal_path" "$other_journal" "$ledger_path" "$ledger_backup" "$corrupt_path" "$invalid_path" \
+rm -f "$journal_path" "$other_journal" "$ledger_path" "$ledger_backup" "$corrupt_path" "$invalid_path" "$invalid_undo_path" \
       "$prepare_a" "$prepare_b" "$prepare_ledger" \
       "$commit_a" "$commit_b" "$commit_ledger" "$server_log" "$test_tmp/live.out"
 rmdir "$test_tmp"
