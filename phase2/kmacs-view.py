@@ -68,20 +68,34 @@ def send_key(session, key):
     session.evaluate(f"(handle-key {scheme_string(key)})")
 
 
-def styled_source(encoded, start, end, ranges):
+FACE_STYLES = {"keyword": "\x1b[35m", "type": "\x1b[36m",
+               "string": "\x1b[32m", "value": "\x1b[33m",
+               "comment": "\x1b[2m", "meta": "\x1b[34m",
+               "function": "\x1b[1;34m"}
+
+
+def styled_source(encoded, start, end, ranges, highlights=()):
+    boundaries = {start, end}
+    for left, right in ranges:
+        if left < end and right > start:
+            boundaries.update((max(start, left), min(end, right)))
+    for highlight in highlights:
+        left, right = highlight["start"], highlight["end"]
+        if left < end and right > start:
+            boundaries.update((max(start, left), min(end, right)))
+    points = sorted(boundaries)
     pieces = []
-    cursor = start
-    for selection_start, selection_end in ranges:
-        selection_start = max(selection_start, start)
-        selection_end = min(selection_end, end)
-        if selection_start >= selection_end or selection_start < cursor:
-            continue
-        pieces.append(encoded[cursor:selection_start].decode(errors="replace"))
-        selected = encoded[selection_start:selection_end].decode(errors="replace")
-        pieces.append("\x1b[7m" + selected.replace(
-            "\n", "\x1b[0m\n\x1b[7m") + "\x1b[0m")
-        cursor = selection_end
-    pieces.append(encoded[cursor:end].decode(errors="replace"))
+    for left, right in zip(points, points[1:]):
+        piece = encoded[left:right].decode(errors="replace")
+        selected = any(a <= left and right <= b for a, b in ranges)
+        highlight = next((item for item in highlights
+                          if item["start"] <= left and right <= item["end"]), None)
+        style = "\x1b[7m" if selected else (
+            FACE_STYLES.get(highlight["face"], "") if highlight else "")
+        if style:
+            pieces.append(style + piece.replace("\n", "\x1b[0m\n" + style) + "\x1b[0m")
+        else:
+            pieces.append(piece)
     return "".join(pieces)
 
 
@@ -90,18 +104,20 @@ def styled_rows(model):
     ranges = sorted((min(a, b), max(a, b)) for a, b in model["selections"] if a != b)
     overlays = sorted(model.get("proposals", []),
                       key=lambda item: (item["start"], item["end"], item["name"]))
+    highlights = sorted(model.get("highlights", []),
+                        key=lambda item: (item["start"], item["end"], item["face"]))
     pieces = []
     cursor = 0
     for overlay in overlays:
         start, end = overlay["start"], overlay["end"]
         if not (0 <= start <= end <= len(encoded)) or start < cursor:
             continue
-        pieces.append(styled_source(encoded, cursor, start, ranges))
+        pieces.append(styled_source(encoded, cursor, start, ranges, highlights))
         style = "\x1b[2;31m" if overlay.get("conflict") else "\x1b[2;36m"
         pieces.append(style + overlay["text"].replace(
             "\n", "\x1b[0m\n" + style) + "\x1b[0m")
         cursor = end
-    pieces.append(styled_source(encoded, cursor, len(encoded), ranges))
+    pieces.append(styled_source(encoded, cursor, len(encoded), ranges, highlights))
     return "".join(pieces).split("\n")
 
 

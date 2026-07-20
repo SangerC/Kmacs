@@ -34,6 +34,16 @@
 (define (diagnostics-view-json)
   (string-append "[" (join (map diagnostic-json (lsp-current-diagnostics)) ",") "]"))
 
+(define (highlight-json highlight)
+  (string-append
+    "{\"start\":" (number->string (car highlight)) ","
+    "\"end\":" (number->string (cadr highlight)) ","
+    "\"face\":\"" (json-escape (caddr highlight)) "\","
+    "\"capture\":\"" (json-escape (cadddr highlight)) "\"}"))
+
+(define (highlights-view-json)
+  (string-append "[" (join (map highlight-json (ts-current-highlight-spans)) ",") "]"))
+
 ;; a picker is null when none is open for the requesting client, else its
 ;; labels and highlighted index — the viewer paints the menu from this alone
 (define (picker-view-json)
@@ -71,6 +81,7 @@
     "\"picker\":" (picker-view-json) ","
     "\"completion\":" (completion-view-json) ","
     "\"diagnostics\":" (diagnostics-view-json) ","
+    "\"highlights\":" (highlights-view-json) ","
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
     (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))

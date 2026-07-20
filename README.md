@@ -98,6 +98,9 @@ Scheme policy over those native byte-range services.
 Per-buffer/version trees now replay exact transaction deltas through
 `TSInputEdit` and reuse unchanged subtrees; equivalence tests compare the
 incremental captures with a fresh full parse.
+Scheme-configured tree-sitter highlight queries now produce neutral byte/face
+spans in the render model, backed by compiled-query reuse; the terminal viewer
+paints them with selection precedence and row-damage compatibility.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

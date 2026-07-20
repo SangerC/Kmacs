@@ -346,3 +346,10 @@
   '(language string "Registered grammar name."))
 (define-signature "ts-children" "Replace selections with the named children of their spanning syntax nodes." 'integer #f 'edit
   '(language string "Registered grammar name."))
+(define-signature "ts-set-highlighting" "Register a grammar query and (capture face) mappings." 'integer #f 'edit
+  '(language string "Registered grammar name.") '(query string "Highlight query source.")
+  '(mappings list "List of (capture face) string pairs."))
+(define-signature "ts-highlight-enable" "Enable configured tree-sitter highlighting for the current buffer." 'string #f 'edit
+  '(language string "Configured grammar name."))
+(define-signature "ts-highlight-disable" "Disable tree-sitter highlighting for the current buffer." 'boolean #f 'edit)
+(define-signature "ts-current-highlight-spans" "Return neutral (start end face capture) highlight spans." 'list #f 'read)

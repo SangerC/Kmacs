@@ -104,6 +104,9 @@ static EditorBuffer *last_changed_buffer;
 static size_t session_change_serial;
 static TSParser *ts_c_parser;
 static TSParser *ts_scheme_parser;
+static TSQuery *ts_cached_queries[2];
+static char *ts_cached_query_sources[2];
+static size_t ts_cached_query_lengths[2];
 
 extern const TSLanguage *tree_sitter_c(void);
 extern const TSLanguage *tree_sitter_scheme(void);
@@ -1689,6 +1692,39 @@ static int ts_grammar_index(const char *name)
     return -1;
 }
 
+static TSQuery *ts_query_for(s7_scheme *sc, const char *grammar, const char *source,
+                             size_t source_length)
+{
+    int index = ts_grammar_index(grammar);
+    const TSLanguage *language = ts_language_for(grammar);
+    if (index < 0 || !language) {
+        core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+        return NULL;
+    }
+    if (ts_cached_queries[index] && ts_cached_query_lengths[index] == source_length &&
+        memcmp(ts_cached_query_sources[index], source, source_length) == 0)
+        return ts_cached_queries[index];
+    uint32_t error_offset = 0;
+    TSQueryError error_type = TSQueryErrorNone;
+    TSQuery *query = ts_query_new(language, source, (uint32_t)source_length,
+                                  &error_offset, &error_type);
+    if (!query) {
+        char message[128];
+        snprintf(message, sizeof(message), "tree-sitter query error %d at byte %u",
+                 (int)error_type, error_offset);
+        core_error(sc, "query-error", message);
+        return NULL;
+    }
+    ts_query_delete(ts_cached_queries[index]);
+    free(ts_cached_query_sources[index]);
+    ts_cached_queries[index] = query;
+    ts_cached_query_sources[index] = checked_realloc(NULL, source_length + 1);
+    memcpy(ts_cached_query_sources[index], source, source_length);
+    ts_cached_query_sources[index][source_length] = '\0';
+    ts_cached_query_lengths[index] = source_length;
+    return query;
+}
+
 static TSPoint ts_point_for_byte(const char *text, size_t length, size_t offset)
 {
     TSPoint point = {0, 0};
@@ -1858,17 +1894,10 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
     TSTree *tree = ts_tree_active(sc, s7_string(name));
     if (!tree)
         return core_error(sc, "parse-error", "tree-sitter parse failed");
-    uint32_t error_offset = 0;
-    TSQueryError error_type = TSQueryErrorNone;
-    TSQuery *query = ts_query_new(language, s7_string(source),
-                                  (uint32_t)s7_string_length(source),
-                                  &error_offset, &error_type);
-    if (!query) {
-        char message[128];
-        snprintf(message, sizeof(message), "tree-sitter query error %d at byte %u",
-                 (int)error_type, error_offset);
-        return core_error(sc, "query-error", message);
-    }
+    TSQuery *query = ts_query_for(sc, s7_string(name), s7_string(source),
+                                  (size_t)s7_string_length(source));
+    if (!query)
+        return s7_f(sc);
     TSQueryCursor *cursor = ts_query_cursor_new();
     ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
     s7_pointer result = s7_nil(sc);
@@ -1891,7 +1920,6 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
     }
     result = s7_reverse(sc, result);
     ts_query_cursor_delete(cursor);
-    ts_query_delete(query);
     return result;
 }
 
@@ -2331,6 +2359,12 @@ static void cleanup(void)
     ts_parser_delete(ts_scheme_parser);
     ts_c_parser = NULL;
     ts_scheme_parser = NULL;
+    for (size_t grammar = 0; grammar < 2; ++grammar) {
+        ts_query_delete(ts_cached_queries[grammar]);
+        free(ts_cached_query_sources[grammar]);
+        ts_cached_queries[grammar] = NULL;
+        ts_cached_query_sources[grammar] = NULL;
+    }
     for (size_t i = 0; i < buffer_count; ++i)
         destroy_buffer(buffers[i]);
     free(buffers);

@@ -167,6 +167,17 @@ completion = dict(base, completion={"items": ["apple", "maple"],
 rows = viewer.screen_rows(completion)
 assert rows[-2] == "\x1b[2m  apple\x1b[0m"
 assert rows[-1] == "\x1b[7m> maple\x1b[0m"
+
+syntax = dict(base, text="int main", highlights=[
+    {"start": 0, "end": 3, "face": "type", "capture": "type"},
+    {"start": 4, "end": 8, "face": "function", "capture": "function"}],
+    selections=[])
+rows = viewer.styled_rows(syntax)
+assert rows == ["\x1b[36mint\x1b[0m \x1b[1;34mmain\x1b[0m"]
+
+selected_syntax = dict(syntax, selections=[[4, 8]])
+rows = viewer.styled_rows(selected_syntax)
+assert rows == ["\x1b[36mint\x1b[0m \x1b[7mmain\x1b[0m"]
 PY
 
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null

@@ -36,3 +36,74 @@
                  (selections)))))
     (set-selections ranges)
     (length ranges)))
+
+;;; Highlight policy: query and capture->face maps are live Scheme data. The
+;;; native query service returns neutral byte ranges; render-view carries them
+;;; to viewers without teaching either core or terminal about language syntax.
+(define *ts-highlight-configs* '())      ; grammar -> (query mappings)
+(define *ts-highlight-buffers* '())      ; buffer -> grammar
+
+(define (ts-set-highlighting language query mappings)
+  (unless (and (string? language) (string? query) (list? mappings))
+    (error 'wrong-type-arg "highlight config must be language, query, mapping list"))
+  (for-each
+    (lambda (mapping)
+      (unless (and (list? mapping) (= (length mapping) 2)
+                   (string? (car mapping)) (string? (cadr mapping)))
+        (error 'wrong-type-arg "highlight mapping must be (capture face)")))
+    mappings)
+  ;; Compile once now so an invalid live configuration fails at registration,
+  ;; not later while a viewer is rendering.
+  (ts-query language query)
+  (set! *ts-highlight-configs*
+        (put-entry language (list query mappings) *ts-highlight-configs*))
+  (core-view-changed)
+  (length mappings))
+
+(define (ts-highlight-enable language)
+  (unless (get-entry language *ts-highlight-configs*)
+    (error 'unknown-highlight-config "no highlighting query for grammar"))
+  (set! *ts-highlight-buffers*
+        (put-entry (core-buffer-name) language *ts-highlight-buffers*))
+  (core-view-changed)
+  language)
+
+(define (ts-highlight-disable)
+  (set! *ts-highlight-buffers*
+        (remove-key (core-buffer-name) *ts-highlight-buffers*))
+  (core-view-changed)
+  #t)
+
+(define (ts-current-highlight-spans)
+  (let* ((language (get-entry (core-buffer-name) *ts-highlight-buffers*))
+         (config (and language (get-entry language *ts-highlight-configs*))))
+    (if (not config) '()
+        (let ((mappings (cadr config)))
+          (let loop ((captures (ts-query language (car config))) (out '()))
+            (if (null? captures) (reverse out)
+                (let* ((mapping (assoc (car (car captures)) mappings))
+                       (face (and mapping (cadr mapping))))
+                  (loop (cdr captures)
+                        (if face
+                            (cons (list (caddr (car captures))
+                                        (cadddr (car captures)) face
+                                        (car (car captures))) out)
+                            out)))))))))
+
+(ts-set-highlighting "c"
+  "\"return\" @keyword
+   (primitive_type) @type
+   (number_literal) @value
+   (string_literal) @string
+   (comment) @comment
+   (function_declarator declarator: (identifier) @function)"
+  (list (list "keyword" "keyword") (list "type" "type")
+        (list "value" "value") (list "string" "string")
+        (list "comment" "comment") (list "function" "function")))
+
+(ts-set-highlighting "scheme"
+  "(comment) @comment (string) @string (number) @value
+   (boolean) @value (keyword) @keyword (list . (symbol) @function)"
+  (list (list "comment" "comment") (list "string" "string")
+        (list "value" "value") (list "keyword" "keyword")
+        (list "function" "function")))

@@ -1,6 +1,6 @@
 # Phase 2 tree-sitter migration
 
-Status: **checkpoints 1–4 implemented.** Phase 2 links the repository's vendored
+Status: **checkpoints 1–5 implemented.** Phase 2 links the repository's vendored
 tree-sitter v0.25.9 runtime plus C and Scheme grammars as an in-process pure-C
 library service. `ts-languages` and `ts-parse` prove grammar discovery and
 current-buffer parsing through signed read authority. `ts-query` compiles
@@ -34,9 +34,12 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
    `TSInputEdit`s, and pass the edited tree back to `ts_parser_parse_string` for
    subtree reuse. `ts-status` proves the incremental path ran; tests compare its
    captures with a fresh full parse of identical bytes.
-5. **Highlight model:** compile Scheme-configured queries, emit neutral byte
-   spans/faces in `render-view`, and paint them in the terminal viewer with row
-   damage tests.
+5. **Highlight model (done, first form):** Scheme registers live grammar queries
+   and capture-to-face mappings and enables them per buffer. Native query caches
+   reuse the last compiled query per grammar; `render-view` emits neutral
+   `(start,end,face,capture)` objects. The terminal viewer composes ANSI faces
+   with proposals and gives selections precedence, covered by paint tests and
+   incremental-edit span tests.
 
 Phase 2 currently references the single vendored source under
 `kakoune/src/tree-sitter`; this avoids duplicating third-party code during the

@@ -80,7 +80,7 @@
     completion-items completion-index completion-open? completion-query
     git-current-branch git-status-entries git-status-text
     lsp-ready? lsp-encoding lsp-diagnostics lsp-hover-message
-    ts-languages ts-parse ts-query ts-node-at ts-status
+    ts-languages ts-parse ts-query ts-node-at ts-status ts-current-highlight-spans
     signature-names signature-documentation tool-schemas invoke-tool
     render-view))
 
@@ -116,6 +116,7 @@
     lsp-rename
     lsp-code-action-picker
     ts-languages ts-parse ts-query ts-node-at ts-status ts-select ts-expand ts-children
+    ts-set-highlighting ts-highlight-enable ts-highlight-disable ts-current-highlight-spans
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook

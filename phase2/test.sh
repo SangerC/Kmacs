@@ -663,6 +663,19 @@ assert_eq "tree-sitter incrementally replays deltas and matches a fresh full par
                   (list incremental status
                         (equal? incremental (ts-query "c" "(identifier) @id")))))')"
 
+assert_eq "tree-sitter highlighting is Scheme-configured neutral byte spans" \
+    '((0 3 "type" "type") (4 8 "function" "function") (9 13 "type" "type") (17 23 "keyword" "keyword") (24 25 "value" "value"))' \
+    "$(run 'int main(void) { return 0; }' \
+        '(begin (ts-highlight-enable "c") (ts-current-highlight-spans))')"
+
+assert_eq "tree-sitter highlight spans advance through incremental edits" \
+    '((1 4 "type" "type"))' \
+    "$(run 'int x;' \
+        '(begin (ts-highlight-enable "c")
+                (ts-current-highlight-spans)
+                (core-apply-transaction "human" 0 (list (list 0 0 " ")))
+                (ts-current-highlight-spans))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

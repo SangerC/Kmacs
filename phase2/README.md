@@ -386,6 +386,14 @@ source snapshot they describe. Later requests replay content-bearing history as
 base—then reparse with the edited old tree for subtree reuse. `ts-status`
 exposes cached version and full/incremental counters for verification; the test
 proves an incremental query matches a fresh full parse of identical bytes.
+Highlight policy is live Scheme data: `ts-set-highlighting` registers a query
+and `(capture face)` mappings, while `ts-highlight-enable` chooses a configured
+grammar per named buffer. The native service caches the last compiled query per
+grammar and executes it over the incrementally maintained tree. `render-view`
+exports neutral byte spans with faces/captures; the terminal viewer alone maps
+faces to ANSI, composes them around proposal overlays, and lets selections take
+visual precedence. Tests cover exact C spans, movement after an edit, and
+terminal styling.
 [`tree-sitter-plan.md`](tree-sitter-plan.md) scopes query ranges, structural
 selections, incremental tree handles, and neutral highlight spans.
 
