@@ -224,3 +224,16 @@
   '(name string "Pending proposal branch name."))
 (define-signature "accept-proposals"
   "Preflight and apply every non-overlapping proposal for the current buffer." 'list-of-string #f 'edit)
+(define-signature "workspace-id" "Return the workspace identity." 'string #f 'read)
+(define-signature "set-workspace-id" "Set the workspace identity." 'string #f 'edit
+  '(id string "Workspace identity."))
+(define-signature "workspace-roots" "Return the ordered workspace roots." 'list-of-string #f 'read)
+(define-signature "add-workspace-root" "Add an absolute workspace root." 'string #f 'edit
+  '(path string "Absolute root path."))
+(define-signature "workspace-meta-set" "Set an opaque workspace metadata value." 'any #f 'edit
+  '(key string "Metadata key.") '(value any "Opaque metadata value."))
+(define-signature "workspace-meta-get" "Return an opaque workspace metadata value, or false." 'any #f 'read
+  '(key string "Metadata key."))
+(define-signature "workspace-meta-keys" "Return every workspace metadata key." 'list-of-string #f 'read)
+(define-signature "root-of" "Return the longest workspace root containing a path, or false." 'any #f 'read
+  '(path string "Absolute path to resolve."))

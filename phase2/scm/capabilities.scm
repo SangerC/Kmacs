@@ -74,6 +74,7 @@
     selections selection-ranges selected-texts
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register messages command-names command-documentation
+    workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
     signature-names signature-documentation tool-schemas invoke-tool
     render-view))
 
@@ -95,6 +96,8 @@
     open-file save-buffer reload-buffer merge-disk-buffer fork-buffer
     yank-selections delete-selections paste-register undo redo
     move-characters move-line-boundary select-next-word
+    workspace-id set-workspace-id workspace-roots add-workspace-root
+    workspace-meta-set workspace-meta-get workspace-meta-keys root-of
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook

@@ -428,6 +428,47 @@ assert_eq "direct signed calls enforce runtime contracts" '"rejected"' \
         '(catch #t (lambda () (core-buffer-slice "bad" 2) "applied")
                    (lambda error "rejected"))')"
 
+# Workspace model (DESIGN §9.5). The migrated phase-1 invariant is longest-prefix
+# root resolution with path-boundary correctness: "/w/frontends" is not inside
+# root "/w/frontend", and a nested root outranks its parent.
+assert_eq "workspace root-of respects path boundaries (phase-1 §9.5 invariant)" \
+    '("/w/frontend" #f "/w/frontend")' \
+    "$(run x \
+        '(begin (add-workspace-root "/w/frontend")
+                (list (root-of "/w/frontend/app/main.c")
+                      (root-of "/w/frontends/other.c")
+                      (root-of "/w/frontend")))')"
+
+assert_eq "nested workspace roots win by longest prefix" '"/w/frontend"' \
+    "$(run x \
+        '(begin (add-workspace-root "/w") (add-workspace-root "/w/frontend")
+                (root-of "/w/frontend/x"))')"
+
+assert_eq "workspace identity and opaque metadata round-trip" \
+    '("proj" ("theme") "solarized")' \
+    "$(run x \
+        '(begin (set-workspace-id "proj") (workspace-meta-set "theme" "solarized")
+                (list (workspace-id) (workspace-meta-keys) (workspace-meta-get "theme")))')"
+
+assert_eq "workspace roots keep insertion order and dedupe normalized paths" \
+    '("/a" "/b")' \
+    "$(run x \
+        '(begin (add-workspace-root "/a/") (add-workspace-root "/b")
+                (add-workspace-root "/a") (workspace-roots))')"
+
+assert_eq "readonly may resolve workspace roots" '"/w"' \
+    "$(run x \
+        '(begin (add-workspace-root "/w")
+                (eval-string "(root-of \"/w/x\")" (capability-environment "readonly")))')"
+
+assert_eq "readonly cannot reconfigure the workspace" '"rejected"' \
+    "$(run x \
+        '(catch #t
+           (lambda ()
+             (eval-string "(add-workspace-root \"/evil\")" (capability-environment "readonly"))
+             "applied")
+           (lambda error "rejected"))')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

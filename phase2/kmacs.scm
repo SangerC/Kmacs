@@ -10,6 +10,7 @@
 (kmacs-load "activity")
 (kmacs-load "movement")
 (kmacs-load "merge")
+(kmacs-load "workspace")
 (kmacs-load "stock")
 (kmacs-load "jobs")
 (kmacs-load "journal")
