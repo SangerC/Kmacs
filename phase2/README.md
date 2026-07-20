@@ -232,6 +232,10 @@ ID before it may send a claimed client identity. The capability map then binds
 that identity to its confined profile. Encrypted and authenticated remote
 transport remains separate work. The typed tool-schema projection proven in
 Phase 1 sits above this framing next.
+Frame payloads are capped at 16 MiB, partial headers at 63 bytes, and total
+per-client buffered input at one maximum frame plus one header. Malformed peers
+lose only their own connection; a regression test proves another client keeps
+using the session afterward.
 
 #### Bidirectional transport
 

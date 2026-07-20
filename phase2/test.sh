@@ -961,6 +961,16 @@ unauthenticated.sendall(frame("EVAL", '(core-buffer-text)'))
 assert unauthenticated.recv(1) == b""
 unauthenticated.close()
 
+oversized_header = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+oversized_header.connect(path)
+oversized_header.sendall(b"X" * 64)
+assert oversized_header.recv(1) == b""
+oversized_header.close()
+
+# A malformed peer is contained to its connection; the session stays usable.
+first.sendall(frame("EVAL", '(core-buffer-text)'))
+assert receive(first) == '"abc"'
+
 duplicate = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 duplicate.connect(path)
 duplicate.sendall(frame("HELLO", "first"))

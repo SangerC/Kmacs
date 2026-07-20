@@ -2427,6 +2427,8 @@ static int run_batch(const char *image, const char *initial_text, const char *ex
 
 #define MAX_CLIENTS 32
 #define MAX_FRAME_SIZE (16u * 1024u * 1024u)
+#define MAX_FRAME_HEADER 63u
+#define MAX_BUFFERED_INPUT (MAX_FRAME_SIZE + MAX_FRAME_HEADER + 1u)
 
 typedef struct SessionClient {
     int fd;
@@ -2949,6 +2951,10 @@ static int run_server(const char *image, const char *initial_text, const char *s
                 continue;
             }
             size_t needed = clients[i].length + (size_t)count;
+            if (needed > MAX_BUFFERED_INPUT) {
+                close_client(&clients[i], sc);
+                continue;
+            }
             if (needed > clients[i].capacity) {
                 clients[i].capacity = needed * 2;
                 clients[i].input = checked_realloc(clients[i].input, clients[i].capacity);
@@ -2956,7 +2962,11 @@ static int run_server(const char *image, const char *initial_text, const char *s
             memcpy(clients[i].input + clients[i].length, chunk, (size_t)count);
             clients[i].length = needed;
             size_t serial_before = session_change_serial;
-            if (!process_client(&clients[i], sc))
+            bool valid = process_client(&clients[i], sc);
+            if (valid && !clients[i].expected && clients[i].length > MAX_FRAME_HEADER &&
+                !memchr(clients[i].input, '\n', clients[i].length))
+                valid = false;
+            if (!valid)
                 close_client(&clients[i], sc);
             if (session_change_serial != serial_before)
                 broadcast_pending_version_events(clients, sc);
