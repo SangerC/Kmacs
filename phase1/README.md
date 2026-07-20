@@ -644,10 +644,16 @@ cd ../test && LC_ALL=C.UTF-8 ./run   # upstream suite: 533 tests, 0 failures
   no-local-edits reloads wholesale; and `autoreload=merge` auto-merges a live
   external change with no user action.
 
-## Phase-1 status: the thesis is demonstrated
+## Phase-1 status: COMPLETE — the thesis is demonstrated
+
+Phase 1 is closed as of the `phase1-complete` milestone branch. Every item
+below is built and green (`make test`: upstream 533/0, this suite 123
+assertions, bridge 11/11); the only open entries in "Next" are deliberate
+deferrals (the reparse micro-opt, the v2 persistent-rope fork) and minor
+refinements that phase 2 naturally absorbs.
 
 Every architectural claim phase 1 set out to prove is now built and
-end-to-end tested (upstream 533/0, this suite ~105 assertions, bridge 11/11):
+end-to-end tested (upstream 533/0, this suite 123 assertions, bridge 11/11):
 
 - the in-process extension substrate — §1's four-point checklist, live and
   synchronous, errors contained both ways;
