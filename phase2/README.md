@@ -424,13 +424,14 @@ A rejected part therefore leaves every buffer byte- and version-identical.
 
 Changesets also fixed event fan-out: the core retains a pending-notification bit
 per changed buffer, so watchers on every affected buffer wake after one request
-instead of only watchers of the final part. The first form deliberately rejects
-journal-enabled buffers. Independent WAL records could recover only half a
-changeset after a crash; support waits for an explicit prepare/group-commit WAL
-format rather than weakening the atomicity claim.
-The required prepare/commit protocol and crash matrix are specified in
-[`changeset-wal-plan.md`](changeset-wal-plan.md); notably, per-buffer commit
-markers are insufficient because a crash can occur between their fsyncs.
+instead of only watchers of the final part. Journaled changesets require every
+changed target to be journaled and a trusted `journal-ledger-enable` session
+ledger. The core syncs a prepare record to each buffer WAL, syncs one ledger
+commit as the linearization point, and only then publishes the prepared rope
+snapshots. Recovery verifies the immutable ledger identity and group commit;
+uncommitted/torn prepares remain inert, while missing or mismatched ledgers fail
+closed. [`changeset-wal-plan.md`](changeset-wal-plan.md) records the format and
+tested crash matrix.
 
 LSP rename is the first changeset consumer. Scheme normalizes both
 `WorkspaceEdit.documentChanges` and `WorkspaceEdit.changes`, opens each target,

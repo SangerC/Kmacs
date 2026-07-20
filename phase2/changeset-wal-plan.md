@@ -1,8 +1,9 @@
 # Crash-atomic changesets across per-buffer journals
 
-Status: **designed, not implemented.** In-memory multi-buffer changesets are
-atomic. `core-apply-changeset` currently rejects any journal-enabled target so
-crash recovery cannot claim weaker semantics than the live editor.
+Status: **implemented.** In-memory and journaled multi-buffer changesets share
+one atomic boundary. `journal-ledger-enable` creates a durable session ledger
+with an immutable identity; `core-apply-changeset` rejects mixed journal
+authority and uses the protocol below when every changed target is journaled.
 
 ## Why a marker in every buffer WAL is insufficient
 
@@ -17,7 +18,7 @@ crash, prepared journaled buffers could recover while an unjournaled target has
 no durable state. Group-WAL support must therefore require that either every
 changed target is journaled or none is.
 
-## Required format
+## Implemented format
 
 Use one session-level commit ledger as the sole commit point:
 
@@ -41,15 +42,11 @@ inference breaks when buffers journal to different filesystems or recovery moves
 a WAL. The server should create the ledger before accepting journal-enabled
 changesets and retain an immutable ledger identifier in each prepare record.
 
-## Tests required before removing the rejection
+## Recovery matrix
 
-- crash before any prepare: neither buffer recovers the changeset;
-- crash after one/all prepares but before ledger commit: neither recovers it;
-- crash after ledger commit but before live publication: both recover it;
-- normal commit: both recover identical group identity, author, and bytes;
-- torn prepare and torn ledger tails retain the last fully committed state;
-- one stale part writes no prepare record;
-- mixed journal authority is rejected before any write;
-- recovery with a missing or mismatched ledger fails closed.
-
-Until these pass, `journal-group-unsupported` is the intentional boundary.
+`journal-test.sh` covers normal two-buffer recovery with identical group identity,
+author, bytes, and versions; stale preflight without WAL growth; mixed-authority
+rejection; a crash after the first prepare; a crash after the ledger commit but
+before live publication; a valid ledger without a commit; torn prepare and
+ledger tails; and missing-ledger fail-closed behavior. The ordinary preflight
+tests cover rejection before any prepare.

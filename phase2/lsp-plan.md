@@ -262,11 +262,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     rejects unknown/duplicate/stale/invalid parts before mutation, preconstructs
     every next immutable rope, then publishes all parts with one shared
     `changeset-N` history kind and authorship. Per-buffer pending notifications
-    wake viewers of every changed buffer. Journal-enabled buffers are rejected
-    until the WAL has an explicit group-commit record, preserving honest crash
-    semantics.
-    [`changeset-wal-plan.md`](changeset-wal-plan.md) specifies the required
-    single session-ledger commit point and recovery matrix.
+    wake viewers of every changed buffer. Journaled changesets prepare every
+    buffer WAL and commit through one durable session ledger before publishing;
+    mixed journal authority rejects before writing.
+    [`changeset-wal-plan.md`](changeset-wal-plan.md) specifies the implemented
+    commit point and recovery matrix.
 15. ~~WorkspaceEdit normalization + rename~~ **DONE.** Scheme accepts both
     `documentChanges` and `changes`, opens targets, converts ranges against each
     file under the negotiated encoding, and preserves response/synchronized
@@ -294,8 +294,6 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 
 ## Out of scope for v1 (record so it is not silently dropped)
 
-- Crash-atomic changesets involving journal-enabled buffers — needs WAL
-  prepare/group-commit records; the current primitive rejects them.
 - Nonblocking stdin write queue (v1 blocking write is fine at LSP frame sizes).
 - Server→client requests beyond implemented `workspace/applyEdit` are answered
   empty, as in Phase 1.

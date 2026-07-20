@@ -141,6 +141,9 @@ static CapabilityBinding *capability_bindings;
 static size_t capability_binding_count;
 static char *default_profile;
 static bool capability_map_active;
+static FILE *changeset_ledger;
+static char *changeset_ledger_path;
+static char *changeset_ledger_id;
 static size_t rope_nodes_live;
 static size_t rope_leaves_live;
 static size_t rope_leaf_bytes_live;
@@ -532,16 +535,12 @@ static bool write_u64(FILE *file, uint64_t value)
     return fwrite(bytes, 1, sizeof(bytes), file) == sizeof(bytes);
 }
 
-static bool journal_write_transaction(EditorBuffer *buffer, const char *author,
-                                      const char *kind, const Delta *deltas,
-                                      size_t delta_count, size_t resulting_length,
-                                      s7_int version)
+static bool journal_write_body(FILE *file, const char *author, const char *kind,
+                               const Delta *deltas, size_t delta_count,
+                               size_t resulting_length, s7_int version)
 {
-    if (!buffer->journal)
-        return true;
-    FILE *file = buffer->journal;
     size_t author_length = strlen(author), kind_length = strlen(kind);
-    bool okay = fputc('T', file) != EOF && write_u64(file, (uint64_t)version) &&
+    bool okay = write_u64(file, (uint64_t)version) &&
                 write_u64(file, (uint64_t)author_length) &&
                 fwrite(author, 1, author_length, file) == author_length &&
                 write_u64(file, (uint64_t)kind_length) &&
@@ -554,7 +553,86 @@ static bool journal_write_transaction(EditorBuffer *buffer, const char *author,
                write_u64(file, (uint64_t)deltas[i].new_length) &&
                fwrite(deltas[i].text, 1, deltas[i].new_length, file) ==
                    deltas[i].new_length;
-    return okay && fflush(file) == 0;
+    return okay;
+}
+
+static bool flush_durable(FILE *file)
+{
+    return fflush(file) == 0 && fsync(fileno(file)) == 0;
+}
+
+static bool journal_write_transaction(EditorBuffer *buffer, const char *author,
+                                      const char *kind, const Delta *deltas,
+                                      size_t delta_count, size_t resulting_length,
+                                      s7_int version)
+{
+    if (!buffer->journal)
+        return true;
+    return fputc('T', buffer->journal) != EOF &&
+           journal_write_body(buffer->journal, author, kind, deltas, delta_count,
+                              resulting_length, version) &&
+           flush_durable(buffer->journal);
+}
+
+static bool journal_write_prepare(EditorBuffer *buffer, const char *group,
+                                  const char *author, const Delta *deltas,
+                                  size_t delta_count, size_t resulting_length,
+                                  s7_int version)
+{
+    size_t group_length = strlen(group);
+    size_t path_length = strlen(changeset_ledger_path);
+    size_t id_length = strlen(changeset_ledger_id);
+    FILE *file = buffer->journal;
+    return fputc('P', file) != EOF &&
+           write_u64(file, group_length) &&
+           fwrite(group, 1, group_length, file) == group_length &&
+           write_u64(file, path_length) &&
+           fwrite(changeset_ledger_path, 1, path_length, file) == path_length &&
+           write_u64(file, id_length) &&
+           fwrite(changeset_ledger_id, 1, id_length, file) == id_length &&
+           journal_write_body(file, author, group, deltas, delta_count,
+                              resulting_length, version) &&
+           flush_durable(file);
+}
+
+static bool ledger_write_commit(const char *group)
+{
+    size_t length = strlen(group);
+    return fputc('C', changeset_ledger) != EOF && write_u64(changeset_ledger, length) &&
+           fwrite(group, 1, length, changeset_ledger) == length &&
+           flush_durable(changeset_ledger);
+}
+
+static s7_pointer core_journal_ledger_enable(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer path = s7_car(args);
+    if (!s7_is_string(path))
+        return s7_wrong_type_arg_error(sc, "core-journal-ledger-enable", 1, path, "a string");
+    if (changeset_ledger)
+        return core_error(sc, "journal-ledger-active", "a changeset ledger is already active");
+    FILE *file = fopen(s7_string(path), "wb");
+    if (!file)
+        return core_error(sc, "file-error", strerror(errno));
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    char identity[96];
+    snprintf(identity, sizeof(identity), "%lld-%lld-%ld", (long long)getpid(),
+             (long long)now.tv_sec, now.tv_nsec);
+    const char magic[] = "KMACSL1\n";
+    size_t identity_length = strlen(identity);
+    bool okay = fwrite(magic, 1, sizeof(magic) - 1, file) == sizeof(magic) - 1 &&
+                write_u64(file, identity_length) &&
+                fwrite(identity, 1, identity_length, file) == identity_length &&
+                flush_durable(file);
+    if (!okay) {
+        int saved = errno;
+        fclose(file);
+        return core_error(sc, "file-error", strerror(saved));
+    }
+    changeset_ledger = file;
+    changeset_ledger_path = copy_c_string(s7_string(path));
+    changeset_ledger_id = copy_c_string(identity);
+    return s7_make_string(sc, changeset_ledger_path);
 }
 
 static s7_pointer core_journal_enable(s7_scheme *sc, s7_pointer args)
@@ -572,7 +650,7 @@ static s7_pointer core_journal_enable(s7_scheme *sc, s7_pointer args)
     bool okay = fwrite(magic, 1, sizeof(magic) - 1, file) == sizeof(magic) - 1 &&
                 fputc('S', file) != EOF && write_u64(file, (uint64_t)current->length) &&
                 fwrite(text, 1, current->length, file) == current->length &&
-                fflush(file) == 0;
+                flush_durable(file);
     if (!okay) {
         int saved = errno;
         fclose(file);
@@ -1182,9 +1260,8 @@ static void free_changeset_entries(ChangesetEntry *entries, size_t count)
 
 /* Atomic multi-buffer exact-version edit. Every name, version, range, and
    replacement is validated and every next snapshot is constructed before any
-   live buffer pointer changes. Journal-enabled buffers are rejected until the
-   WAL has a group commit record; silently writing independent WAL entries would
-   violate crash atomicity. */
+   live buffer pointer changes. Journaled changesets prepare every buffer WAL,
+   then use one durable session-ledger append as their commit point. */
 static s7_pointer core_apply_changeset(s7_scheme *sc, s7_pointer args)
 {
     static size_t changeset_counter;
@@ -1231,11 +1308,6 @@ static s7_pointer core_apply_changeset(s7_scheme *sc, s7_pointer args)
             free_changeset_entries(entries, count);
             return core_error(sc, "stale", "changeset base version does not match");
         }
-        if (buffer->journal) {
-            free_changeset_entries(entries, count);
-            return core_error(sc, "journal-group-unsupported",
-                              "changesets cannot include a journal-enabled buffer yet");
-        }
         entries[i].buffer = buffer;
         entries[i].edits = parse_edits(sc, s7_caddr(value), buffer->snapshot->length,
                                        &entries[i].edit_count);
@@ -1252,7 +1324,50 @@ static s7_pointer core_apply_changeset(s7_scheme *sc, s7_pointer args)
                                          entries[i].edit_count);
     }
     char kind[64];
+    bool any_journaled = false, any_unjournaled = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!entries[i].edit_count)
+            continue;
+        if (entries[i].buffer->journal)
+            any_journaled = true;
+        else
+            any_unjournaled = true;
+    }
+    if (any_journaled && any_unjournaled) {
+        free_changeset_entries(entries, count);
+        return core_error(sc, "journal-group-mixed",
+                          "every changed buffer must either be journaled or unjournaled");
+    }
+    if (any_journaled && !changeset_ledger) {
+        free_changeset_entries(entries, count);
+        return core_error(sc, "journal-ledger-inactive",
+                          "journaled changesets require a session commit ledger");
+    }
     snprintf(kind, sizeof(kind), "changeset-%zu", ++changeset_counter);
+    if (any_journaled) {
+        size_t prepared_count = 0;
+        for (size_t i = 0; i < count; ++i) {
+            if (!entries[i].edit_count)
+                continue;
+            if (!journal_write_prepare(entries[i].buffer, kind, s7_string(author_value),
+                                       entries[i].deltas, entries[i].edit_count,
+                                       entries[i].next->length,
+                                       entries[i].buffer->version + 1)) {
+                free_changeset_entries(entries, count);
+                return core_error(sc, "file-error", "cannot prepare changeset journal");
+            }
+            prepared_count++;
+            const char *crash_after = getenv("KMACS_TEST_CRASH_AFTER_PREPARE");
+            if (crash_after && strtoull(crash_after, NULL, 10) == prepared_count)
+                _exit(85); /* deterministic durability-boundary regression hook */
+        }
+        if (!ledger_write_commit(kind)) {
+            free_changeset_entries(entries, count);
+            return core_error(sc, "file-error", "cannot commit changeset ledger");
+        }
+        if (getenv("KMACS_TEST_CRASH_AFTER_LEDGER_COMMIT"))
+            _exit(86); /* prove recovery does not depend on live publication */
+    }
     EditorBuffer *previous = active_buffer;
     for (size_t i = 0; i < count; ++i) {
         EditorBuffer *buffer = entries[i].buffer;
@@ -1519,6 +1634,55 @@ static void remove_buffer_object(EditorBuffer *buffer)
     destroy_buffer(buffer);
 }
 
+/* 1 committed, 0 well-formed ledger without this commit, -1 unavailable or
+   corrupt. A torn final commit is ignored like a torn buffer-WAL tail. */
+static int ledger_has_commit(const char *path, const char *identity, const char *group)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return -1;
+    char magic[8];
+    uint64_t identity_encoded;
+    size_t identity_length = 0;
+    char *actual_identity = NULL;
+    if (fread(magic, 1, sizeof(magic), file) != sizeof(magic) ||
+        memcmp(magic, "KMACSL1\n", sizeof(magic)) != 0 ||
+        !read_u64(file, &identity_encoded) || identity_encoded > 1024u ||
+        !(actual_identity = read_journal_blob(file, identity_encoded, &identity_length))) {
+        fclose(file);
+        free(actual_identity);
+        return -1;
+    }
+    bool identity_matches = strlen(identity) == identity_length &&
+                            memcmp(identity, actual_identity, identity_length) == 0;
+    free(actual_identity);
+    if (!identity_matches) {
+        fclose(file);
+        return -1;
+    }
+    int result = 0;
+    while (true) {
+        int record = fgetc(file);
+        if (record == EOF)
+            break;
+        uint64_t length_encoded;
+        size_t length = 0;
+        char *name = NULL;
+        if (record != 'C' || !read_u64(file, &length_encoded) || length_encoded > 1024u ||
+            !(name = read_journal_blob(file, length_encoded, &length))) {
+            if (!feof(file))
+                result = -1;
+            free(name);
+            break;
+        }
+        if (strlen(group) == length && memcmp(group, name, length) == 0)
+            result = 1;
+        free(name);
+    }
+    fclose(file);
+    return result;
+}
+
 static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
 {
     s7_pointer path_value = s7_car(args);
@@ -1556,12 +1720,36 @@ static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
             failure = "cannot read journal";
             break;
         }
-        uint64_t version_encoded, author_encoded, kind_encoded, count_encoded, result_encoded;
+        uint64_t version_encoded = 0, author_encoded = 0, kind_encoded = 0;
+        uint64_t count_encoded = 0, result_encoded = 0;
         size_t author_length = 0, kind_length = 0;
         char *author = NULL, *kind = NULL;
+        char *group = NULL, *ledger_path = NULL, *ledger_identity = NULL;
         Delta *deltas = NULL;
         size_t count = 0;
-        if (record != 'T' || !read_u64(file, &version_encoded) ||
+        bool prepared = record == 'P';
+        if (prepared) {
+            uint64_t group_encoded, path_encoded, identity_encoded;
+            size_t ignored = 0;
+            if (!read_u64(file, &group_encoded) || group_encoded > 1024u ||
+                !(group = read_journal_blob(file, group_encoded, &ignored)) ||
+                !read_u64(file, &path_encoded) || path_encoded > 1024u * 1024u ||
+                !(ledger_path = read_journal_blob(file, path_encoded, &ignored)) ||
+                !read_u64(file, &identity_encoded) || identity_encoded > 1024u ||
+                !(ledger_identity = read_journal_blob(file, identity_encoded, &ignored)))
+                failure = "invalid journal prepare header";
+        }
+        if (!failure && record != 'T' && record != 'P')
+            failure = "invalid journal record";
+        if (failure) {
+            free(group);
+            free(ledger_path);
+            free(ledger_identity);
+            if (feof(file))
+                failure = NULL;
+            break;
+        }
+        if (!failure && (!read_u64(file, &version_encoded) ||
             !read_u64(file, &author_encoded) ||
             author_encoded > 1024u * 1024u ||
             !(author = read_journal_blob(file, author_encoded, &author_length)) ||
@@ -1571,9 +1759,12 @@ static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
             !read_u64(file, &count_encoded) || count_encoded > SIZE_MAX ||
             count_encoded > 1000000 || !read_u64(file, &result_encoded) ||
             result_encoded > SIZE_MAX || version_encoded > INT64_MAX ||
-            version_encoded != (uint64_t)(buffer_version + 1)) {
+            version_encoded != (uint64_t)(buffer_version + 1))) {
             free(author);
             free(kind);
+            free(group);
+            free(ledger_path);
+            free(ledger_identity);
             failure = "invalid journal transaction header";
             break;
         }
@@ -1596,9 +1787,14 @@ static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
             deltas[i].old_end = (size_t)end;
             deltas[i].new_length = text_length;
         }
-        if (!failure && !valid_replay_deltas(deltas, count, current->length))
+        int commit = 1;
+        if (!failure && prepared)
+            commit = ledger_has_commit(ledger_path, ledger_identity, group);
+        if (!failure && commit < 0)
+            failure = "missing, mismatched, or corrupt changeset ledger";
+        if (!failure && commit > 0 && !valid_replay_deltas(deltas, count, current->length))
             failure = "invalid journal edit range";
-        if (!failure) {
+        if (!failure && commit > 0) {
             Edit *edits = checked_realloc(NULL, count * sizeof(*edits));
             for (size_t i = 0; i < count; ++i)
                 edits[i] = (Edit){deltas[i].start, deltas[i].old_end,
@@ -1618,6 +1814,9 @@ static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
         }
         free(author);
         free(kind);
+        free(group);
+        free(ledger_path);
+        free(ledger_identity);
         free_deltas(deltas, count);
         if (failure && feof(file)) {
             failure = NULL;
@@ -2315,6 +2514,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return content-bearing transactions after a buffer version.");
     s7_define_function(sc, "core-journal-enable", core_journal_enable, 1, 0, false,
                        "Start a flushed write-ahead journal for the current buffer.");
+    s7_define_function(sc, "core-journal-ledger-enable", core_journal_ledger_enable, 1, 0, false,
+                       "Create the durable session commit ledger for journaled changesets.");
     s7_define_function(sc, "core-journal-disable", core_journal_disable, 0, 0, false,
                        "Close the current buffer's write-ahead journal.");
     s7_define_function(sc, "core-journal-recover", core_journal_recover, 2, 0, false,
@@ -2357,6 +2558,13 @@ static void define_primitives(s7_scheme *sc)
 
 static void cleanup(void)
 {
+    if (changeset_ledger)
+        fclose(changeset_ledger);
+    changeset_ledger = NULL;
+    free(changeset_ledger_path);
+    free(changeset_ledger_id);
+    changeset_ledger_path = NULL;
+    changeset_ledger_id = NULL;
     ts_parser_delete(ts_c_parser);
     ts_parser_delete(ts_scheme_parser);
     ts_c_parser = NULL;

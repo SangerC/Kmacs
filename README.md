@@ -80,11 +80,10 @@ that raced with a newer edit.
 Phase 2 now also has exact-version atomic multi-buffer changesets: every named
 part and next rope snapshot preflights before any live buffer changes, all parts
 share authorship and a changeset history identity, and viewers of every affected
-buffer are notified. Journal-enabled parts remain rejected pending WAL group
-commit records.
-The group-WAL design is now explicitly scoped around one durable session ledger;
-duplicating commit markers across buffer WALs is correctly rejected as
-non-atomic.
+buffer are notified. Journaled changesets prepare and sync every buffer WAL,
+then sync one session-ledger commit before publishing any live snapshot. That
+single durable point makes recovery all-or-nothing; mixed journal authority is
+rejected because an unjournaled part could not survive a crash.
 LSP rename now consumes that boundary: Scheme normalizes either WorkspaceEdit
 encoding and lands multi-file results as one `lsp-rename` changeset. A tested
 edit-before-response race makes one stale target reject every part.

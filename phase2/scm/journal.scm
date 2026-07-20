@@ -3,6 +3,9 @@
 (define (journal-enable path)
   (core-journal-enable path))
 
+(define (journal-ledger-enable path)
+  (core-journal-ledger-enable path))
+
 (define (journal-disable)
   (core-journal-disable))
 
