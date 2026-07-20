@@ -149,12 +149,17 @@ static size_t rope_leaves_live;
 static size_t rope_leaf_bytes_live;
 
 #define MAX_JOBS 32
+#define MAX_JOB_INPUT (16u * 1024u * 1024u)
 typedef struct {
     int fd;         /* stdout read end */
     int in_fd;      /* stdin write end, or -1 for a plain (write-less) job */
     pid_t pid;
     s7_int id;
     bool output_closed;
+    char *input;
+    size_t input_offset;
+    size_t input_length;
+    size_t input_capacity;
 } AsyncJob;
 static AsyncJob jobs[MAX_JOBS];
 static s7_int next_job_id = 1;
@@ -2331,6 +2336,9 @@ static s7_pointer core_spawn_process(s7_scheme *sc, s7_pointer args)
     int flags = fcntl(out_pipe[0], F_GETFL, 0);
     if (flags >= 0)
         (void)fcntl(out_pipe[0], F_SETFL, flags | O_NONBLOCK);
+    flags = fcntl(in_pipe[1], F_GETFL, 0);
+    if (flags >= 0)
+        (void)fcntl(in_pipe[1], F_SETFL, flags | O_NONBLOCK);
     s7_int id = next_job_id++;
     jobs[slot] = (AsyncJob){.fd = out_pipe[0], .in_fd = in_pipe[1], .pid = pid, .id = id};
     return s7_make_integer(sc, id);
@@ -2342,6 +2350,28 @@ static AsyncJob *find_job(s7_int id)
         if (jobs[i].pid > 0 && jobs[i].id == id)
             return &jobs[i];
     return NULL;
+}
+
+static bool flush_job_input(AsyncJob *job)
+{
+    while (job->input_offset < job->input_length) {
+        ssize_t count = write(job->in_fd, job->input + job->input_offset,
+                              job->input_length - job->input_offset);
+        if (count > 0) {
+            job->input_offset += (size_t)count;
+            continue;
+        }
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return true;
+        close(job->in_fd);
+        job->in_fd = -1;
+        return false;
+    }
+    job->input_offset = 0;
+    job->input_length = 0;
+    return true;
 }
 
 static s7_pointer core_job_write(s7_scheme *sc, s7_pointer args)
@@ -2358,7 +2388,22 @@ static s7_pointer core_job_write(s7_scheme *sc, s7_pointer args)
     if (job->in_fd < 0)
         return core_error(sc, "no-stdin", "job has no writable input");
     size_t length = (size_t)s7_string_length(data);
-    if (!write_all(job->in_fd, s7_string(data), length))
+    size_t queued = job->input_length - job->input_offset;
+    if (length > MAX_JOB_INPUT - queued)
+        return core_error(sc, "job-input-full", "queued process input exceeds 16 MiB");
+    if (job->input_offset && queued)
+        memmove(job->input, job->input + job->input_offset, queued);
+    job->input_offset = 0;
+    job->input_length = queued;
+    size_t needed = queued + length;
+    if (needed > job->input_capacity) {
+        job->input_capacity = needed;
+        job->input = checked_realloc(job->input, needed);
+    }
+    if (length)
+        memcpy(job->input + queued, s7_string(data), length);
+    job->input_length = needed;
+    if (!flush_job_input(job))
         return core_error(sc, "process-error", strerror(errno));
     return s7_make_integer(sc, (s7_int)length);
 }
@@ -2988,6 +3033,7 @@ static void reap_jobs(s7_scheme *sc)
                      WIFSIGNALED(wait_status) ? 128 + WTERMSIG(wait_status) : 1;
         if (jobs[i].in_fd >= 0)
             close(jobs[i].in_fd);
+        free(jobs[i].input);
         notify_job(sc, jobs[i].id, "", 0, true, status);
         jobs[i] = (AsyncJob){.fd = -1, .in_fd = -1};
     }
@@ -3005,6 +3051,7 @@ static void stop_jobs(void)
             close(jobs[i].fd);
         if (jobs[i].in_fd >= 0)
             close(jobs[i].in_fd);
+        free(jobs[i].input);
         (void)waitpid(jobs[i].pid, NULL, 0);
         jobs[i] = (AsyncJob){.fd = -1, .in_fd = -1};
     }
@@ -3091,7 +3138,7 @@ static int run_server(const char *image, const char *initial_text, const char *s
     session_clients = clients;
 
     while (server_running) {
-        struct pollfd descriptors[MAX_CLIENTS + MAX_JOBS + 1];
+        struct pollfd descriptors[MAX_CLIENTS + MAX_JOBS * 2 + 1];
         descriptors[0] = (struct pollfd){.fd = listener, .events = POLLIN};
         for (size_t i = 0; i < MAX_CLIENTS; ++i)
             descriptors[i + 1] = (struct pollfd){.fd = clients[i].fd, .events = POLLIN};
@@ -3099,7 +3146,13 @@ static int run_server(const char *image, const char *initial_text, const char *s
             descriptors[MAX_CLIENTS + 1 + i] =
                 (struct pollfd){.fd = (jobs[i].pid > 0 && !jobs[i].output_closed) ? jobs[i].fd : -1,
                                 .events = POLLIN};
-        int ready = poll(descriptors, MAX_CLIENTS + MAX_JOBS + 1, 50);
+        for (size_t i = 0; i < MAX_JOBS; ++i)
+            descriptors[MAX_CLIENTS + MAX_JOBS + 1 + i] =
+                (struct pollfd){.fd = (jobs[i].pid > 0 && jobs[i].in_fd >= 0 &&
+                                       jobs[i].input_offset < jobs[i].input_length)
+                                          ? jobs[i].in_fd : -1,
+                                .events = POLLOUT};
+        int ready = poll(descriptors, MAX_CLIENTS + MAX_JOBS * 2 + 1, 50);
         if (ready < 0) {
             if (errno == EINTR)
                 continue;
@@ -3129,6 +3182,13 @@ static int run_server(const char *image, const char *initial_text, const char *s
                 read_job_output(&jobs[i], sc);
                 if (session_change_serial != serial_before)
                     broadcast_pending_version_events(clients, sc);
+            }
+            short input_events = descriptors[MAX_CLIENTS + MAX_JOBS + 1 + i].revents;
+            if (jobs[i].pid > 0 && (input_events & POLLOUT))
+                (void)flush_job_input(&jobs[i]);
+            else if (jobs[i].pid > 0 && (input_events & (POLLHUP | POLLERR | POLLNVAL))) {
+                close(jobs[i].in_fd);
+                jobs[i].in_fd = -1;
             }
         }
         size_t serial_before_reap = session_change_serial;

@@ -253,6 +253,11 @@ profiles. The async test spawns `cat`, writes a line, reads the identical line
 back off the event loop, and kills the process — proving the round trip with no
 protocol server involved. `SIGPIPE` is ignored process-wide so a server dying
 mid-write cannot fell the editor.
+Process stdin is nonblocking and backed by a bounded 16 MiB ordered queue per
+job. The poll loop drains queued bytes only when the pipe is writable, so a
+language server applying backpressure cannot freeze unrelated editor clients;
+the async regression holds a 1 MiB write behind an unread pipe and proves a
+second client still evaluates immediately.
 
 ### Synchronous capture and the git extension
 

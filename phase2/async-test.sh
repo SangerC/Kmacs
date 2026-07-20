@@ -147,6 +147,52 @@ test "$echo_state" = '"ping
 killed=$(./kmacs-client.py --client echo-killer "$socket_path" "(job-kill $proc_id)")
 test "$killed" = '#t'
 
+# Backpressure must not block the editor loop. This child leaves stdin unread
+# long enough to fill the kernel pipe; a 1 MiB write is accepted into the
+# bounded native queue immediately, and another client remains responsive.
+slow_id=$(./kmacs-client.py --client slow-reader "$socket_path" \
+    '(spawn-process "sleep 0.8; cat >/dev/null")')
+python3 - "$socket_path" "$slow_id" <<'PY'
+import socket
+import sys
+import time
+
+path, job_id = sys.argv[1], sys.argv[2]
+
+def frame(kind, payload):
+    data = payload.encode()
+    return f"{kind} {len(data)}\n".encode() + data
+
+def receive(client):
+    header = bytearray()
+    while not header.endswith(b"\n"):
+        header.extend(client.recv(1))
+    kind, length = header[:-1].decode().split(" ", 1)
+    payload = bytearray()
+    while len(payload) < int(length):
+        payload.extend(client.recv(int(length) - len(payload)))
+    return kind, payload.decode()
+
+writer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+writer.connect(path)
+writer.sendall(frame("HELLO", "backpressure-writer"))
+assert receive(writer) == ("OK", "#t")
+payload = f'(job-write {job_id} "' + ("x" * (1024 * 1024)) + '")'
+started = time.monotonic()
+writer.sendall(frame("EVAL", payload))
+assert receive(writer) == ("OK", "1048576")
+assert time.monotonic() - started < 0.5
+
+peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+peer.connect(path)
+peer.sendall(frame("HELLO", "backpressure-observer"))
+assert receive(peer) == ("OK", "#t")
+peer.sendall(frame("EVAL", "(+ 40 2)"))
+assert receive(peer) == ("OK", "42")
+writer.close()
+peer.close()
+PY
+
 # Content-Length framing over a real process on the event loop: one frame, then
 # a second frame emitted after a pause, must reassemble to two payloads. Proves
 # spawn-frame-job wiring end to end, not just the pure framing logic in test.sh.

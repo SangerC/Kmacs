@@ -209,7 +209,7 @@
   '(command string "Shell command to run asynchronously."))
 (define-signature "spawn-process" "Spawn a long-lived process with writable stdin for a request/response protocol." 'integer #t 'trusted
   '(command string "Shell command to run asynchronously."))
-(define-signature "job-write" "Write bytes to a spawned process's stdin." 'integer #t 'trusted
+(define-signature "job-write" "Queue bytes for ordered nonblocking delivery to a spawned process's stdin." 'integer #t 'trusted
   '(id integer "Asynchronous job identifier.")
   '(data string "Bytes to write to the process stdin."))
 (define-signature "job-kill" "Terminate a spawned job." 'boolean #t 'trusted

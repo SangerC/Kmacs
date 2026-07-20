@@ -37,12 +37,16 @@ Phase-1 `lsp.scm` sits on these native FFI calls. Mapping each to Phase 2:
 
 ## Native gap (the only hard core work): bidirectional framed transport
 
-**DONE (step 1).** `spawn-process` / `job-write` / `job-kill` are implemented in
+**DONE.** `spawn-process` / `job-write` / `job-kill` are implemented in
 `core.c` (`core-spawn-process`/`core-job-write`/`core-job-kill`) with Scheme
 wrappers in `jobs.scm`, signed Tier-A trusted. The child gets a writable stdin
 and a clean stdout (stderr inherited, not merged), output flows on the existing
-`job-output` hook, and `SIGPIPE` is ignored process-wide. `async-test.sh` proves
-the `cat` echo round trip. The rest of this section is the original rationale.
+`job-output` hook, and `SIGPIPE` is ignored process-wide. Child stdin is
+nonblocking: `job-write` accepts bytes into a 16 MiB per-process ordered queue,
+and the server poll loop drains it under `POLLOUT` without stalling clients.
+`async-test.sh` proves both the `cat` echo round trip and responsiveness while a
+1 MiB write is held behind an unread full pipe. The rest of this section is the
+original rationale.
 
 Today's `AsyncJob` (`core.c`): one fd = stdout with stderr `dup2`'d onto it, no
 stdin, chunk delivery via the `job-output` hook, killed only en masse at
@@ -61,9 +65,8 @@ about *pipes*, not about LSP or Content-Length):
 - A spawn variant that creates **three** fds: child stdin (parent writes), child
   stdout (parent reads, unmerged), child stderr (parent reads separately →
   surfaced as messages, or sent to `/dev/null` in v1). Reuse the existing
-  nonblocking-stdout + event-loop polling; add the stdin pipe and poll nothing
-  on it (blocking-tolerant `write` with the frame sizes LSP uses is fine for
-  v1; a proper nonblocking write queue is a later refinement).
+  nonblocking-stdout + event-loop polling; the implemented stdin pipe is also
+  nonblocking and is polled only while its bounded queue contains bytes.
 - `core-job-write id bytes` — write raw bytes to the job's stdin.
 - `core-job-kill id` — SIGTERM one job and reap it.
 - Keep stdout delivery on the existing `job-output` hook path (so the Scheme
@@ -294,6 +297,5 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
 
 ## Out of scope for v1 (record so it is not silently dropped)
 
-- Nonblocking stdin write queue (v1 blocking write is fine at LSP frame sizes).
 - Server→client requests beyond implemented `workspace/applyEdit` are answered
   empty, as in Phase 1.
