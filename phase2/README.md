@@ -58,7 +58,11 @@ it there.
    boundary-correct `root-of`) and its resolution provider chain (a
    priority-ordered `explicit -> git -> bare` fallback) are migrated as pure
    Scheme policy needing no new native primitive; their tests name the Phase 1
-   invariants they preserve.
+   invariants they preserve. The agent roster is likewise migrated: presence
+   is self-reported per identity (allowed even to readonly agents, so
+   observers are visible) while edit activity stays derived from authored
+   transactions. Steering one client to another's location awaits a
+   cross-client view primitive the native layer does not yet expose.
 
 ## Scheme editor image
 
@@ -77,6 +81,8 @@ relocatable bootstrap for modules in `scm/`:
 - `workspace.scm` owns identity, ordered roots, opaque metadata,
   boundary-correct longest-prefix root resolution, and a priority-ordered
   resolution provider chain (explicit, git, bare);
+- `roster.scm` owns self-reported per-identity presence joined with
+  derived-from-transactions edit activity into one who-is-working view;
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;

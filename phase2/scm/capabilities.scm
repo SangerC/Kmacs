@@ -75,6 +75,7 @@
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register messages command-names command-documentation
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
+    announce-presence presence forget-presence roster
     signature-names signature-documentation tool-schemas invoke-tool
     render-view))
 
@@ -99,6 +100,7 @@
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of
     resolve-workspace register-workspace-provider
+    announce-presence presence forget-presence roster
     mode set-mode option set-option register set-register messages
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook

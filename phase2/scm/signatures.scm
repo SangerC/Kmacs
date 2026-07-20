@@ -244,3 +244,9 @@
   "Register a resolution provider at a priority; higher priority is asked first." 'integer #f 'edit
   '(priority integer "Provider priority; higher runs first.")
   '(procedure any "Provider returning a (name id roots meta) claim or false."))
+(define-signature "announce-presence" "Announce a string presence field for the requesting identity." 'string #f 'read
+  '(key string "Presence field name.") '(value string "Presence field value."))
+(define-signature "presence" "Return a client's announced presence fields (default the requester)." 'list #f 'read
+  '(name string "Client identity to inspect."))
+(define-signature "forget-presence" "Clear the requesting identity's announced presence." 'string #f 'read)
+(define-signature "roster" "Return every live client joined with profile, derived edit activity, and announced presence." 'list #f 'read)

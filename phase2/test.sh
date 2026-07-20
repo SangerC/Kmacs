@@ -496,6 +496,22 @@ assert_eq "a higher-priority provider is asked first" '"custom"' \
                     (list "custom" "c" (list path) (list (cons "provider" "custom")))))
                 (resolve-workspace "/anything"))')"
 
+# Agent roster (§4.1): presence is self-reported per identity and cleared on
+# demand; the phase-1 invariant preserved is that edit activity is never
+# self-reported (the session roster test below derives it from transactions).
+assert_eq "presence announces then clears self-reported fields" \
+    '((("status" . "editing")) ())' \
+    "$(run x \
+        '(begin (announce-presence "status" "editing")
+                (let ((announced (presence "batch")))
+                  (forget-presence)
+                  (list announced (presence "batch"))))')"
+
+assert_eq "presence rejects non-string field values" '"rejected"' \
+    "$(run x \
+        '(catch #t (lambda () (announce-presence "n" 5) "applied")
+                   (lambda error "rejected"))')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast
@@ -725,6 +741,10 @@ reader.sendall(frame("EVAL", f'(system "touch {denied_side_effect}")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
 assert not os.path.exists(denied_side_effect)
+# a readonly agent is denied every edit above, yet may still announce its own
+# presence — the AI-native intent that observers are visible in the roster
+reader.sendall(frame("EVAL", '(announce-presence "status" "observing")'))
+assert receive(reader) == '"observing"'
 reader.close()
 
 first.sendall(frame("EVAL", '(definitely-not-defined)'))
@@ -759,6 +779,15 @@ assert rendered["activity"] == [
     {"client": "second", "profile": "editor", "edits": 1, "latest": 1},
     {"client": "first", "profile": "editor", "edits": 0, "latest": None},
 ]
+
+# The roster joins live clients with profile, derived edit activity, and
+# announced presence. Edit counts come from transactions, never self-report.
+second.sendall(frame("EVAL", '(announce-presence "status" "reviewing")'))
+assert receive(second) == '"reviewing"'
+first.sendall(frame("EVAL", '(roster)'))
+assert receive(first) == (
+    '(("second" "editor" 1 1 (("status" . "reviewing"))) '
+    '("first" "editor" 0 #f ()))')
 
 first.sendall(frame("EVAL", '(core-stop)'))
 assert receive(first) == '#t'
