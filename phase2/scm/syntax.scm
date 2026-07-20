@@ -3,3 +3,4 @@
 
 (define (ts-languages) (core-ts-languages))
 (define (ts-parse language) (core-ts-parse language))
+(define (ts-query language query) (core-ts-query language query))

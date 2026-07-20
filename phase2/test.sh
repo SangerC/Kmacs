@@ -620,6 +620,15 @@ assert_eq "tree-sitter rejects an unregistered grammar" '"unknown"' \
     "$(run x '(catch #t (lambda () (ts-parse "rust") "accepted")
                     (lambda failure "unknown"))')"
 
+assert_eq "tree-sitter query returns capture, type, and exact byte range" \
+    '(("function" "function_definition" 0 28))' \
+    "$(run 'int main(void) { return 0; }' \
+        '(ts-query "c" "(function_definition) @function")')"
+
+assert_eq "tree-sitter query errors are contained" '"query-error"' \
+    "$(run x '(catch #t (lambda () (ts-query "c" "(not_a_c_node) @x") "accepted")
+                    (lambda failure "query-error"))')"
+
 # Stock git extension (DESIGN §9.5): git state is read through the native
 # core-capture shell mechanism and parsed in Scheme; the status buffer's cursor
 # line maps back to a file entry so s/u/g stage, unstage, and refresh. The

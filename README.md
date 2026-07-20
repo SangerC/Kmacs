@@ -91,8 +91,8 @@ changesets, commands use `workspace/executeCommand`, and pushed
 `workspace/applyEdit` requests become acknowledged `lsp-server` changesets.
 The second large subsystem migration has started too: Phase 2 links the
 vendored tree-sitter runtime with C and Scheme grammars and exposes signed
-grammar discovery and current-snapshot parse services as the base for
-structural selection and highlighting.
+grammar discovery, current-snapshot parsing, and query capture byte ranges as
+the base for structural selection and highlighting.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

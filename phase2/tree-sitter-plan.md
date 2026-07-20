@@ -1,9 +1,11 @@
 # Phase 2 tree-sitter migration
 
-Status: **checkpoint 1 implemented.** Phase 2 links the repository's vendored
+Status: **checkpoints 1–2 implemented.** Phase 2 links the repository's vendored
 tree-sitter v0.25.9 runtime plus C and Scheme grammars as an in-process pure-C
 library service. `ts-languages` and `ts-parse` prove grammar discovery and
-current-buffer parsing through signed read authority.
+current-buffer parsing through signed read authority. `ts-query` compiles
+Scheme-supplied queries and returns capture name, node type, and exact half-open
+byte ranges.
 
 The thin-core boundary follows DESIGN §7.1/§8.2:
 
@@ -19,9 +21,9 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
 1. **Runtime + grammar linking (done):** reuse the Phase 1 vendor tree, cache a
    parser per grammar, expose registered names, and parse the immutable current
    snapshot. Tests cover C, Scheme, and unknown-grammar containment.
-2. **Queryable trees:** add a native query service returning captured node type
-   and start/end byte offsets. Keep query source and structural meaning in
-   Scheme.
+2. **Queryable trees (done):** the native query service returns capture name,
+   node type, and start/end byte offsets. Query source and structural meaning
+   remain Scheme policy; compile errors use the normal contained error boundary.
 3. **Selections × syntax:** Scheme converts query byte ranges into selections;
    add node-at, expand, and children policy over narrow native node services.
 4. **Incremental tree handles:** cache a tree per `(buffer, grammar, version)`,

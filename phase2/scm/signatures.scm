@@ -333,3 +333,6 @@
 (define-signature "ts-languages" "Return registered in-process tree-sitter grammar names." 'list-of-string #f 'read)
 (define-signature "ts-parse" "Parse the current buffer and return its tree-sitter root node type." 'string #f 'read
   '(language string "Registered grammar name."))
+(define-signature "ts-query" "Run a tree-sitter query; return (capture node-type start-byte end-byte) entries." 'list #f 'read
+  '(language string "Registered grammar name.")
+  '(query string "Tree-sitter S-expression query source."))

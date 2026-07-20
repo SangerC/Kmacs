@@ -370,7 +370,11 @@ Phase 2 now links the repository's existing vendored tree-sitter v0.25.9 runtime
 plus C and Scheme grammars. `ts-languages` and `ts-parse` are signed read
 authority; parsers are cached per grammar, each call parses the requesting
 buffer's immutable snapshot, and unknown grammars fail inside the normal Scheme
-error boundary. C and Scheme parse-root tests establish the first checkpoint.
+error boundary. `ts-query` compiles Scheme-provided query source and returns
+plain `(capture node-type start-byte end-byte)` records, preserving
+tree-sitter's half-open byte coordinates without introducing line/column policy
+in native code. C and Scheme parse-root plus query/error tests establish the
+first two checkpoints.
 [`tree-sitter-plan.md`](tree-sitter-plan.md) scopes query ranges, structural
 selections, incremental tree handles, and neutral highlight spans.
 

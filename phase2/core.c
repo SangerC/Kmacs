@@ -1696,6 +1696,63 @@ static s7_pointer core_ts_parse(s7_scheme *sc, s7_pointer args)
     return result;
 }
 
+static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name = s7_car(args);
+    s7_pointer source = s7_cadr(args);
+    if (!s7_is_string(name))
+        return s7_wrong_type_arg_error(sc, "core-ts-query", 1, name, "a string");
+    if (!s7_is_string(source))
+        return s7_wrong_type_arg_error(sc, "core-ts-query", 2, source, "a string");
+    TSParser *parser = ts_parser_for(s7_string(name));
+    const TSLanguage *language = ts_language_for(s7_string(name));
+    if (!parser || !language)
+        return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
+    if (current->length > UINT32_MAX || s7_string_length(source) > UINT32_MAX)
+        return core_error(sc, "input-too-large", "tree-sitter input exceeds 32-bit length");
+    TSTree *tree = ts_parser_parse_string(parser, NULL, snapshot_text(current),
+                                          (uint32_t)current->length);
+    if (!tree)
+        return core_error(sc, "parse-error", "tree-sitter parse failed");
+    uint32_t error_offset = 0;
+    TSQueryError error_type = TSQueryErrorNone;
+    TSQuery *query = ts_query_new(language, s7_string(source),
+                                  (uint32_t)s7_string_length(source),
+                                  &error_offset, &error_type);
+    if (!query) {
+        ts_tree_delete(tree);
+        char message[128];
+        snprintf(message, sizeof(message), "tree-sitter query error %d at byte %u",
+                 (int)error_type, error_offset);
+        return core_error(sc, "query-error", message);
+    }
+    TSQueryCursor *cursor = ts_query_cursor_new();
+    ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
+    s7_pointer result = s7_nil(sc);
+    TSQueryMatch match;
+    while (ts_query_cursor_next_match(cursor, &match)) {
+        for (uint16_t i = 0; i < match.capture_count; ++i) {
+            TSQueryCapture capture = match.captures[i];
+            uint32_t capture_length = 0;
+            const char *capture_name =
+                ts_query_capture_name_for_id(query, capture.index, &capture_length);
+            result = s7_cons(
+                sc,
+                s7_list(sc, 4,
+                        s7_make_string_with_length(sc, capture_name, capture_length),
+                        s7_make_string(sc, ts_node_type(capture.node)),
+                        s7_make_integer(sc, ts_node_start_byte(capture.node)),
+                        s7_make_integer(sc, ts_node_end_byte(capture.node))),
+                result);
+        }
+    }
+    result = s7_reverse(sc, result);
+    ts_query_cursor_delete(cursor);
+    ts_query_delete(query);
+    ts_tree_delete(tree);
+    return result;
+}
+
 static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,
                        bool done, int status)
 {
@@ -1995,6 +2052,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return registered in-process tree-sitter grammar names.");
     s7_define_function(sc, "core-ts-parse", core_ts_parse, 1, 0, false,
                        "Parse the current buffer and return its root node type.");
+    s7_define_function(sc, "core-ts-query", core_ts_query, 2, 0, false,
+                       "Run a tree-sitter query and return capture/type/byte ranges.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,
                        "Spawn a shell job whose output is delivered on the server event loop.");
     s7_define_function(sc, "core-spawn-process", core_spawn_process, 1, 0, false,
