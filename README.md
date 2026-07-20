@@ -68,7 +68,8 @@ diagnostics, definition, references, hover, and references picker presentation;
 workspace symbols use the same client-owned picker jump path, and the viewer
 paints diagnostics from the neutral render model. Hover results enter the
 ordinary message stream, while diagnostics also open as navigable picker
-entries.
+entries. Published diagnostic positions forward-map through unsynchronized
+local edits using the same versioned change stream as proposal overlays.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

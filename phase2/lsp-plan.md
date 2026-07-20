@@ -130,11 +130,12 @@ Phase 1 delegated all display to Kakoune. Phase 2 must render it:
   `render-view` field carrying the current buffer's diagnostic ranges + severity
   (the viewer paints them — same pattern as `proposals` and `picker`) — **DONE
   (step 7)**, plus a navigable `lsp-diagnostic-picker` over the same stored
-  results. Ranges should **forward-map through edits** so
-  lagging diagnostics stay glued to their text while the human types — Phase 2
-  already does this for proposal overlays via the change stream; reuse that
-  machinery. **Not yet done** — step 7 renders diagnostics at their published
-  positions and relies on the next `didChange`/`publishDiagnostics` to refresh.
+  results. Ranges **forward-map through edits** so lagging diagnostics stay
+  glued to their text while the human types: each publication retains its
+  version and synchronized text, converts the old protocol position to a byte
+  anchor, reuses the proposal overlay's change-stream mapper, then converts the
+  current byte back under the negotiated encoding. No server refresh is needed
+  for an intervening local edit.
 - **Definition** → `steer-to` (already have jump).
 - **References / workspace symbols / code actions** → `open-picker` (already
   have the menu; selecting a location steers there).
@@ -218,15 +219,14 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
    must name the client — the reason cross-client steering was built first).
    `lsp-test.sh` drives all three against `fake-lsp.py` on one persistent
    connection. Workspace symbols and the references→picker visual still to do.
-7. ~~`render-view` diagnostics field + viewer painting~~ **DONE (without
-   forward-mapping yet).** `lsp-current-diagnostics` finds the current buffer's
+7. ~~`render-view` diagnostics field + viewer painting~~ **DONE, including
+   forward-mapping.** `lsp-current-diagnostics` finds the current buffer's
    diagnostics across servers; render-view carries a `diagnostics` array;
    `kmacs-view.py` shows a count in the status line and a colored row per
-   diagnostic. `lsp-test.sh` asserts the diagnostic reaches the render model.
-   **Deferred:** forward-mapping diagnostics through edits (they refresh on the
-   next `didChange`/`publishDiagnostics`; the proposal-overlay change-stream
-   machinery is the intended reuse, but the (line,char)↔byte replay is non-trivial
-   and not yet done).
+   diagnostic. Published version/text snapshots let positions map through
+   `core-changes-since` using the proposal overlay coordinate rules;
+   `lsp-test.sh` inserts text without syncing and proves both the API and render
+   model advance the diagnostic character.
 8. ~~References picker presentation~~ **DONE.** `lsp-reference-picker` captures
    the requesting identity, turns asynchronous locations into labeled stock
    picker actions, and each choice reuses `lsp-goto`. `lsp-test.sh` proves the

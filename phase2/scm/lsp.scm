@@ -89,8 +89,16 @@
     ((equal? (jget message "method") "textDocument/publishDiagnostics")
      (let* ((params (jget message "params"))
             (uri (jget params "uri"))
-            (diagnostics (jget params "diagnostics")))
-       (lsp-put! id "diags" (put-entry uri diagnostics (or (lsp-get id "diags") '())))
+            (diagnostics (jget params "diagnostics"))
+            (version (or (jget params "version")
+                         (get-entry uri (or (lsp-get id "synced") '()))))
+            (text (get-entry uri (or (lsp-get id "synced-text") '()))))
+       ;; Retain the text/version coordinate space in which these positions
+       ;; were published. Rendering can then forward-map them through the
+       ;; buffer's exact content-bearing change stream.
+       (lsp-put! id "diags"
+                 (put-entry uri (list version text diagnostics)
+                            (or (lsp-get id "diags") '())))
        (core-view-changed)))
     ;; any other server->client request -> answer empty (v1: no capability behind it)
     ((and (jget message "id") (jget message "method"))
@@ -121,6 +129,7 @@
           (put-entry id
                      (list (cons "next-id" 1) (cons "pending" '())
                            (cons "diags" '()) (cons "synced" '())
+                           (cons "synced-text" '())
                            (cons "ready" #f) (cons "root" root)
                            (cons "encoding" "utf-16"))
                      *lsp-state*))
@@ -173,6 +182,9 @@
                (list (cons "uri" uri) (cons "languageId" ft)
                      (cons "version" version) (cons "text" (core-buffer-text))))))
            (lsp-put! id "synced" (put-entry uri version (or (lsp-get id "synced") '())))
+           (lsp-put! id "synced-text"
+                     (put-entry uri (core-buffer-text)
+                                (or (lsp-get id "synced-text") '())))
            #t))))
 
 (define (lsp-sync ft)
@@ -184,6 +196,9 @@
                    (cons "contentChanges"
                      (vector (list (cons "text" (core-buffer-text)))))))
            (lsp-put! id "synced" (put-entry uri version (or (lsp-get id "synced") '())))
+           (lsp-put! id "synced-text"
+                     (put-entry uri (core-buffer-text)
+                                (or (lsp-get id "synced-text") '())))
            #t))))
 
 ;; --- cursor position + location parsing -------------------------------------
@@ -372,10 +387,29 @@
                    (jget d "message")))
            (vector->list diagnostics))))
 
+(define (lsp-forward-diagnostic id record)
+  (let ((version (car record)) (text (cadr record)) (diagnostics (caddr record)))
+    (if (or (not version) (not text) (= version (core-buffer-version)))
+        (lsp-diagnostic-list diagnostics)
+        (let ((encoding (or (lsp-get id "encoding") "utf-16"))
+              (changes (core-changes-since version))
+              (current (core-buffer-text)))
+          (map
+            (lambda (diagnostic)
+              (let* ((old-byte (lsp-byte-of-position
+                                 text (car diagnostic) (cadr diagnostic) encoding))
+                     (mapped (proposal-rebase-overlay
+                               (list old-byte old-byte "") changes))
+                     (position (lsp-position-of-byte current (car mapped) encoding)))
+                (list (car position) (cadr position)
+                      (caddr diagnostic) (cadddr diagnostic))))
+            (lsp-diagnostic-list diagnostics))))))
+
 (define (lsp-diagnostics ft)
   (let ((id (lsp-id-of ft)))
     (if (not id) '()
-        (lsp-diagnostic-list (get-entry (lsp-uri) (or (lsp-get id "diags") '()))))))
+        (let ((record (get-entry (lsp-uri) (or (lsp-get id "diags") '()))))
+          (if record (lsp-forward-diagnostic id record) '())))))
 
 (define (lsp-diagnostic-severity severity)
   (let ((value (or severity 1)))
@@ -409,7 +443,8 @@
   (let ((uri (lsp-uri)))
     (let loop ((states *lsp-state*))
       (if (null? states) '()
-          (let ((diagnostics (get-entry uri (or (get-entry "diags" (cdr (car states))) '()))))
-            (if (vector? diagnostics)
-                (lsp-diagnostic-list diagnostics)
+          (let* ((id (caar states))
+                 (record (get-entry uri (or (get-entry "diags" (cdr (car states))) '()))))
+            (if record
+                (lsp-forward-diagnostic id record)
                 (loop (cdr states))))))))

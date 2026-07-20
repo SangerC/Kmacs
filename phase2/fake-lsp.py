@@ -56,7 +56,9 @@ def main():
         elif method == "textDocument/didOpen":
             open_uri = message["params"]["textDocument"]["uri"]
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                  "params": {"uri": open_uri, "diagnostics": [
+                  "params": {"uri": open_uri,
+                             "version": message["params"]["textDocument"]["version"],
+                             "diagnostics": [
                       {"range": {"start": {"line": 0, "character": 0},
                                  "end": {"line": 0, "character": 1}},
                        "severity": 1, "message": "boom"}]}})

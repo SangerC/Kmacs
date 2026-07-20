@@ -97,6 +97,13 @@ model = json.loads(ast.literal_eval(evaluate('(render-view)')))
 assert model["diagnostics"] == [
     {"line": 0, "character": 0, "severity": 1, "message": "boom"}], model["diagnostics"]
 
+# Diagnostics retain their published version/text coordinate space and map
+# through later content-bearing edits before the server refreshes them.
+evaluate('(replace-selection 0 0 "XX" "human")')
+assert evaluate('(lsp-diagnostics "txt")') == '((0 2 1 "boom"))'
+model = json.loads(ast.literal_eval(evaluate('(render-view)')))
+assert model["diagnostics"][0]["character"] == 2, model["diagnostics"]
+
 # Hover text arrives through the async callback (stored in a register here).
 evaluate('(begin (set-register "hover" (list)) '
          '  (lsp-hover "txt" (lambda (text) (set-register "hover" (list (or text "none"))))))')
@@ -111,9 +118,9 @@ poll('(messages)', '("hovered")')
 # Published diagnostics are also actionable through the stock picker.  The
 # label carries severity and coordinates; choosing it jumps to the diagnostic.
 evaluate('(lsp-diagnostic-picker "txt")')
-poll('(picker-items)', '("error 1:1  boom")')
+poll('(picker-items)', '("error 1:3  boom")')
 evaluate('(handle-key "\\r")')
-poll('(list (picker-open?) (selections))', '(#f ((0 0)))')
+poll('(list (picker-open?) (selections))', '(#f ((2 2)))')
 
 # References: list of (path line character); check count and first coordinates.
 evaluate('(begin (set-register "refs" (list)) '
@@ -126,11 +133,11 @@ poll('(register "refs")', '("2" "1" "0")')
 
 # The user-facing references command captures this client, then opens its stock
 # picker when the asynchronous response arrives.  Choosing the first entry
-# reuses lsp-goto and lands at line 1, column 0 (byte 6 in "hello\n").
+# reuses lsp-goto and lands at line 1, column 0 (byte 8 after the local insert).
 evaluate('(lsp-reference-picker "txt")')
 poll('(picker-items)', f'("{source_file}:2:1" "{source_file}:1:3")')
 evaluate('(handle-key "\\r")')
-poll('(list (picker-open?) (selections))', '(#f ((6 6)))')
+poll('(list (picker-open?) (selections))', '(#f ((8 8)))')
 
 # Workspace symbols use the same async, client-owned picker path.  The raw API
 # preserves Phase 1's (name path line character) representation; the high-level
@@ -171,7 +178,7 @@ poll('(list (core-buffer-name) (selections))', f'("{source_file}" ((2 2)))')
 
 # A confined readonly client may read diagnostics but not control the server.
 assert evaluate('(eval-string "(lsp-diagnostics \\"txt\\")" (capability-environment "readonly"))') \
-    == '((0 0 1 "boom"))'
+    == '((0 2 1 "boom"))'
 assert evaluate('(catch #t (lambda () '
                 '  (eval-string "(lsp-stop \\"txt\\")" (capability-environment "readonly")) "allowed") '
                 '(lambda error "denied"))') == '"denied"'

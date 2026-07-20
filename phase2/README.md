@@ -318,8 +318,10 @@ policy-in-Scheme, paint-in-the-viewer split as proposals and the picker, and
 also reach the existing picker: the request captures its client before the
 asynchronous response, labeled locations are installed for that identity, and
 choosing one reuses the same steering path as definition. Still to come:
-forward-mapping diagnostics through edits (today they refresh on the next
-`didChange`), incremental sync, and workspace edits. Multi-root
+incremental sync and workspace edits. Diagnostics remain anchored before a
+server refresh: their published version and synchronized text define the old
+coordinate space, then the exact buffer change stream forward-maps each marker
+with the same rules used by proposal overlays. Multi-root
 `workspace/symbol` search is present: each root may own a server for the same
 filetype, buffer-local requests route to the longest matching root, and symbol
 search fans out across every instance before de-duplicating the merged
