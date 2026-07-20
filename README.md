@@ -116,6 +116,10 @@ spans in the render model, backed by compiled-query reuse; the terminal viewer
 paints them with selection precedence and row-damage compatibility.
 File-backed buffers infer grammar routes, and O(1) forks/proposal branches
 inherit those routes while retaining independent incremental parse caches.
+Phase 2 also migrates the explicit cross-session register bank: trusted code
+configures an owner-only directory, editors publish atomic fsynced multi-value
+registers, and readonly agents may consume them without receiving raw
+filesystem authority.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

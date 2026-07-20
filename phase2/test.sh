@@ -578,6 +578,51 @@ assert_eq "disconnect hooks discard transient picker and completion state" \
            (run-hook "client-disconnected" "batch")
            (list (picker-open?) (completion-open?)))')"
 
+# Cross-session shared registers: the native boundary owns an owner-only,
+# atomic byte store while Scheme validates and serializes multi-value strings.
+shared_register_dir=$(mktemp -d)
+assert_eq "shared register values survive across independent editor processes" \
+    '("one" "two words")' \
+    "$(run x "(begin
+       (shared-register-configure \"$shared_register_dir\")
+       (shared-register-set \"handoff\" (list \"one\" \"two words\")))")"
+assert_eq "a second process reads the shared register exactly" \
+    '("one" "two words")' \
+    "$(run x "(begin (shared-register-configure \"$shared_register_dir\")
+                      (shared-register-get \"handoff\"))")"
+assert_eq "shared register push and pull bridge ordinary session registers" \
+    '("alpha" "beta")' \
+    "$(run x "(begin
+       (shared-register-configure \"$shared_register_dir\")
+       (set-register \"local\" (list \"alpha\" \"beta\"))
+       (shared-register-push \"bridge\" \"local\")
+       (set-register \"local\" (list))
+       (shared-register-pull \"bridge\" \"local\")
+       (register \"local\"))")"
+assert_eq "shared register names cannot escape the configured bank" \
+    '"rejected"' \
+    "$(run x "(begin
+       (shared-register-configure \"$shared_register_dir\")
+       (catch #t
+         (lambda () (shared-register-set \"../escape\" (list \"bad\")) \"accepted\")
+         (lambda failure \"rejected\")))")"
+test ! -e "$(dirname "$shared_register_dir")/escape"
+assert_eq "readonly may consume but cannot overwrite shared registers" \
+    '(("one" "two words") "denied")' \
+    "$(run x "(begin
+       (shared-register-configure \"$shared_register_dir\")
+       (list
+         (eval-string \"(shared-register-get \\\"handoff\\\")\"
+                      (capability-environment \"readonly\"))
+         (catch #t
+           (lambda ()
+             (eval-string \"(shared-register-set \\\"handoff\\\" (list \\\"bad\\\"))\"
+                          (capability-environment \"readonly\"))
+             \"written\")
+           (lambda failure \"denied\"))))")"
+rm -f "$shared_register_dir/handoff" "$shared_register_dir/bridge"
+rmdir "$shared_register_dir"
+
 # Cross-buffer changesets (§9.2): all names, versions, and edits preflight and
 # all next rope snapshots are constructed before any buffer pointer changes.
 assert_eq "changeset edits two buffers with one shared history identity" \

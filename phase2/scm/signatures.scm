@@ -184,6 +184,16 @@
   '(start integer "Start byte offset.") '(end integer "Exclusive end byte offset."))
 (define-signature "core-current-client" "Return the bound request identity." 'string #f 'read)
 (define-signature "core-current-profile" "Return the bound capability profile." 'string #f 'read)
+(define-signature "shared-register-configure" "Configure the owner-only cross-session register directory." 'string #t 'trusted
+  '(directory string "Owner-only register bank directory."))
+(define-signature "shared-register-set" "Atomically store string values in the cross-session register bank." 'list-of-string #f 'edit
+  '(name string "Path-safe shared register name.") '(values list-of-string "String values."))
+(define-signature "shared-register-get" "Read string values from the cross-session register bank." 'list-of-string #f 'read
+  '(name string "Path-safe shared register name."))
+(define-signature "shared-register-push" "Copy a session register into the cross-session bank." 'list-of-string #f 'edit
+  '(shared-name string "Shared register name.") '(register-name string "Session register name."))
+(define-signature "shared-register-pull" "Copy a shared register into this session." 'list-of-string #f 'edit
+  '(shared-name string "Shared register name.") '(register-name string "Session register name."))
 (define-signature "clients" "Return identities currently attached to the session." 'list-of-string #f 'read)
 (define-signature "author-stats" "Return per-buffer (author edit-count latest-version) activity." 'list #f 'read)
 (define-signature "client-activity" "Return live clients joined with profile and current-buffer activity." 'list #f 'read)

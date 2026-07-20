@@ -104,6 +104,8 @@ relocatable bootstrap for modules in `scm/`:
   validated options, multi-value registers, modes, and keymaps;
 - `editing.scm` owns selections, multicursor transforms, yank/delete/paste,
   insertion, and the Scheme-facing undo/redo policy;
+- `shared-registers.scm` owns JSON multi-value policy and push/pull commands
+  over the narrow atomic cross-session register store;
 - `activity.scm` derives per-author and live-client activity from buffer history;
 - `movement.scm` owns character, line, and word movement over decoded Unicode
   records, including oriented extension selections;
@@ -519,6 +521,23 @@ The session test parks one editor on a buffer, publishes that location, and
 then steers a *different* watching client to follow it: the follower receives a
 pushed event and its next render shows the announced buffer and seeded cursor.
 Steering a disconnected name is asserted to be a soft `#f` miss.
+
+### Cross-session shared registers
+
+Ordinary registers remain session-local. `shared-register-configure` points a
+trusted host at an existing or new owner-only directory; native code rejects
+unsafe permissions and path-like names. `shared-register-set` serializes a
+validated string list as JSON, writes a mode-`0600` temporary file, fsyncs it,
+renames it atomically, and fsyncs the bank directory. Reads use `O_NOFOLLOW`,
+accept only regular files, and cap payloads at 16 MiB. Scheme parses and
+revalidates the string array before exposing it.
+
+`shared-register-push` and `shared-register-pull` bridge that explicit bank to
+ordinary session registers. Readonly clients may consume a configured value;
+only editors may publish or pull into mutable local state, and only trusted code
+may configure filesystem authority. Tests round-trip values through two
+independent editor processes, exercise push/pull, reject `../` traversal, and
+prove readonly write denial.
 
 ### Identity and authority
 

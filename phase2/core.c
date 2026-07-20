@@ -146,6 +146,7 @@ static bool capability_map_active;
 static FILE *changeset_ledger;
 static char *changeset_ledger_path;
 static char *changeset_ledger_id;
+static char *shared_register_dir;
 static size_t rope_nodes_live;
 static size_t rope_leaves_live;
 static size_t rope_leaf_bytes_live;
@@ -681,6 +682,179 @@ static s7_pointer core_journal_disable(s7_scheme *sc, s7_pointer args)
     free(active_buffer->journal_path);
     active_buffer->journal_path = NULL;
     return s7_t(sc);
+}
+
+#define MAX_SHARED_REGISTER_SIZE (16u * 1024u * 1024u)
+
+static bool valid_shared_register_name(const char *name, size_t length)
+{
+    if (!length || length > 128)
+        return false;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char c = (unsigned char)name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'))
+            return false;
+    }
+    return strcmp(name, ".") != 0 && strcmp(name, "..") != 0;
+}
+
+static char *shared_register_path(const char *name, const char *suffix)
+{
+    size_t dir_length = strlen(shared_register_dir), name_length = strlen(name);
+    size_t suffix_length = strlen(suffix);
+    char *path = checked_realloc(NULL, dir_length + name_length + suffix_length + 2);
+    snprintf(path, dir_length + name_length + suffix_length + 2, "%s/%s%s",
+             shared_register_dir, name, suffix);
+    return path;
+}
+
+static s7_pointer core_shared_register_configure(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer path_value = s7_car(args);
+    if (!s7_is_string(path_value))
+        return s7_wrong_type_arg_error(sc, "core-shared-register-configure", 1,
+                                       path_value, "a string");
+    const char *path = s7_string(path_value);
+    if (!*path)
+        return core_error(sc, "invalid-path", "shared register directory is empty");
+    if (mkdir(path, S_IRWXU) < 0 && errno != EEXIST)
+        return core_error(sc, "file-error", strerror(errno));
+    struct stat metadata;
+    if (stat(path, &metadata) < 0)
+        return core_error(sc, "file-error", strerror(errno));
+    if (!S_ISDIR(metadata.st_mode) || metadata.st_uid != geteuid() ||
+        (metadata.st_mode & (S_IRWXG | S_IRWXO)) != 0)
+        return core_error(sc, "unsafe-directory",
+                          "shared register directory must be owner-only");
+    free(shared_register_dir);
+    shared_register_dir = copy_c_string(path);
+    return s7_make_string(sc, shared_register_dir);
+}
+
+static bool shared_register_arguments(s7_scheme *sc, const char *procedure,
+                                      s7_pointer name_value, const char **name)
+{
+    if (!s7_is_string(name_value)) {
+        s7_wrong_type_arg_error(sc, procedure, 1, name_value, "a string");
+        return false;
+    }
+    if (!shared_register_dir) {
+        core_error(sc, "shared-register-unconfigured", "shared register bank is not configured");
+        return false;
+    }
+    *name = s7_string(name_value);
+    if (!valid_shared_register_name(*name, (size_t)s7_string_length(name_value))) {
+        core_error(sc, "invalid-register-name", "shared register name is not path-safe");
+        return false;
+    }
+    return true;
+}
+
+static s7_pointer core_shared_register_write(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name_value = s7_car(args), data_value = s7_cadr(args);
+    const char *name = NULL;
+    if (!shared_register_arguments(sc, "core-shared-register-write", name_value, &name))
+        return s7_f(sc);
+    if (!s7_is_string(data_value))
+        return s7_wrong_type_arg_error(sc, "core-shared-register-write", 2,
+                                       data_value, "a string");
+    size_t length = (size_t)s7_string_length(data_value);
+    if (length > MAX_SHARED_REGISTER_SIZE)
+        return core_error(sc, "input-too-large", "shared register exceeds 16 MiB");
+    char *temporary = shared_register_path(name, ".tmp-XXXXXX");
+    char *target = shared_register_path(name, "");
+    int fd = mkstemp(temporary);
+    if (fd < 0) {
+        free(temporary);
+        free(target);
+        return core_error(sc, "file-error", strerror(errno));
+    }
+    bool okay = fchmod(fd, S_IRUSR | S_IWUSR) == 0;
+    const char *bytes = s7_string(data_value);
+    size_t written = 0;
+    while (okay && written < length) {
+        ssize_t count = write(fd, bytes + written, length - written);
+        if (count > 0)
+            written += (size_t)count;
+        else if (count < 0 && errno == EINTR)
+            continue;
+        else
+            okay = false;
+    }
+    if (okay && fsync(fd) < 0)
+        okay = false;
+    if (close(fd) < 0)
+        okay = false;
+    if (okay)
+        okay = rename(temporary, target) == 0;
+    if (okay) {
+        int directory = open(shared_register_dir, O_RDONLY | O_DIRECTORY);
+        if (directory < 0)
+            okay = false;
+        else {
+            if (fsync(directory) < 0)
+                okay = false;
+            if (close(directory) < 0)
+                okay = false;
+        }
+    }
+    int saved = errno;
+    if (!okay)
+        unlink(temporary);
+    free(temporary);
+    free(target);
+    if (!okay)
+        return core_error(sc, "file-error", strerror(saved));
+    return s7_t(sc);
+}
+
+static s7_pointer core_shared_register_read(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer name_value = s7_car(args);
+    const char *name = NULL;
+    if (!shared_register_arguments(sc, "core-shared-register-read", name_value, &name))
+        return s7_f(sc);
+    char *path = shared_register_path(name, "");
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    free(path);
+    if (fd < 0) {
+        if (errno == ENOENT)
+            return s7_f(sc);
+        return core_error(sc, "file-error", strerror(errno));
+    }
+    struct stat metadata;
+    if (fstat(fd, &metadata) < 0 || !S_ISREG(metadata.st_mode) || metadata.st_size < 0 ||
+        (uint64_t)metadata.st_size > MAX_SHARED_REGISTER_SIZE) {
+        close(fd);
+        return core_error(sc, "invalid-register", "shared register is not a bounded regular file");
+    }
+    size_t length = (size_t)metadata.st_size, used = 0;
+    char *bytes = checked_realloc(NULL, length + 1);
+    while (used < length) {
+        ssize_t count = read(fd, bytes + used, length - used);
+        if (count > 0)
+            used += (size_t)count;
+        else if (count < 0 && errno == EINTR)
+            continue;
+        else
+            break;
+    }
+    int saved = errno;
+    bool okay = used == length;
+    if (close(fd) < 0) {
+        saved = errno;
+        okay = false;
+    }
+    if (!okay) {
+        free(bytes);
+        return core_error(sc, "file-error", strerror(saved));
+    }
+    bytes[length] = '\0';
+    s7_pointer result = s7_make_string_with_length(sc, bytes, (s7_int)length);
+    free(bytes);
+    return result;
 }
 
 static s7_pointer core_buffer_text(s7_scheme *sc, s7_pointer args)
@@ -2574,6 +2748,12 @@ static void define_primitives(s7_scheme *sc)
                        "Close the current buffer's write-ahead journal.");
     s7_define_function(sc, "core-journal-recover", core_journal_recover, 2, 0, false,
                        "Replay a write-ahead journal into a new named buffer.");
+    s7_define_function(sc, "core-shared-register-configure", core_shared_register_configure,
+                       1, 0, false, "Configure an owner-only shared register bank.");
+    s7_define_function(sc, "core-shared-register-write", core_shared_register_write,
+                       2, 0, false, "Atomically write a bounded shared register payload.");
+    s7_define_function(sc, "core-shared-register-read", core_shared_register_read,
+                       1, 0, false, "Read a bounded shared register payload.");
     s7_define_function(sc, "core-stop", core_stop, 0, 0, false,
                        "Request a clean stop of the current session event loop.");
     s7_define_function(sc, "core-view-changed", core_view_changed, 0, 0, false,
@@ -2623,6 +2803,8 @@ static void cleanup(void)
     free(changeset_ledger_id);
     changeset_ledger_path = NULL;
     changeset_ledger_id = NULL;
+    free(shared_register_dir);
+    shared_register_dir = NULL;
     ts_parser_delete(ts_c_parser);
     ts_parser_delete(ts_scheme_parser);
     ts_c_parser = NULL;

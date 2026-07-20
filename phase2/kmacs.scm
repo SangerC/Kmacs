@@ -7,6 +7,7 @@
 (kmacs-load "runtime")
 (kmacs-load "json")
 (kmacs-load "editor")
+(kmacs-load "shared-registers")
 (kmacs-load "editing")
 (kmacs-load "activity")
 (kmacs-load "movement")

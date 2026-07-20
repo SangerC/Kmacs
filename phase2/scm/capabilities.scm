@@ -74,6 +74,7 @@
     selections selection-ranges selected-texts
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register messages command-names command-documentation
+    shared-register-get
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
     announce-presence presence forget-presence roster announce-location
     picker-items picker-index picker-open?
@@ -122,6 +123,7 @@
     buffer-filetype ts-current-language
     syntax-select syntax-expand syntax-children syntax-node-at
     mode set-mode option set-option register set-register messages
+    shared-register-set shared-register-get shared-register-push shared-register-pull
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook
     signature-names signature-documentation tool-schemas invoke-tool
