@@ -154,6 +154,10 @@ buffer versions reuse their computed span list across renders, with query
 execution counters proving unchanged views do no repeated traversal.
 The stock C and Scheme policies now match Phase 1's keyword, type, literal,
 comment, call-site, and structural-command coverage.
+The terminal viewer now requests a cursor-centered 64 KiB source window rather
+than serializing the whole buffer. Rope-native slices, UTF-8-safe boundaries,
+locally rebased overlays/selections, and window-bounded syntax queries make
+repaint payload and highlight result volume independent of total buffer size.
 File-backed buffers infer grammar routes, and O(1) forks/proposal branches
 inherit those routes while retaining independent incremental parse caches.
 Phase 2 also migrates the explicit cross-session register bank: trusted code

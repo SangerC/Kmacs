@@ -166,7 +166,11 @@ image harness. Character, line, and next-word motion plus operator composition
 are present, and the session event loop keeps the image live across
 identity-bound clients. Persistent ropes now structurally share snapshots,
 and the viewer emits row damage instead of clearing the terminal after its
-first frame. Migration now grows Scheme policy on top of these mechanisms.
+first frame. `render-view-window` slices a cursor-centered byte budget directly
+from the rope, preserves UTF-8 boundaries, rebases selections/overlays into the
+local model, and bounds syntax queries to that window. The terminal requests a
+64 KiB window; explicit API consumers may still request the full `render-view`.
+Migration now grows Scheme policy on top of these mechanisms.
 
 ## Session protocol
 

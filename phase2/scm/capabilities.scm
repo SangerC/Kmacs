@@ -64,7 +64,7 @@
 
 (define-capability-profile
   "readonly"
-  '(core-buffer-text core-buffer-version core-buffer-slice
+  '(core-buffer-text core-buffer-version core-buffer-length core-buffer-slice
     core-buffer-codepoints core-buffer-name core-buffer-names
     core-buffer-path core-buffer-modified?
     core-current-client core-current-profile
@@ -86,11 +86,11 @@
     ts-languages ts-parse ts-query ts-query-range ts-node-at ts-status ts-changed-ranges ts-current-highlight-spans
     buffer-filetype ts-current-language syntax-node-at
     signature-names signature-documentation tool-schemas invoke-tool
-    render-view))
+    render-view render-view-window))
 
 (define-capability-profile
   "editor"
-  '(core-buffer-text core-buffer-version core-buffer-slice
+  '(core-buffer-text core-buffer-version core-buffer-length core-buffer-slice
     core-buffer-codepoints core-buffer-name core-buffer-names core-buffer-create
     core-buffer-path core-buffer-modified?
     core-current-client core-current-profile
@@ -132,7 +132,7 @@
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook
     signature-names signature-documentation tool-schemas invoke-tool
-    render-view))
+    render-view render-view-window))
 
 (define (session-evaluate expression)
   (catch #t

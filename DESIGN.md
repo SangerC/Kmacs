@@ -1218,6 +1218,15 @@ O(log n) in buffer size, display cost is O(viewport), and nothing walks the
 whole buffer on the hot path** — enforced from the first phase-1 benchmark,
 with long-line pathology in the test suite from the start.
 
+*Delivered in phase 2, first form:* the terminal render request is
+cursor-centered and byte-bounded. `core-buffer-slice` copies a range by walking
+the persistent rope without materializing the complete snapshot;
+`render-view-window` makes UTF-8-safe bounds and rebases neutral selections,
+syntax spans, proposals, and inlay hints into that local text. Tree-sitter query
+execution is bounded to the same window and cached by version/configuration.
+The full render API remains an explicit inspection surface, not the terminal's
+per-repaint path.
+
 ---
 
 ## 8. The chattiness audit: latency budgets for every boundary

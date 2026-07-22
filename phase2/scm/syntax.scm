@@ -46,6 +46,7 @@
 (define *ts-highlight-configs* '())      ; grammar -> (query mappings generation)
 (define *ts-highlight-buffers* '())      ; buffer -> grammar
 (define *ts-highlight-cache* '())        ; buffer -> (version grammar generation spans)
+(define *ts-highlight-window-cache* '()) ; buffer -> (version start end grammar generation spans)
 (define *ts-highlight-generation* 0)
 
 (define (ts-highlight-captures captures mappings)
@@ -156,6 +157,7 @@
   ;; A grammar configuration may serve several buffers. Configuration changes
   ;; are rare, so invalidating the small policy cache is simpler and exact.
   (set! *ts-highlight-cache* '())
+  (set! *ts-highlight-window-cache* '())
   (core-view-changed)
   (length mappings))
 
@@ -166,6 +168,8 @@
         (put-entry (core-buffer-name) language *ts-highlight-buffers*))
   (set! *ts-highlight-cache*
         (remove-key (core-buffer-name) *ts-highlight-cache*))
+  (set! *ts-highlight-window-cache*
+        (remove-key (core-buffer-name) *ts-highlight-window-cache*))
   (core-view-changed)
   language)
 
@@ -174,6 +178,8 @@
         (remove-key (core-buffer-name) *ts-highlight-buffers*))
   (set! *ts-highlight-cache*
         (remove-key (core-buffer-name) *ts-highlight-cache*))
+  (set! *ts-highlight-window-cache*
+        (remove-key (core-buffer-name) *ts-highlight-window-cache*))
   (core-view-changed)
   #t)
 
@@ -199,6 +205,26 @@
                       (put-entry buffer
                                  (list version language (caddr config) spans)
                                  *ts-highlight-cache*))
+                spans))))))
+
+(define (ts-highlight-spans-range start end)
+  (let* ((buffer (core-buffer-name))
+         (version (core-buffer-version))
+         (language (get-entry buffer *ts-highlight-buffers*))
+         (config (and language (get-entry language *ts-highlight-configs*))))
+    (if (not config) '()
+        (let ((cached (get-entry buffer *ts-highlight-window-cache*)))
+          (if (and cached (= version (car cached)) (= start (cadr cached))
+                   (= end (caddr cached)) (string=? language (cadddr cached))
+                   (= (caddr config) (list-ref cached 4)))
+              (list-ref cached 5)
+              (let ((spans (ts-highlight-captures
+                             (ts-query-range language (car config) start end)
+                             (cadr config))))
+                (set! *ts-highlight-window-cache*
+                      (put-entry buffer
+                        (list version start end language (caddr config) spans)
+                        *ts-highlight-window-cache*))
                 spans))))))
 
 (ts-set-highlighting "c"
@@ -266,6 +292,7 @@
   (set! *ts-buffer-filetypes* (remove-key name *ts-buffer-filetypes*))
   (set! *ts-highlight-buffers* (remove-key name *ts-highlight-buffers*))
   (set! *ts-highlight-cache* (remove-key name *ts-highlight-cache*))
+  (set! *ts-highlight-window-cache* (remove-key name *ts-highlight-window-cache*))
   name)
 
 (define (set-buffer-filetype filetype)

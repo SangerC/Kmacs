@@ -61,7 +61,7 @@ class Session:
 
 
 def state(session):
-    return json.loads(ast.literal_eval(session.evaluate("(render-view)")))
+    return json.loads(ast.literal_eval(session.evaluate("(render-view-window 32768)")))
 
 
 def send_key(session, key):

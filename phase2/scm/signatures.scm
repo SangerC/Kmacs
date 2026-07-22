@@ -155,6 +155,7 @@
 
 (define-signature "core-buffer-text" "Return the current buffer text." 'string #f 'read)
 (define-signature "core-buffer-version" "Return the current monotonic version." 'integer #f 'read)
+(define-signature "core-buffer-length" "Return the current buffer length in bytes without materializing its text." 'integer #f 'read)
 (define-signature "core-buffer-name" "Return the requesting client's buffer name." 'string #f 'read)
 (define-signature "core-buffer-names" "Return all named buffers." 'list-of-string #f 'read)
 (define-signature "core-buffer-path" "Return the current buffer backing path, or false." 'any #f 'read)

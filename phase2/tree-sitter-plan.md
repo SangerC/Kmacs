@@ -1,6 +1,6 @@
 # Phase 2 tree-sitter migration
 
-Status: **checkpoints 1–14 implemented.** Phase 2 links the repository's vendored
+Status: **checkpoints 1–15 implemented.** Phase 2 links the repository's vendored
 tree-sitter v0.25.9 runtime plus C and Scheme grammars as an in-process pure-C
 library service. `ts-languages` and `ts-parse` prove grammar discovery and
 current-buffer parsing through signed read authority. `ts-query` compiles
@@ -106,6 +106,11 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
     forms. `syntax-select` is registered as a late-bound interactive command,
     completing the Phase 1 structural command trio. Tests cover the added
     capture classes and command dispatch through inferred buffer filetype.
+15. **Viewport-bounded queries (done):** `ts-highlight-spans-range` caches one
+    version/configuration-stamped byte window per buffer and runs the compiled
+    query only inside that range. `render-view-window` clips/rebases returned
+    spans, and a large multi-capture regression proves the query result volume
+    stays bounded by the requested display window.
 
 Phase 2 currently references the single vendored source under
 `kakoune/src/tree-sitter`; this avoids duplicating third-party code during the

@@ -371,6 +371,26 @@ static size_t rope_flatten(Rope *rope, char *destination)
     return left + rope_flatten(rope->as.concat.right, destination + left);
 }
 
+static size_t rope_copy_range(Rope *rope, size_t start, size_t end, char *destination)
+{
+    if (!rope || start == end)
+        return 0;
+    if (rope->kind == ROPE_LEAF) {
+        memcpy(destination, rope->as.leaf.bytes + start, end - start);
+        return end - start;
+    }
+    size_t left_length = rope->as.concat.left->length;
+    if (end <= left_length)
+        return rope_copy_range(rope->as.concat.left, start, end, destination);
+    if (start >= left_length)
+        return rope_copy_range(rope->as.concat.right, start - left_length,
+                               end - left_length, destination);
+    size_t copied = rope_copy_range(rope->as.concat.left, start, left_length,
+                                    destination);
+    return copied + rope_copy_range(rope->as.concat.right, 0, end - left_length,
+                                    destination + copied);
+}
+
 static Snapshot *snapshot_from_rope(Rope *root)
 {
     Snapshot *snapshot = checked_realloc(NULL, sizeof(*snapshot));
@@ -1069,6 +1089,12 @@ static s7_pointer core_buffer_version(s7_scheme *sc, s7_pointer args)
     return s7_make_integer(sc, buffer_version);
 }
 
+static s7_pointer core_buffer_length(s7_scheme *sc, s7_pointer args)
+{
+    (void)args;
+    return s7_make_integer(sc, (s7_int)current->length);
+}
+
 static s7_pointer core_buffer_name(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
@@ -1317,7 +1343,12 @@ static s7_pointer core_buffer_slice(s7_scheme *sc, s7_pointer args)
     s7_int end = s7_integer(end_value);
     if (start < 0 || end < start || (size_t)end > current->length)
         return core_error(sc, "invalid-range", "slice byte range is outside the buffer");
-    return s7_make_string_with_length(sc, snapshot_text(current) + start, end - start);
+    size_t length = (size_t)(end - start);
+    char *bytes = checked_realloc(NULL, length ? length : 1);
+    rope_copy_range(current->root, (size_t)start, (size_t)end, bytes);
+    s7_pointer result = s7_make_string_with_length(sc, bytes, (s7_int)length);
+    free(bytes);
+    return result;
 }
 
 static uint32_t decode_utf8(const unsigned char *text, size_t remaining, size_t *width)
@@ -3028,6 +3059,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return the current immutable buffer snapshot as text.");
     s7_define_function(sc, "core-buffer-version", core_buffer_version, 0, 0, false,
                        "Return the monotonically increasing buffer version.");
+    s7_define_function(sc, "core-buffer-length", core_buffer_length, 0, 0, false,
+                       "Return the current buffer length in bytes.");
     s7_define_function(sc, "core-buffer-name", core_buffer_name, 0, 0, false,
                        "Return the current client's buffer name.");
     s7_define_function(sc, "core-buffer-names", core_buffer_names, 0, 0, false,

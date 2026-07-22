@@ -815,6 +815,41 @@ assert_eq "stock Scheme highlighting includes block comments and characters" \
         '(begin (ts-highlight-enable "scheme")
                 (ts-current-highlight-spans))')"
 
+assert_eq "render windows bound source bytes around the primary cursor" \
+    '(100000 49984 32 ((16 16)))' \
+    "$(run x \
+        '(begin
+           (core-buffer-create "large-view" (make-string 100000 #\x))
+           (switch-buffer "large-view")
+           (set-selections (list (list 50000 50000)))
+           (let ((model (json-parse (render-view-window 16))))
+             (list (core-buffer-length) (jget model "textStart")
+                   (string-length (jget model "text"))
+                   (map vector->list (vector->list (jget model "selections"))))))')"
+
+assert_eq "render windows never split a UTF-8 codepoint" \
+    '(6 "bb" ((0 0)))' \
+    "$(run 'aa😀bb' \
+        '(begin
+           (set-selections (list (list 6 6)))
+           (let ((model (json-parse (render-view-window 3))))
+             (list (jget model "textStart") (jget model "text")
+                   (map vector->list (vector->list (jget model "selections"))))))')"
+
+assert_eq "render windows execute syntax queries only inside the byte window" \
+    '(28 #t)' \
+    "$(run x \
+        '(begin
+           (core-buffer-create "large-syntax-view"
+             (apply string-append (repeat "int x;\n" 100)))
+           (switch-buffer "large-syntax-view")
+           (set-buffer-filetype "c")
+           (set-selections (list (list 350 350)))
+           (let* ((before (list-ref (ts-status "c") 7))
+                  (model (json-parse (render-view-window 14)))
+                  (returned (- (list-ref (ts-status "c") 7) before)))
+             (list (string-length (jget model "text")) (< returned 10))))')"
+
 assert_eq "tree-sitter highlight spans advance through incremental edits" \
     '((1 4 "type" "type"))' \
     "$(run 'int x;' \
