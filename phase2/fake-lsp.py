@@ -196,6 +196,12 @@ def main():
                        "edits": [{"range": {"start": {"line": 0, "character": 0},
                                              "end": {"line": 0, "character": 4}},
                                   "newText": new_name}]}]}})
+        elif method == "textDocument/formatting":
+            time.sleep(0.03)  # deterministic stale-format response window
+            send({"jsonrpc": "2.0", "id": message["id"], "result": [
+                {"range": {"start": {"line": 0, "character": 0},
+                           "end": {"line": 0, "character": 5}},
+                 "newText": "pretty"}]})
         elif method == "textDocument/codeAction":
             uri = message["params"]["textDocument"]["uri"]
             other = uri.replace("rename-a.txt", "rename-b.txt")

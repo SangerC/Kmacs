@@ -617,6 +617,25 @@
   (let ((entries (lsp-workspace-edit-entries id workspace-edit)))
     (and (pair? entries) (apply-changeset author entries))))
 
+(define (lsp-format ft)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (let ((uri (lsp-uri))
+               (buffer (core-buffer-name))
+               (version (core-buffer-version))
+               (text (core-buffer-text))
+               (encoding (or (lsp-get id "encoding") "utf-16")))
+           (lsp-request id "textDocument/formatting"
+             (list (cons "textDocument" (list (cons "uri" uri)))
+                   (cons "options" (list (cons "tabSize" 4)
+                                         (cons "insertSpaces" #t))))
+             (lambda (result)
+               (let ((edits (lsp-text-edits text result encoding)))
+                 (when (pair? edits)
+                   (apply-changeset "lsp-format"
+                                    (list (list buffer version edits)))))))
+           #t))))
+
 (define (lsp-rename ft new-name)
   (let ((id (lsp-id-of ft)))
     (and id

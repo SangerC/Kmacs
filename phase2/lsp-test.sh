@@ -335,6 +335,20 @@ poll(f'(begin (switch-buffer "{rename_b}") (core-buffer-text))',
      '"server-!renamed beta\n"')
 assert evaluate('(cadr (car (reverse (core-transactions))))') == '"lsp-server"'
 
+# Formatting converts TextEdits against the captured source and lands through
+# one exact-version changeset. A delayed second response races with local input
+# and rejects atomically instead of overwriting it.
+evaluate(f'(begin (switch-buffer "{rename_a}") (lsp-sync "txt") '
+         f'       (lsp-format "txt"))')
+poll('(core-buffer-text)', '"pretty alpha\n"')
+assert evaluate('(cadr (car (reverse (core-transactions))))') == '"lsp-format"'
+evaluate('(begin (lsp-sync "txt") (clear-messages) '
+         '       (set-selections (list (list 0 0))) (lsp-format "txt"))')
+evaluate('(insert-text "!" "human")')
+poll('(if (member "lsp frame handler error" (messages)) "contained" "waiting")',
+     '"contained"')
+assert evaluate('(core-buffer-text)') == '"!pretty alpha\n"'
+
 # Polite shutdown terminates the server process.
 assert evaluate('(lsp-stop "txt")') == "#t"
 evaluate('(core-stop)')

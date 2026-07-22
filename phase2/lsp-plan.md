@@ -340,6 +340,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     the shared version-aware action to the asynchronous result. The fake
     definition response is delayed while a leading edit lands; its byte-2
     target correctly advances to byte 3.
+26. ~~Document formatting~~ **DONE.** `lsp-format` converts returned TextEdits
+    against its captured text and applies one exact-version `lsp-format`
+    changeset. The fake peer delays responses: the first formats successfully,
+    while local input racing the second makes its stale base reject without
+    overwriting or partially applying any edit.
 
 ## Testing strategy
 

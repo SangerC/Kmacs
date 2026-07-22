@@ -421,6 +421,12 @@ exports labels, query, and highlighted index, and the terminal viewer paints
 them without owning filtering or insertion policy. Insert-mode Tab chooses,
 while Ctrl-N/Ctrl-P navigate.
 
+`lsp-format` requests whole-document formatting with standard editor options,
+converts TextEdits against the exact captured source text, and applies them as
+one `lsp-format` changeset at the captured version. A delayed response that
+races with a local transaction rejects atomically and is contained by the
+ordinary async callback boundary.
+
 `lsp-completion` is its first protocol producer. It captures the requesting
 identity, buffer, version, cursor, prefix range, and text before sending
 `textDocument/completion`; the asynchronous response accepts either an array or
