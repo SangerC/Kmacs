@@ -396,7 +396,9 @@ may still answer requests out of order, so per-URI generations discard any
 reply older than the most recently issued hint request.
 `workspace/inlayHint/refresh` is also handled honestly: the client acknowledges
 the request and refreshes every subscribed URI from stored synchronized
-version/text state, requiring no ambient current-buffer context.
+version/text state, requiring no ambient current-buffer context. The JSON null
+response is queued first, so a server that serializes request handling cannot
+deadlock waiting behind the client's follow-up hint requests.
 
 The generic completion menu is now independent of LSP. Producers submit
 `(label replacement)` candidates, a byte range, and a filter query. Scheme

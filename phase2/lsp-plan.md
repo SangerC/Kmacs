@@ -312,6 +312,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     arbitrary user's current buffer during an async callback. The request is
     acknowledged with JSON null. The fake peer sends a refresh after the first
     result and proves a second hint request arrives before hover can succeed.
+21. ~~Refresh response ordering~~ **DONE.** The JSON null response is written
+    before any refreshed hint request. This avoids deadlock with peers that do
+    not process new client requests until their outstanding server request is
+    answered. The fake peer marks the handshake failed if it observes a hint
+    request while its refresh response is still pending.
 
 ## Testing strategy
 

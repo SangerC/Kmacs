@@ -148,9 +148,11 @@
                             roots)))))))
     ((and (jget message "id")
           (equal? (jget message "method") "workspace/inlayHint/refresh"))
-     (lsp-refresh-inlay-hints id)
      (lsp-send id (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
-                        (cons "result" 'null))))
+                        (cons "result" 'null)))
+     ;; Reply before issuing follow-up requests. A peer may serialize request
+     ;; handling and refuse to process our hints until its refresh completes.
+     (lsp-refresh-inlay-hints id))
     ((and (jget message "id")
           (member (jget message "method")
                   '("client/registerCapability" "client/unregisterCapability"

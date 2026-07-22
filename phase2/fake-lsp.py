@@ -63,10 +63,12 @@ def main():
     documents = {}
     versions = {}
     client_requests = {"configuration": False, "registration": False,
-                       "folders": False, "hint-refresh": False}
+                       "folders": False, "hint-refresh": False,
+                       "refresh-order": True}
     held_hint = None
     inlay_count = 0
     refresh_sent = False
+    refresh_pending = False
     while True:
         message = read_message()
         if message is None:
@@ -100,6 +102,7 @@ def main():
         elif method is None and message.get("id") == 903:
             client_requests["hint-refresh"] = (
                 "result" in message and message["result"] is None)
+            refresh_pending = False
         elif method == "textDocument/didOpen":
             open_uri = message["params"]["textDocument"]["uri"]
             document = message["params"]["textDocument"]["text"]
@@ -149,6 +152,8 @@ def main():
                       else "server-request-failed:" + ",".join(
                           key for key, value in client_requests.items() if not value))}})
         elif method == "textDocument/inlayHint":
+            if refresh_pending:
+                client_requests["refresh-order"] = False
             uri = message["params"]["textDocument"]["uri"]
             inlay_count += 1
             response = inlay_result(message["id"], versions[uri], inlay_count)
@@ -162,6 +167,7 @@ def main():
                 send(response)
             if not refresh_sent:
                 refresh_sent = True
+                refresh_pending = True
                 send({"jsonrpc": "2.0", "id": 903,
                       "method": "workspace/inlayHint/refresh", "params": {}})
         elif method == "textDocument/completion":

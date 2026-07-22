@@ -87,7 +87,8 @@ without changing buffer bytes or history. The first request opts a document
 into refreshes after each successful LSP sync, and per-document generations
 prevent an out-of-order older response from replacing newer hints.
 Server-initiated `workspace/inlayHint/refresh` requests refresh every subscribed
-URI from its stored synchronized snapshot without switching a client's buffer.
+URI from its stored synchronized snapshot without switching a client's buffer;
+the acknowledgement is sent before follow-up requests to avoid peer deadlock.
 The generic completion menu is also Scheme-owned and LSP-independent, with
 client-local filtering/navigation and version-stamped stale-result rejection;
 the viewer paints its neutral model. LSP completion captures request context,
