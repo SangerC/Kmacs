@@ -222,6 +222,16 @@ poll('(completion-open?)', '#t')
 assert evaluate('(completion-choose)') == '#f'
 assert evaluate('(core-buffer-text)') == '"AXIOMXYYllo\n!"'
 
+# Servers may complete hint requests out of order. The fake peer holds the
+# version-4 response, then sends version 5 before it. Only the newest per-URI
+# request generation may publish into the render state.
+assert evaluate('(lsp-sync "txt")') == '#t'
+evaluate('(insert-text "?" "human")')
+assert evaluate('(lsp-sync "txt")') == '#t'
+poll('(lsp-current-inlay-hints)', '((1 ": text@5" 2))')
+time.sleep(0.05)
+assert evaluate('(lsp-current-inlay-hints)') == '((1 ": text@5" 2))'
+
 # A confined readonly client may read diagnostics but not control the server.
 assert evaluate('(eval-string "(length (lsp-diagnostics \\"txt\\"))" '
                 '  (capability-environment "readonly"))') == '1'

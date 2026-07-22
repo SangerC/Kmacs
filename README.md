@@ -84,7 +84,8 @@ local edits using the same versioned change stream as proposal overlays.
 Requested inlay hints use that anchor path too: label parts normalize in
 Scheme, the render model carries virtual text, and the terminal paints it
 without changing buffer bytes or history. The first request opts a document
-into ordered refreshes after each successful LSP sync.
+into refreshes after each successful LSP sync, and per-document generations
+prevent an out-of-order older response from replacing newer hints.
 The generic completion menu is also Scheme-owned and LSP-independent, with
 client-local filtering/navigation and version-stamped stale-result rejection;
 the viewer paints its neutral model. LSP completion captures request context,

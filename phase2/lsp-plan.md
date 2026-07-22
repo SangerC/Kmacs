@@ -301,6 +301,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     pipe. The fake server labels results with its document version; the test
     observes old hints forward-map while unsynced, then become version-2 hints
     at the newly synchronized protocol position.
+19. ~~Out-of-order hint replies~~ **DONE.** Every URI carries a monotonically
+    increasing hint-request generation captured by its continuation. A reply
+    publishes only if its generation is still current. The fake peer
+    deliberately holds version 4, replies with version 5 first, then releases
+    version 4; the render state remains on version 5.
 
 ## Testing strategy
 

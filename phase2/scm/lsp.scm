@@ -183,7 +183,8 @@
     (set! *lsp-state*
           (put-entry id
                      (list (cons "next-id" 1) (cons "pending" '())
-                           (cons "diags" '()) (cons "hints" '()) (cons "synced" '())
+                           (cons "diags" '()) (cons "hints" '())
+                           (cons "hint-generations" '()) (cons "synced" '())
                            (cons "synced-text" '())
                            (cons "ready" #f) (cons "root" root)
                            (cons "encoding" "utf-16"))
@@ -435,8 +436,13 @@
          (let* ((uri (lsp-uri))
                 (version (core-buffer-version))
                 (text (core-buffer-text))
+                (generation (+ 1 (or (get-entry uri
+                                           (or (lsp-get id "hint-generations") '()))
+                                      0)))
                 (encoding (or (lsp-get id "encoding") "utf-16"))
                 (end (lsp-position-of-byte text (core-byte-length text) encoding)))
+           (lsp-put! id "hint-generations"
+             (put-entry uri generation (or (lsp-get id "hint-generations") '())))
            (lsp-request id "textDocument/inlayHint"
              (list (cons "textDocument" (list (cons "uri" uri)))
                    (cons "range"
@@ -445,10 +451,13 @@
                                (cons "end" (list (cons "line" (car end))
                                                  (cons "character" (cadr end)))))))
              (lambda (result)
-               (lsp-put! id "hints"
-                 (put-entry uri (list version text result)
-                            (or (lsp-get id "hints") '())))
-               (core-view-changed)))
+               (when (= generation
+                        (or (get-entry uri
+                              (or (lsp-get id "hint-generations") '())) 0))
+                 (lsp-put! id "hints"
+                   (put-entry uri (list version text result)
+                              (or (lsp-get id "hints") '())))
+                 (core-view-changed))))
            #t))))
 
 (define (lsp-forward-inlay-hints id record)

@@ -391,7 +391,9 @@ arrays, and retains their source version/text. The same change-stream mapping
 keeps hint anchors attached through later edits; `render-view` exports neutral
 virtual text and the terminal paints it dimly without mutating model text. An
 initial request subscribes that URI: later successful `lsp-sync` calls enqueue a
-fresh hint request after `didChange` on the same ordered process pipe.
+fresh hint request after `didChange` on the same ordered process pipe. Servers
+may still answer requests out of order, so per-URI generations discard any
+reply older than the most recently issued hint request.
 
 The generic completion menu is now independent of LSP. Producers submit
 `(label replacement)` candidates, a byte range, and a filter query. Scheme

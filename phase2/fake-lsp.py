@@ -43,6 +43,13 @@ def location(uri, line, character):
                                   "end": {"line": line, "character": character + 1}}}
 
 
+def inlay_result(request_id, version):
+    return {"jsonrpc": "2.0", "id": request_id, "result": [
+        {"position": {"line": 0, "character": 1},
+         "label": [{"value": ": "}, {"value": "text@" + str(version)}],
+         "kind": 2}]}
+
+
 def byte_offset(text, position):
     lines = text.splitlines(keepends=True)
     line = min(position["line"], len(lines) - 1)
@@ -56,6 +63,7 @@ def main():
     versions = {}
     client_requests = {"configuration": False, "registration": False,
                        "folders": False}
+    held_hint = None
     while True:
         message = read_message()
         if message is None:
@@ -136,11 +144,15 @@ def main():
                           key for key, value in client_requests.items() if not value))}})
         elif method == "textDocument/inlayHint":
             uri = message["params"]["textDocument"]["uri"]
-            send({"jsonrpc": "2.0", "id": message["id"], "result": [
-                {"position": {"line": 0, "character": 1},
-                 "label": [{"value": ": "},
-                           {"value": "text@" + str(versions[uri])}],
-                 "kind": 2}]})
+            response = inlay_result(message["id"], versions[uri])
+            if versions[uri] >= 3 and held_hint is None:
+                held_hint = response
+            elif held_hint is not None:
+                send(response)
+                send(held_hint)
+                held_hint = None
+            else:
+                send(response)
         elif method == "textDocument/completion":
             time.sleep(0.03)  # leave a deterministic window for stale-reply tests
             send({"jsonrpc": "2.0", "id": message["id"],
