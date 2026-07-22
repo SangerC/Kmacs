@@ -147,7 +147,8 @@ relocatable bootstrap for modules in `scm/`:
 - `marks.scm` owns global named and unnamed selection marks, transaction-based
   anchor mapping, and typed register/mark picker policy;
 - `investigation.scm` owns an extension-layer entity graph, hierarchical
-  investigation projection, source-location navigation, and sidecar notes;
+  investigation projection, source-location navigation, and scoped durable
+  sidecar notes over the owner-only atomic byte store;
 - `ibuffer.scm` owns the interactive buffer-list extension and composes its
   visit, annotate, and investigate actions with that graph;
 - `capabilities.scm` builds injected worlds for server-bound profiles;
@@ -747,10 +748,21 @@ close semantics on buffers.
 
 An `annotates` relation connects a graph node to an ordinary mutable
 `*note:<node>*` sidecar buffer. Notes attached to source locations, generated
-results, or whole buffers therefore survive regeneration of the readonly view
-for the life of the workspace server. Persistence across server restarts and
-semantic relocation after files are closed are intentionally later extension
-work; no native identity primitive was added prematurely.
+results, or whole buffers therefore survive regeneration of the readonly view.
+Sidecars now have explicit `workspace`, `repository`, or `global` scope and
+persist as identity-checked JSON through the same owner-only atomic byte store
+used by shared registers. `sidecar-note-configure` selects its durable
+directory; trusted deployments may instead inject read/write providers.
+
+The storage identity records the workspace or repository owner plus a source
+anchor. Git-backed anchors use the absolute common Git directory and a path
+relative to the current worktree root, so the same repository note recovers
+from a sibling worktree. Non-repository anchors retain their absolute path or
+buffer identity, and selection ranges distinguish location notes. A compact
+stable hash is only the storage filename: the full identity is stored in the
+payload and checked on load, so a collision cannot return another note.
+Notes save at request completion and may be flushed explicitly with
+`sidecar-note-save`.
 
 The initial interaction is:
 
@@ -760,6 +772,10 @@ The initial interaction is:
 
 investigation: j/k move, enter visits, n annotates, g refreshes, q returns
 ```
+
+`sidecar-note-scoped` (or `sidecar-note-open` through the tool surface) opens
+an explicit scope; `set-sidecar-note-scope` changes the requesting client's
+default while preserving `<space>n` as the simple workspace-scoped path.
 
 `ibuffer.scm` renders live buffer name, modified state, and backing path in
 `*ibuffer*`. It consumes the existing buffer APIs rather than creating a

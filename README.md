@@ -325,6 +325,10 @@ Workspace advertisements now include buffer previews, and the switcher groups
 agent and buffer child rows beneath each workspace. Remote-buffer actions
 re-resolve advertised metadata and preserve local return context before
 delegating activation to trusted host policy.
+Sidecar notes are now durable and explicitly workspace-, repository-, or
+global-scoped. Repository notes use common-Git identity plus worktree-relative
+anchors, allowing the same annotation to recover in sibling worktrees while
+the core continues to treat note buffers as ordinary flat buffers.
 
 ## Layout
 

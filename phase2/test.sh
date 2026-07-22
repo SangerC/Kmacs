@@ -505,6 +505,50 @@ assert_eq "sidecar notes remain mutable and attached to their graph node" \
                                (investigation-relations)))
                      (mode)))))')"
 
+assert_eq "durable sidecars recover repository-relative anchors across worktrees" \
+    '(#t #t #t "persisted review" "repository")' \
+    "$(run alpha \
+        '(begin
+           (define stored (list))
+           (set-sidecar-note-storage-providers
+             (lambda (key) (get-entry key stored))
+             (lambda (key payload) (set! stored (put-entry key payload stored)) #t))
+           (define (workspace--git directory arguments)
+             (cond ((string=? arguments "rev-parse --show-toplevel")
+                    (if (string-position "worktree-b" directory)
+                        "/repo/worktree-b" "/repo/worktree-a"))
+                   ((string=? arguments "rev-parse --path-format=absolute --git-common-dir")
+                    "/repo/.git")
+                   (else #f)))
+           (set-workspace-id "review-space")
+           (let* ((first (investigation-create-node
+                           "location" "same file"
+                           (list (cons "buffer" "src/a.c")
+                                 (cons "path" "/repo/worktree-a/src/a.c")
+                                 (cons "selections" (list (list 4 4))))))
+                  (workspace-id-a (sidecar-note-identity first "workspace"))
+                  (repo-id-a (sidecar-note-identity first "repository")))
+             (investigation-note (jget first "id") "repository")
+             (insert-text "persisted review")
+             (sidecar-note-save-current)
+             (set! *investigation-nodes* (list))
+             (set! *investigation-relations* (list))
+             (let* ((second (investigation-create-node
+                              "location" "same file"
+                              (list (cons "buffer" "src/a.c")
+                                    (cons "path" "/repo/worktree-b/src/a.c")
+                                    (cons "selections" (list (list 4 4))))))
+                    (workspace-id-b (sidecar-note-identity second "workspace"))
+                    (repo-id-b (sidecar-note-identity second "repository")))
+               (investigation-note (jget second "id") "repository")
+               (list (equal? workspace-id-a workspace-id-b)
+                     (equal? repo-id-a repo-id-b)
+                     (= 1 (length stored))
+                     (core-buffer-text)
+                     (jget (investigation-node
+                             (jget (car (investigation-relations)) "target"))
+                           "scope")))))')"
+
 assert_eq "ibuffer visits buffers and composes with investigation sidecars" \
     '(#t "notes" "note" 1 "*note:buffer-2*")' \
     "$(run alpha \

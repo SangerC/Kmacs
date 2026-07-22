@@ -188,8 +188,10 @@ buffer → workspace → repository/worktree
    then remote-buffer activation. Advertisements expose buffer name, path and
    modified state; picker actions re-resolve fresh advertised metadata before
    delegating activation to trusted host policy and preserve return context.
-6. Make sidecar notes durable with explicit workspace/repository/global scope
-   and worktree-aware anchor recovery.
+6. **Implemented, first form.** Make sidecar notes durable with explicit
+   workspace/repository/global scope and worktree-aware anchor recovery.
+   Identity-checked JSON uses the owner-only atomic store; repository anchors
+   pair the common Git directory with a worktree-relative source path.
 7. Persist/export investigations using the same repository identity and anchor
    model.
 8. Add a cross-workspace dashboard for attention, proposals, builds and tests.

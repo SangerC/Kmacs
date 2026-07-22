@@ -9,8 +9,115 @@
 (define *investigation-rows* '())        ; client -> rendered (depth id) rows
 (define *investigation-return-buffers* '())
 (define *investigation-buffer* "*investigation*")
+(define *sidecar-note-scopes* '())
+(define *sidecar-note-read-provider*
+  (list (lambda (key)
+          (catch #t
+            (lambda ()
+              (let ((values (shared-register-get key)))
+                (and (pair? values) (car values))))
+            (lambda ignored #f)))))
+(define *sidecar-note-write-provider*
+  (list (lambda (key payload) (shared-register-set key (list payload)))))
 
 (define (investigation-owner) (or (core-current-client) "batch"))
+
+(define (sidecar-note-configure directory)
+  (shared-register-configure directory))
+
+(define (set-sidecar-note-storage-providers reader writer)
+  (unless (and (procedure? reader) (procedure? writer))
+    (error 'wrong-type-arg "sidecar storage providers must be procedures"))
+  (set-car! *sidecar-note-read-provider* reader)
+  (set-car! *sidecar-note-write-provider* writer)
+  #t)
+
+(define (sidecar-note-scope . rest)
+  (let ((owner (investigation-owner)))
+    (if (null? rest)
+        (or (get-entry owner *sidecar-note-scopes*) "workspace")
+        (let ((scope (canonical-name (car rest))))
+          (unless (member scope '("workspace" "repository" "global"))
+            (error 'invalid-note-scope "scope must be workspace, repository, or global"))
+          (set! *sidecar-note-scopes* (put-entry owner scope *sidecar-note-scopes*))
+          scope))))
+
+(define (set-sidecar-note-scope scope) (sidecar-note-scope scope))
+
+(define (sidecar-note--prefix? prefix text)
+  (and (string? prefix) (string? text)
+       (<= (string-length prefix) (string-length text))
+       (string=? prefix (substring text 0 (string-length prefix)))))
+
+(define (sidecar-note-anchor target)
+  (let* ((path (jget target "path"))
+         (directory (and (string? path) (path-parent path)))
+         (top (and directory (workspace--git directory "rev-parse --show-toplevel")))
+         (common (and directory
+                      (workspace--git directory
+                        "rev-parse --path-format=absolute --git-common-dir")))
+         (relative (and top path (sidecar-note--prefix? (string-append top "/") path)
+                        (substring path (+ (string-length top) 1)))))
+    (list (cons "repository" (or common ""))
+          (cons "relativePath" (or relative ""))
+          (cons "path" (if relative "" (or path "")))
+          (cons "buffer" (or (jget target "buffer") ""))
+          (cons "selections"
+                (list->vector
+                  (map list->vector (or (jget target "selections") '())))))))
+
+(define (sidecar-note-identity target scope)
+  (let ((anchor (sidecar-note-anchor target)))
+    (list (cons "scope" scope)
+          (cons "owner"
+                (cond ((string=? scope "workspace") (workspace-id))
+                      ((string=? scope "repository") (jget anchor "repository"))
+                      (else "global")))
+          (cons "anchor" anchor))))
+
+(define (sidecar-note--hash text)
+  (let loop ((bytes (string->list text)) (value 2166136261))
+    (if (null? bytes) value
+        (loop (cdr bytes)
+              (modulo (* (logxor value (char->integer (car bytes))) 16777619)
+                      4294967296)))))
+
+(define (sidecar-note-storage-key identity)
+  (string-append "kmacs-note-"
+                 (number->string (sidecar-note--hash (json-serialize identity)) 16)))
+
+(define (sidecar-note-load identity)
+  (let* ((payload ((car *sidecar-note-read-provider*)
+                    (sidecar-note-storage-key identity)))
+         (record (and (string? payload)
+                      (catch #t (lambda () (json-parse payload))
+                        (lambda ignored #f)))))
+    (if (and (pair? record)
+             (equal? identity (jget record "identity"))
+             (string? (jget record "text")))
+        (jget record "text") "")))
+
+(define (sidecar-note-save-node note)
+  (let ((identity (jget note "storageIdentity"))
+        (buffer (jget note "buffer")))
+    (when (and identity buffer (member buffer (core-buffer-names)))
+      (let ((original (core-buffer-name)))
+        (switch-buffer buffer)
+        ((car *sidecar-note-write-provider*)
+          (sidecar-note-storage-key identity)
+          (json-serialize (list (cons "identity" identity)
+                                (cons "text" (core-buffer-text)))))
+        (switch-buffer original)
+        #t))))
+
+(define (sidecar-note-save-current)
+  (let ((name (core-buffer-name)))
+    (let loop ((nodes (investigation-nodes)))
+      (cond ((null? nodes) #f)
+            ((and (string=? "note" (jget (car nodes) "kind"))
+                  (string=? name (jget (car nodes) "buffer")))
+             (sidecar-note-save-node (car nodes)))
+            (else (loop (cdr nodes)))))))
 
 (define (investigation-filter predicate values)
   (let loop ((remaining values) (matches '()))
@@ -201,27 +308,40 @@
   (let ((id (investigation-selected-id)))
     (and id (investigation-visit-node id))))
 
-(define (investigation-note id)
+(define (investigation-note id . rest)
   (let* ((target (investigation-node id))
+         (scope (if (null? rest) (sidecar-note-scope) (canonical-name (car rest))))
          (existing
            (let loop ((relations (investigation-relations)))
              (cond ((null? relations) #f)
                    ((and (string=? id (jget (car relations) "source"))
-                         (string=? "annotates" (jget (car relations) "type")))
+                         (string=? "annotates" (jget (car relations) "type"))
+                         (let ((note (investigation-node
+                                      (jget (car relations) "target"))))
+                           (and note (string=? scope (or (jget note "scope") "workspace")))))
                     (investigation-node (jget (car relations) "target")))
                    (else (loop (cdr relations)))))))
     (unless target (error 'unknown-node "note target is unknown"))
-    (let ((note (or existing
-                    (let* ((buffer (string-append "*note:" (jget target "id") "*"))
+    (unless (member scope '("workspace" "repository" "global"))
+      (error 'invalid-note-scope "scope must be workspace, repository, or global"))
+    (let* ((identity (sidecar-note-identity target scope))
+           (note (or existing
+                    (let* ((buffer
+                             (string-append "*note:" (jget target "id")
+                               (if (string=? scope "workspace") "" (string-append ":" scope))
+                               "*"))
                            (created (investigation-create-node
                                       "note" (string-append "Notes: " (jget target "label"))
                                       (list (cons "buffer" buffer)
                                             (cons "path" #f)
-                                            (cons "selections" '())))))
+                                            (cons "selections" '())
+                                            (cons "scope" scope)
+                                            (cons "storageIdentity" identity)))))
                       (investigation-relate id "annotates" (jget created "id"))
                       created))))
       (let ((buffer (jget note "buffer")))
-        (unless (member buffer (core-buffer-names)) (core-buffer-create buffer ""))
+        (unless (member buffer (core-buffer-names))
+          (core-buffer-create buffer (sidecar-note-load (jget note "storageIdentity"))))
         (switch-buffer buffer)
         (set-mode "normal")
         (jget note "id")))))
@@ -232,6 +352,15 @@
 (define (investigation-note-current-buffer)
   (let* ((node (investigation-ensure-buffer-node (core-buffer-name) (core-buffer-path))))
     (investigation-note (jget node "id"))))
+
+(define (investigation-note-current-buffer-scoped scope)
+  (let* ((node (investigation-ensure-buffer-node (core-buffer-name) (core-buffer-path))))
+    (investigation-note (jget node "id") scope)))
+
+(define (sidecar-note-open scope)
+  (unless (member scope '("workspace" "repository" "global"))
+    (error 'invalid-note-scope "scope must be workspace, repository, or global"))
+  (investigation-note-current-buffer-scoped scope))
 
 (define (investigation-quit)
   (let ((target (get-entry (investigation-owner) *investigation-return-buffers*)))
@@ -245,6 +374,9 @@
 (define-command "investigation-visit" investigation-visit-selected "Visit the selected investigation node.")
 (define-command "investigation-note" investigation-note-selected "Open a sidecar note for the selected node.")
 (define-command "sidecar-note" investigation-note-current-buffer "Open a sidecar note for the current buffer.")
+(define-command "sidecar-note-scoped" sidecar-note-open
+  "Open a workspace, repository, or global sidecar note for the current buffer.")
+(define-command "sidecar-note-save" sidecar-note-save-current "Persist the current sidecar note.")
 (define-command "investigation-refresh" investigation-open "Refresh the investigation tree.")
 (define-command "investigation-quit" investigation-quit "Leave the investigation tree.")
 
@@ -261,5 +393,8 @@
   (lambda (client)
     (set! *investigation-roots* (remove-key client *investigation-roots*))
     (set! *investigation-rows* (remove-key client *investigation-rows*))
+    (set! *sidecar-note-scopes* (remove-key client *sidecar-note-scopes*))
     (set! *investigation-return-buffers*
           (remove-key client *investigation-return-buffers*))))
+
+(add-hook "request-complete" sidecar-note-save-current)

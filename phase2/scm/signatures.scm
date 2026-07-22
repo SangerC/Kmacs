@@ -224,6 +224,21 @@
 (define-signature "open-mark-picker" "Open the current client's buffer-grouped global mark picker." 'integer #f 'edit)
 (define-signature "open-register-picker" "Open typed register entries filtered by all, mark, or copy." 'integer #f 'edit
   '(type string "all, mark, or copy."))
+(define-signature "sidecar-note-configure"
+  "Configure the owner-only atomic store used for durable sidecar notes." 'string #t 'trusted
+  '(directory string "Owner-only durable note directory."))
+(define-signature "set-sidecar-note-storage-providers"
+  "Install trusted sidecar note read and write providers." 'boolean #t 'trusted
+  '(reader any "Procedure accepting a storage key.")
+  '(writer any "Procedure accepting a storage key and JSON payload."))
+(define-signature "set-sidecar-note-scope"
+  "Set the requesting identity's default sidecar scope." 'string #f 'edit
+  '(scope string "workspace, repository, or global."))
+(define-signature "sidecar-note-open"
+  "Open the current buffer's durable sidecar note in an explicit scope." 'any #f 'edit
+  '(scope string "workspace, repository, or global."))
+(define-signature "sidecar-note-save-current"
+  "Persist the current sidecar note when one is active." 'any #f 'edit)
 (define-signature "clients" "Return identities currently attached to the session." 'list-of-string #f 'read)
 (define-signature "author-stats" "Return per-buffer (author edit-count latest-version) activity." 'list #f 'read)
 (define-signature "client-activity" "Return live clients joined with profile and current-buffer activity." 'list #f 'read)
