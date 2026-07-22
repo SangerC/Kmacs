@@ -681,14 +681,18 @@
                  (number->string (+ 1 (caddr location)))))
 
 (define (lsp-reference-picker ft)
-  (let ((client (or (core-current-client) "batch")))
+  (let ((client (or (core-current-client) "batch"))
+        (version (core-buffer-version))
+        (text (core-buffer-text))
+        (source (or (core-buffer-path) (core-buffer-name))))
     (lsp-references ft
       (lambda (locations)
         (open-picker-for
           client
           (map (lambda (location)
                  (list (lsp-reference-label location)
-                       (lambda () (lsp-goto client ft location))))
+                       (lambda ()
+                         (lsp-picker-goto client ft location source version text))))
                locations))))))
 
 ;; --- workspace symbols -----------------------------------------------------
@@ -730,7 +734,10 @@
            #t))))
 
 (define (lsp-symbol-picker ft query)
-  (let ((client (or (core-current-client) "batch")))
+  (let ((client (or (core-current-client) "batch"))
+        (version (core-buffer-version))
+        (text (core-buffer-text))
+        (source (or (core-buffer-path) (core-buffer-name))))
     (lsp-workspace-symbols ft query
       (lambda (symbols)
         (open-picker-for
@@ -739,7 +746,8 @@
                  (let ((location (cdr symbol)))
                    (list (string-append (car symbol) "  "
                                         (lsp-reference-label location))
-                         (lambda () (lsp-goto client ft location)))))
+                         (lambda ()
+                           (lsp-picker-goto client ft location source version text)))))
                symbols))))))
 
 ;; --- document symbols -----------------------------------------------------
@@ -796,9 +804,7 @@
                    (list (string-append (car symbol) "  "
                                         (lsp-reference-label location))
                          (lambda ()
-                           (if (string=? (car location) source)
-                               (lsp-goto-versioned client ft location version text)
-                               (lsp-goto client ft location))))))
+                           (lsp-picker-goto client ft location source version text)))))
                symbols))))))
 
 ;; --- presentation over async results ----------------------------------------
@@ -839,6 +845,11 @@
             (set-selections (list (list offset offset)))
             (set-client-selection client name (list (list offset offset))))
         (core-steer-client client name)))))
+
+(define (lsp-picker-goto client ft location source version old-text)
+  (if (string=? (car location) source)
+      (lsp-goto-versioned client ft location version old-text)
+      (lsp-goto client ft location)))
 
 ;; --- diagnostics ------------------------------------------------------------
 ;; stored diagnostics for the current buffer as (line character severity

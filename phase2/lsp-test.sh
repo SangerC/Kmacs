@@ -269,6 +269,18 @@ poll('(list (picker-open?) (selections))', '(#f ((3 3)))')
 assert evaluate('(undo)') == '2'
 assert evaluate('(lsp-sync "txt")') == '#t'
 
+# Reference pickers use the same versioned action. Choose the second reference
+# (line 0, byte 2) after another leading insertion; it must land at byte 3.
+evaluate('(begin (set-selections (list (list 0 0))) '
+         '       (lsp-reference-picker "txt"))')
+poll('(picker-items)', f'("{rename_a}:2:1" "{rename_a}:1:3")')
+evaluate('(replace-selection 0 0 "Y" "human")')
+evaluate('(handle-key "j")')
+evaluate('(handle-key "\\r")')
+poll('(list (picker-open?) (selections))', '(#f ((3 3)))')
+assert evaluate('(undo)') == '4'
+assert evaluate('(lsp-sync "txt")') == '#t'
+
 # Rename returns a versioned two-file WorkspaceEdit. Scheme opens and converts
 # both targets, then the native changeset publishes them under one history id.
 evaluate(f'(begin (open-file "{rename_a}") (lsp-open "txt") '

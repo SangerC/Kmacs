@@ -330,6 +330,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     and proves byte 2 advances to byte 3. Cross-file SymbolInformation retains
     the ordinary jump path because the captured history belongs only to the
     source document.
+24. ~~Versioned location-picker policy~~ **DONE.** References and workspace
+    symbols now capture the same source version/text and route choices through
+    the shared version-aware picker action. Same-document targets forward-map;
+    cross-file targets use the ordinary jump. A reference regression repeats
+    the leading-insert race and proves byte 2 advances to byte 3.
 
 ## Testing strategy
 

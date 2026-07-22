@@ -388,6 +388,8 @@ then use the same captured-client picker and jump path as workspace symbols.
 The picker captures its source version/text; same-document choices map their
 old protocol position through exact history before steering, while any
 cross-file `SymbolInformation` uses the ordinary location jump.
+Reference and workspace-symbol pickers use that shared action as well, so all
+pending location menus have one stale-coordinate policy.
 Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into
