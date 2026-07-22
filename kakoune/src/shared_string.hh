@@ -6,6 +6,7 @@
 #include "utils.hh"
 #include "hash_map.hh"
 
+#include <cstdint>
 #include <numeric>
 
 namespace Kakoune

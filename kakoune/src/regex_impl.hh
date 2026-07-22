@@ -9,6 +9,8 @@
 #include "vector.hh"
 #include "utils.hh"
 
+#include <cstdint>
+
 namespace Kakoune
 {
 
