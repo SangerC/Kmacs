@@ -453,6 +453,76 @@ assert_eq "Space quote opens copy registers and choosing uses ordinary paste" \
              (picker-choose)
              (list labels (core-buffer-text) (selections) (mode))))')"
 
+assert_eq "investigation graph renders nested typed relations without core hierarchy" \
+    '(3 2 1 #t "investigation")' \
+    "$(run alpha \
+        '(begin
+           (let* ((root (investigation-create "Request path"))
+                  (location (investigation-add-current "handle_request"))
+                  (reference (investigation-add-child
+                               location "reference" "parse_headers"
+                               (list (cons "buffer" "*scratch*")
+                                     (cons "path" #f)
+                                     (cons "selections" (list (list 1 3)))))))
+             (investigation-open root)
+             (list (length (investigation-nodes))
+                   (length (investigation-relations))
+                   (length (investigation-children location))
+                   (if (string-position "    ├─ parse_headers  [reference]"
+                                        (core-buffer-text)) #t #f)
+                   (mode))))')"
+
+assert_eq "investigation nodes jump to their saved source selection" \
+    '("source" ((1 4)) "normal")' \
+    "$(run alpha \
+        '(begin
+           (core-buffer-create "source" "abcdef")
+           (let* ((root (investigation-create "Trace"))
+                  (node (investigation-add-child
+                          root "reference" "callee"
+                          (list (cons "buffer" "source") (cons "path" #f)
+                                (cons "selections" (list (list 1 4)))))))
+             (investigation-open root)
+             (investigation-move 1)
+             (investigation-visit-selected)
+             (list (core-buffer-name) (selections) (mode))))')"
+
+assert_eq "sidecar notes remain mutable and attached to their graph node" \
+    '("remember this" "remember this" 1 "normal")' \
+    "$(run alpha \
+        '(begin
+           (let* ((root (investigation-create "Review"))
+                  (node (investigation-add-current "alpha")))
+             (investigation-note node)
+             (insert-text "remember this")
+             (let ((first (core-buffer-text)))
+               (switch-buffer "*scratch*")
+               (investigation-note node)
+               (list first (core-buffer-text)
+                     (length (investigation-filter
+                               (lambda (relation)
+                                 (string=? "annotates" (jget relation "type")))
+                               (investigation-relations)))
+                     (mode)))))')"
+
+assert_eq "ibuffer visits buffers and composes with investigation sidecars" \
+    '(#t "notes" "note" 1 "*note:buffer-2*")' \
+    "$(run alpha \
+        '(begin
+           (core-buffer-create "notes" "note")
+           (let ((count (ibuffer-open)))
+             (let loop ((index 0) (rows (get-entry (ibuffer-owner) *ibuffer-rows*)))
+               (unless (string=? "notes" (caar rows))
+                 (ibuffer-move 1) (loop (+ index 1) (cdr rows))))
+             (let ((listed? (if (member "notes" (map car (get-entry (ibuffer-owner) *ibuffer-rows*))) #t #f)))
+               (ibuffer-add-to-investigation)
+               (ibuffer-note)
+               (let ((note-buffer (core-buffer-name)))
+                 (switch-buffer "notes")
+                 (list listed? (core-buffer-name) (core-buffer-text)
+                       (length (investigation-children (investigation-active-root)))
+                       note-buffer)))))')"
+
 assert_eq "hook failures are contained and later hooks still run" \
     '(8 ("first:tab-width" "last:8") ("hook error: option-set"))' \
     "$(run '' \

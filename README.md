@@ -171,6 +171,11 @@ saves and restores complete oriented selection sets across buffers while
 mapping through later transactions. `Space Z` adds unnamed marks and `Space z`
 opens their buffer-grouped picker; `Space "` opens the existing copy registers
 without changing their storage or paste semantics.
+Investigation structure is likewise layered above the core: a Scheme-owned
+typed relation graph renders nested source locations in `*investigation*`,
+with mutable sidecar note buffers attached to any node. `Space i` opens that
+view, while the `Space b` ibuffer extension can visit, annotate, or add live
+buffers to it without introducing native buffer hierarchy.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

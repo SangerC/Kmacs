@@ -141,6 +141,10 @@ relocatable bootstrap for modules in `scm/`:
 - `proposals.scm` owns proposal branch lifecycle and acceptance policy;
 - `marks.scm` owns global named and unnamed selection marks, transaction-based
   anchor mapping, and typed register/mark picker policy;
+- `investigation.scm` owns an extension-layer entity graph, hierarchical
+  investigation projection, source-location navigation, and sidecar notes;
+- `ibuffer.scm` owns the interactive buffer-list extension and composes its
+  visit, annotate, and investigate actions with that graph;
 - `capabilities.scm` builds injected worlds for server-bound profiles;
 - `signatures.scm` is the single registry for contracts, docs, and tool schemas.
 
@@ -665,6 +669,48 @@ typed bank. Choosing a mark restores it, while choosing a copy entry pastes
 that lane through the ordinary editing transaction path. Tests prove a copy
 and mark coexist at address `a`, cross-buffer jumps, edit-forward mapping,
 unnamed picker actions, and type filtering.
+
+### Investigations, sidecar notes, and ibuffer
+
+Buffer hierarchy remains extension policy. `investigation.scm` stores generic
+typed nodes and relations in Scheme, while native buffers stay flat. A
+`contains` graph is rendered as the `*investigation*` hierarchy; graph nodes
+may identify a live buffer, backing path, and oriented selection set. Visiting
+a node returns to that source context. Cycles are contained by the projection,
+and the graph can represent shared relationships without imposing ownership or
+close semantics on buffers.
+
+An `annotates` relation connects a graph node to an ordinary mutable
+`*note:<node>*` sidecar buffer. Notes attached to source locations, generated
+results, or whole buffers therefore survive regeneration of the readonly view
+for the life of the workspace server. Persistence across server restarts and
+semantic relocation after files are closed are intentionally later extension
+work; no native identity primitive was added prematurely.
+
+The initial interaction is:
+
+```text
+<space>i    open the active investigation
+<space>n    open a sidecar note for the current buffer
+
+investigation: j/k move, enter visits, n annotates, g refreshes, q returns
+```
+
+`ibuffer.scm` renders live buffer name, modified state, and backing path in
+`*ibuffer*`. It consumes the existing buffer APIs rather than creating a
+second registry:
+
+```text
+<space>b    open ibuffer
+
+ibuffer: j/k move, enter visits, n annotates, a adds to the active
+         investigation, g refreshes, q returns
+```
+
+The graph-building procedures are generic so later LSP reference,
+call-hierarchy, diagnostic, diff, and review extensions can add nested nodes
+without changing the editor core. Tests cover nested rendering, source
+selection restoration, mutable note reuse, and ibuffer composition.
 
 ### Cross-session shared registers
 

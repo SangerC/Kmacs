@@ -169,7 +169,7 @@
 (define (open-copy-picker) (open-register-picker "copy"))
 
 (define (enter-mark-register-mode) (set-mode "mark-register"))
-(define (enter-mark-leader-mode) (set-mode "mark-leader"))
+(define (enter-extension-leader-mode) (set-mode "extension-leader"))
 (define (cancel-mark-mode) (set-mode "normal"))
 (define (set-addressed-mark address)
   (set-mode "normal")
@@ -194,7 +194,7 @@
   (open-copy-picker))
 
 (define-command "mark-register-prefix" enter-mark-register-mode "Read a mark register address.")
-(define-command "mark-leader-prefix" enter-mark-leader-mode "Read an extended mark command.")
+(define-command "extension-leader-prefix" enter-extension-leader-mode "Read an extension command.")
 (define-command "mark-set-default" set-quick-default-mark "Set the default global mark.")
 (define-command "mark-jump-default" jump-quick-default-mark "Jump to the default global mark.")
 (define-command "mark-add-unnamed" set-quick-unnamed-mark "Add an unnamed global mark.")
@@ -206,12 +206,12 @@
 (map-key "normal" "Z" "mark-set-default")
 (map-key "normal" "z" "mark-jump-default")
 (map-key "normal" "\"" "mark-register-prefix")
-(map-key "normal" " " "mark-leader-prefix")
+(map-key "normal" " " "extension-leader-prefix")
 (map-key "mark-register" "escape" "mark-prefix-cancel")
-(map-key "mark-leader" "escape" "mark-prefix-cancel")
-(map-key "mark-leader" "Z" "mark-add-unnamed")
-(map-key "mark-leader" "z" "mark-picker")
-(map-key "mark-leader" "\"" "copy-register-picker")
+(map-key "extension-leader" "escape" "mark-prefix-cancel")
+(map-key "extension-leader" "Z" "mark-add-unnamed")
+(map-key "extension-leader" "z" "mark-picker")
+(map-key "extension-leader" "\"" "copy-register-picker")
 
 (for-each
   (lambda (character)

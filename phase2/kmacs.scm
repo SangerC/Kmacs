@@ -27,6 +27,8 @@
 (kmacs-load "journal")
 (kmacs-load "proposals")
 (kmacs-load "marks")
+(kmacs-load "investigation")
+(kmacs-load "ibuffer")
 (kmacs-load "capabilities")
 (kmacs-load "signatures")
 (kmacs-load "view")
