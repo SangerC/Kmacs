@@ -125,7 +125,8 @@ relocatable bootstrap for modules in `scm/`:
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, and selection over the shared mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
-  providers into picker actions without teaching the editor about the host;
+  providers into workspace, agent, and advertised-buffer picker actions
+  without teaching the editor about the host;
 - `tmux-workspace.scm` adapts those actions to stable tmux targets while
   delegating window creation and agent following to trusted host policy;
 - `completion.scm` owns per-identity completion menus: stable prefix/substring
@@ -669,6 +670,15 @@ creation provider; agent rows similarly delegate `(session agent metadata
 target)` to a separate trusted follow provider. Registry metadata is never
 interpreted as a command or launcher. Tests replace the command runner and
 host providers, so this policy is verified without requiring tmux in CI.
+
+The fifth fabric increment adds cross-server previews without sharing buffer
+objects between servers. Structured advertisements carry each buffer's name,
+backing path, and modified state; agent rows also show status, current buffer,
+and attributed edit count. The workspace picker renders both as child rows.
+Choosing a buffer captures local return context, resolves the requested name
+against fresh discovery data, and passes only the advertised path to a separate
+trusted activation provider. This preserves one-server ownership and prevents
+callers from using host policy with fabricated remote paths.
 
 Tests inject deterministic providers to verify labels, picker-key selection,
 and malformed entries, then exercise the default provider in a live session.

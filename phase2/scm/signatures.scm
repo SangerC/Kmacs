@@ -306,6 +306,9 @@
 (define-signature "set-workspace-follow-provider"
   "Install the trusted provider that activates a session and follows an agent." 'boolean #t 'trusted
   '(procedure any "Procedure accepting session and agent names."))
+(define-signature "set-workspace-buffer-provider"
+  "Install trusted policy for activating a buffer in another workspace." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting session, buffer name, and path."))
 (define-signature "workspace-sessions"
   "Return the workspace sessions reported by the discovery provider." 'list #f 'read)
 (define-signature "workspace-announce"
@@ -323,6 +326,10 @@
 (define-signature "workspace-follow"
   "Activate a workspace and follow a named agent without replacing saved human context." 'any #f 'edit
   '(session string "Session name to activate.") '(agent string "Agent identity to follow."))
+(define-signature "workspace-open-remote-buffer"
+  "Activate an advertised buffer in another workspace without losing return context." 'any #f 'edit
+  '(session string "Session name to activate.")
+  '(buffer string "Buffer name resolved from the session's fresh advertisement."))
 (define-signature "workspace-context"
   "Return the requesting identity's saved local workspace context." 'object #f 'read)
 (define-signature "workspace-switcher"

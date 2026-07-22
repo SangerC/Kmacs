@@ -7,6 +7,8 @@
 (define *workspace-window-provider* (list (lambda (session) #f)))
 (define *workspace-follow-provider*
   (list (lambda (session agent) ((car *workspace-window-provider*) session))))
+(define *workspace-buffer-provider*
+  (list (lambda (session buffer path) ((car *workspace-window-provider*) session))))
 (define *workspace-contexts* '())       ; identity -> last local workspace context
 
 (define (set-workspace-session-provider procedure)
@@ -25,6 +27,12 @@
   (unless (procedure? procedure)
     (error 'wrong-type-arg "workspace follow provider must be a procedure"))
   (set-car! *workspace-follow-provider* procedure)
+  #t)
+
+(define (set-workspace-buffer-provider procedure)
+  (unless (procedure? procedure)
+    (error 'wrong-type-arg "workspace buffer provider must be a procedure"))
+  (set-car! *workspace-buffer-provider* procedure)
   #t)
 
 (define (workspace-capture-context)
@@ -133,6 +141,18 @@
                           agents))
               (loop (cdr entries) agents))))))
 
+(define (workspace-buffer-advertisements)
+  (let ((original (core-buffer-name)))
+    (let loop ((names (core-buffer-names)) (buffers '()))
+      (if (null? names)
+          (begin (switch-buffer original) (list->vector (reverse buffers)))
+          (begin
+            (switch-buffer (car names))
+            (let ((entry (list (cons "name" (core-buffer-name))
+                               (cons "path" (or (core-buffer-path) ""))
+                               (cons "modified" (core-buffer-modified?)))))
+              (loop (cdr names) (cons entry buffers))))))))
+
 (define (workspace-current-advertisement)
   (let* ((root (workspace-primary-root))
          (worktree (or (workspace--git root "rev-parse --show-toplevel") root ""))
@@ -146,6 +166,7 @@
           (cons "branch" branch)
           (cons "clients" (workspace-client-advertisements))
           (cons "agents" (workspace-agent-advertisements))
+          (cons "buffers" (workspace-buffer-advertisements))
           (cons "modifiedBuffers" (workspace-modified-buffer-count))
           (cons "pendingProposals" (length (proposal-names)))
           (cons "host" (or (workspace-meta-get "host") ""))
@@ -169,6 +190,50 @@
 (define (workspace-follow session agent)
   (workspace-capture-context)
   ((car *workspace-follow-provider*) (canonical-name session) (canonical-name agent)))
+
+(define (workspace-open-remote-buffer session buffer)
+  (let ((wanted-session (canonical-name session))
+        (wanted-buffer (canonical-name buffer)))
+    (let session-loop ((sessions (workspace-sessions)))
+      (if (null? sessions)
+          (error 'unknown-workspace-session wanted-session)
+          (if (not (string=? wanted-session (caar sessions)))
+              (session-loop (cdr sessions))
+              (let* ((info (cadar sessions))
+                     (buffers (and (pair? info) (jget info "buffers"))))
+                (unless (vector? buffers)
+                  (error 'unknown-remote-buffer wanted-buffer))
+                (let buffer-loop ((entries (vector->list buffers)))
+                  (if (null? entries)
+                      (error 'unknown-remote-buffer wanted-buffer)
+                      (let* ((entry (car entries)) (name (jget entry "name")))
+                        (if (and (string? name) (string=? wanted-buffer name))
+                            (begin
+                              (workspace-capture-context)
+                              ((car *workspace-buffer-provider*)
+                                wanted-session wanted-buffer
+                                (let ((path (jget entry "path")))
+                                  (if (string? path) path ""))))
+                            (buffer-loop (cdr entries))))))))))))
+
+(define (workspace-agent-label agent)
+  (let ((name (or (jget agent "name") "?"))
+        (status (or (jget agent "status") ""))
+        (buffer (or (jget agent "buffer") ""))
+        (edits (or (jget agent "edits") 0)))
+    (string-append "  -> " name
+      (if (string=? status "") "" (string-append " · " status))
+      (if (string=? buffer "") "" (string-append " · " buffer))
+      (if (and (integer? edits) (> edits 0))
+          (string-append " · " (number->string edits) " edits") ""))))
+
+(define (workspace-buffer-label buffer)
+  (let ((name (or (jget buffer "name") "?"))
+        (path (or (jget buffer "path") ""))
+        (modified (jget buffer "modified")))
+    (string-append "  [buf] " name
+      (if modified " · modified" "")
+      (if (string=? path "") "" (string-append " · " path)))))
 
 (define (workspace-switcher-label entry)
   (unless (and (pair? entry) (string? (car entry))
@@ -201,22 +266,25 @@
           (apply append
             (map (lambda (entry)
              (let* ((session (car entry)) (info (cadr entry))
-                    (agents (and (pair? info) (jget info "agents"))))
-               (cons
-                 (list (workspace-switcher-label entry)
-                       (lambda () (workspace-switch session)))
+                    (agents (and (pair? info) (jget info "agents")))
+                    (buffers (and (pair? info) (jget info "buffers"))))
+               (append
+                 (list (list (workspace-switcher-label entry)
+                             (lambda () (workspace-switch session))))
                  (if (vector? agents)
                      (map (lambda (agent)
-                            (let ((name (jget agent "name"))
-                                  (status (or (jget agent "status") ""))
-                                  (buffer (or (jget agent "buffer") "")))
-                              (list
-                                (string-append "  -> " name
-                                  (if (string=? status "") "" (string-append " · " status))
-                                  (if (string=? buffer "") "" (string-append " · " buffer)))
-                                (lambda () (workspace-follow session name)))))
-                          (vector->list agents))
-                     '()))))
+                            (let ((name (jget agent "name")))
+                              (list (workspace-agent-label agent)
+                                    (lambda () (workspace-follow session name)))))
+                          (vector->list agents)) '())
+                 (if (vector? buffers)
+                     (map (lambda (buffer)
+                            (let ((name (jget buffer "name")))
+                              (list (workspace-buffer-label buffer)
+                                    (lambda ()
+                                      (workspace-open-remote-buffer
+                                        session name)))))
+                          (vector->list buffers)) '()))))
                  sessions))))))
 
 (define-command "workspace-switcher" workspace-switcher

@@ -184,7 +184,10 @@ buffer → workspace → repository/worktree
    trusted creation and fabric activation. Porcelain worktree paths join to
    structured session advertisements; running worktrees use the normal
    context-preserving switch path and inactive ones delegate to host policy.
-5. Add cross-server buffer and agent previews, then remote-buffer activation.
+5. **Implemented, first form.** Add cross-server buffer and agent previews,
+   then remote-buffer activation. Advertisements expose buffer name, path and
+   modified state; picker actions re-resolve fresh advertised metadata before
+   delegating activation to trusted host policy and preserve return context.
 6. Make sidecar notes durable with explicit workspace/repository/global scope
    and worktree-aware anchor recovery.
 7. Persist/export investigations using the same repository identity and anchor

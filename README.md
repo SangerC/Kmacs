@@ -321,6 +321,10 @@ metadata.
 The Git status surface now opens a worktree picker that joins porcelain
 worktrees to running sessions, preserves context when switching, and delegates
 explicit worktree creation and inactive launches to trusted providers.
+Workspace advertisements now include buffer previews, and the switcher groups
+agent and buffer child rows beneath each workspace. Remote-buffer actions
+re-resolve advertised metadata and preserve local return context before
+delegating activation to trusted host policy.
 
 ## Layout
 

@@ -847,6 +847,45 @@ assert_eq "worktree creation quotes inputs then delegates host launch" \
            (let ((opened (git-worktree-create "/repo/new tree" "feature/x")))
              (list command opened)))')"
 
+assert_eq "workspace advertisement includes buffer preview metadata" \
+    '(#t "" #t)' \
+    "$(run x \
+        '(begin
+           (core-buffer-create "preview" "draft")
+           (switch-buffer "preview")
+           (replace-selection 0 0 "x" "tester")
+           (let* ((buffers (jget (workspace-current-advertisement) "buffers"))
+                  (entry (vector-ref buffers (- (vector-length buffers) 1))))
+             (list (string=? "preview" (jget entry "name"))
+                   (jget entry "path") (jget entry "modified"))))')"
+
+assert_eq "workspace picker previews agents and buffers and opens remote buffers" \
+    '(#t #t "opened:remote.sock:lib.c:/repo/lib.c")' \
+    "$(run x \
+        '(begin
+           (define opened "")
+           (set-workspace-session-provider
+             (lambda ()
+               (list (list "remote.sock"
+                 (list (cons "workspace" "remote")
+                       (cons "branch" "agent")
+                       (cons "agents" (vector (list (cons "name" "bot")
+                                                   (cons "status" "working")
+                                                   (cons "buffer" "lib.c")
+                                                   (cons "edits" 3))))
+                       (cons "buffers" (vector (list (cons "name" "lib.c")
+                                                    (cons "path" "/repo/lib.c")
+                                                    (cons "modified" #t)))))))))
+           (set-workspace-buffer-provider
+             (lambda (session buffer path)
+               (set! opened (string-append "opened:" session ":" buffer ":" path))))
+           (workspace-switcher)
+           (let ((labels (picker-items)))
+             (picker-move 2) (picker-choose)
+             (list (not (not (member "  -> bot · working · lib.c · 3 edits" labels)))
+                   (not (not (member "  [buf] lib.c · modified · /repo/lib.c" labels)))
+                   opened)))')"
+
 # Agent roster (§4.1): presence is self-reported per identity and cleared on
 # demand; the phase-1 invariant preserved is that edit activity is never
 # self-reported (the session roster test below derives it from transactions).
