@@ -390,6 +390,9 @@ old protocol position through exact history before steering, while any
 cross-file `SymbolInformation` uses the ordinary location jump.
 Reference and workspace-symbol pickers use that shared action as well, so all
 pending location menus have one stale-coordinate policy.
+`lsp-definition-jump` is the direct, menu-free form: it captures the requesting
+client and source snapshot, then routes the asynchronous result through the
+same version-aware action.
 Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into

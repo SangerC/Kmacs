@@ -140,6 +140,7 @@ def main():
             versions[change_uri] = message["params"]["textDocument"]["version"]
         elif method == "textDocument/definition":
             # jump to line 0, character 2 of the same document
+            time.sleep(0.03)  # deterministic stale-position race window
             send({"jsonrpc": "2.0", "id": message["id"],
                   "result": location(open_uri, 0, 2)})
         elif method == "textDocument/references":

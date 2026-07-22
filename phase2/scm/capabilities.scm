@@ -115,7 +115,8 @@
     completion-query completion-move completion-choose
     git-current-branch git-status-entries git-status-text git-blame-line git-status
     lsp-ready? lsp-encoding lsp-configuration lsp-diagnostics lsp-open lsp-sync
-    lsp-reference-picker lsp-symbol-picker lsp-document-symbols lsp-document-symbol-picker
+    lsp-definition-jump lsp-reference-picker lsp-symbol-picker
+    lsp-document-symbols lsp-document-symbol-picker
     lsp-diagnostic-picker lsp-hover-message lsp-inlay-hints
     lsp-completion
     lsp-rename

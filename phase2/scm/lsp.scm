@@ -396,6 +396,16 @@
              (lambda (result) (k (lsp-locations->list result))))
            #t))))
 
+(define (lsp-definition-jump ft)
+  (let ((client (or (core-current-client) "batch"))
+        (version (core-buffer-version))
+        (text (core-buffer-text))
+        (source (or (core-buffer-path) (core-buffer-name))))
+    (lsp-definition ft
+      (lambda (location)
+        (when location
+          (lsp-picker-goto client ft location source version text))))))
+
 (define (lsp-hover-text contents)         ; string | {kind,value} | array of those
   (cond ((string? contents) contents)
         ((vector? contents)

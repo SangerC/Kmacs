@@ -281,6 +281,15 @@ poll('(list (picker-open?) (selections))', '(#f ((3 3)))')
 assert evaluate('(undo)') == '4'
 assert evaluate('(lsp-sync "txt")') == '#t'
 
+# High-level definition jumps capture the request coordinate space too. The
+# fake server delays its reply while a leading edit shifts byte 2 to byte 3.
+evaluate('(begin (set-selections (list (list 0 0))) '
+         '       (lsp-definition-jump "txt"))')
+evaluate('(replace-selection 0 0 "Z" "human")')
+poll('(selections)', '((3 3))')
+assert evaluate('(undo)') == '6'
+assert evaluate('(lsp-sync "txt")') == '#t'
+
 # Rename returns a versioned two-file WorkspaceEdit. Scheme opens and converts
 # both targets, then the native changeset publishes them under one history id.
 evaluate(f'(begin (open-file "{rename_a}") (lsp-open "txt") '

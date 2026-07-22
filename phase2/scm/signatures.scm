@@ -339,6 +339,8 @@
   '(ft string "Filetype key."))
 (define-signature "lsp-definition" "Request the definition at the cursor; the callback receives (path line character) or #f." 'boolean #t 'read
   '(ft string "Filetype key.") '(k any "Continuation receiving the location or #f."))
+(define-signature "lsp-definition-jump" "Request a definition and jump the requesting client with stale-position mapping." 'boolean #f 'edit
+  '(ft string "Filetype key."))
 (define-signature "lsp-references" "Request references to the symbol at the cursor; the callback receives a list of (path line character)." 'boolean #t 'read
   '(ft string "Filetype key.") '(k any "Continuation receiving the locations."))
 (define-signature "lsp-reference-picker" "Request references at the cursor and present them in the requesting client's picker." 'boolean #f 'edit

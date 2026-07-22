@@ -95,6 +95,8 @@ picker used by workspace symbols. Picker actions retain their source
 version/text and forward-map same-document positions through edits made while
 the menu is open. References and workspace-symbol pickers share the same
 version-aware action.
+The high-level `lsp-definition-jump` captures that coordinate space before its
+async request too, so intervening edits cannot stale the eventual jump.
 The generic completion menu is also Scheme-owned and LSP-independent, with
 client-local filtering/navigation and version-stamped stale-result rejection;
 the viewer paints its neutral model. LSP completion captures request context,

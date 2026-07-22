@@ -335,6 +335,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     the shared version-aware picker action. Same-document targets forward-map;
     cross-file targets use the ordinary jump. A reference regression repeats
     the leading-insert race and proves byte 2 advances to byte 3.
+25. ~~Versioned definition jump~~ **DONE.** `lsp-definition-jump` captures the
+    requesting client plus source version/text before dispatch, then applies
+    the shared version-aware action to the asynchronous result. The fake
+    definition response is delayed while a leading edit lands; its byte-2
+    target correctly advances to byte 3.
 
 ## Testing strategy
 
