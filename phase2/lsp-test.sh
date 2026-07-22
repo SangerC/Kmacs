@@ -252,8 +252,22 @@ assert evaluate('(lsp-current-inlay-hints)') == '((1 ": text@5#5" 2))'
 assert evaluate('(eval-string "(length (lsp-diagnostics \\"txt\\"))" '
                 '  (capability-environment "readonly"))') == '1'
 assert evaluate('(catch #t (lambda () '
-                '  (eval-string "(lsp-stop \\"txt\\")" (capability-environment "readonly")) "allowed") '
-                '(lambda error "denied"))') == '"denied"'
+         '  (eval-string "(lsp-stop \\"txt\\")" (capability-environment "readonly")) "allowed") '
+         '(lambda error "denied"))') == '"denied"'
+
+# A document-symbol picker retains the version/text its coordinates describe.
+# If the file shifts before selection, the jump maps through exact history.
+evaluate(f'(begin (open-file "{rename_a}") (lsp-open "txt") '
+         f'       (set-selections (list (list 0 0))) '
+         f'       (lsp-document-symbol-picker "txt"))')
+poll('(picker-items)',
+     f'("Document  {rename_a}:1:1" "Document / member  {rename_a}:1:3")')
+evaluate('(replace-selection 0 0 "X" "human")')
+evaluate('(handle-key "j")')
+evaluate('(handle-key "\\r")')
+poll('(list (picker-open?) (selections))', '(#f ((3 3)))')
+assert evaluate('(undo)') == '2'
+assert evaluate('(lsp-sync "txt")') == '#t'
 
 # Rename returns a versioned two-file WorkspaceEdit. Scheme opens and converts
 # both targets, then the native changeset publishes them under one history id.
@@ -263,10 +277,10 @@ evaluate(f'(begin (open-file "{rename_a}") (lsp-open "txt") '
          f'       (lsp-rename "txt" "renamed"))')
 poll('(core-buffer-text)', '"renamed alpha\n"')
 assert evaluate(f'(begin (switch-buffer "{rename_b}") (core-buffer-text))') == '"renamed beta\n"'
-kind_b = evaluate('(caddr (car (core-changes-since 0)))')
+kind_b = evaluate('(caddr (car (reverse (core-changes-since 0))))')
 assert kind_b.startswith('"changeset-'), kind_b
 assert evaluate(f'(begin (switch-buffer "{rename_a}") '
-                '       (caddr (car (core-changes-since 0))))') == kind_b
+                '       (caddr (car (reverse (core-changes-since 0)))))') == kind_b
 
 # After both renamed files sync, race a delayed second rename with a local edit
 # in only B. B's stale exact version rejects the whole changeset: A remains

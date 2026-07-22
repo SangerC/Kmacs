@@ -385,6 +385,9 @@ search fans out across every instance before de-duplicating the merged
 `textDocument/documentSymbol` accepts both protocol result shapes. Recursive
 symbols flatten into parent/child labels while retaining selection coordinates,
 then use the same captured-client picker and jump path as workspace symbols.
+The picker captures its source version/text; same-document choices map their
+old protocol position through exact history before steering, while any
+cross-file `SymbolInformation` uses the ordinary location jump.
 Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into

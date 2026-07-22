@@ -323,6 +323,13 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     the requesting client and reuses the existing location labels and jump
     actions. The fake peer returns a parent/member tree; tests cover flattening,
     labels, picker navigation, and the member jump.
+23. ~~Versioned document-symbol jumps~~ **DONE.** Picker creation captures the
+    source version and text. A same-document choice converts its old protocol
+    coordinate, forward-maps the byte anchor through `core-changes-since`, and
+    only then steers the client. A regression inserts before a pending member
+    and proves byte 2 advances to byte 3. Cross-file SymbolInformation retains
+    the ordinary jump path because the captured history belongs only to the
+    source document.
 
 ## Testing strategy
 

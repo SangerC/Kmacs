@@ -783,7 +783,10 @@
            #t))))
 
 (define (lsp-document-symbol-picker ft)
-  (let ((client (or (core-current-client) "batch")))
+  (let ((client (or (core-current-client) "batch"))
+        (version (core-buffer-version))
+        (text (core-buffer-text))
+        (source (or (core-buffer-path) (core-buffer-name))))
     (lsp-document-symbols ft
       (lambda (symbols)
         (open-picker-for
@@ -792,7 +795,10 @@
                  (let ((location (cdr symbol)))
                    (list (string-append (car symbol) "  "
                                         (lsp-reference-label location))
-                         (lambda () (lsp-goto client ft location)))))
+                         (lambda ()
+                           (if (string=? (car location) source)
+                               (lsp-goto-versioned client ft location version text)
+                               (lsp-goto client ft location))))))
                symbols))))))
 
 ;; --- presentation over async results ----------------------------------------
@@ -814,6 +820,25 @@
               (set-selections (list (list offset offset)))
               (set-client-selection client name (list (list offset offset))))
           (core-steer-client client name))))))
+
+(define (lsp-goto-versioned client ft location version old-text)
+  (when (and client location (not (string=? client "")))
+    (let ((path (car location))
+          (encoding (or (lsp-encoding ft) "utf-16")))
+      (let* ((name (open-file path))
+             (old-byte (lsp-byte-of-position old-text (cadr location)
+                                              (caddr location) encoding))
+             (changes (and (not (= version (core-buffer-version)))
+                           (core-changes-since version)))
+             (mapped (if changes
+                         (proposal-rebase-overlay
+                           (list old-byte old-byte "") changes)
+                         (list old-byte old-byte "" #f)))
+             (offset (car mapped)))
+        (if (equal? client (core-current-client))
+            (set-selections (list (list offset offset)))
+            (set-client-selection client name (list (list offset offset))))
+        (core-steer-client client name)))))
 
 ;; --- diagnostics ------------------------------------------------------------
 ;; stored diagnostics for the current buffer as (line character severity

@@ -91,7 +91,9 @@ URI from its stored synchronized snapshot without switching a client's buffer;
 the acknowledgement is sent before follow-up requests to avoid peer deadlock.
 Document symbols normalize either flat `SymbolInformation` or nested
 `DocumentSymbol` trees into hierarchical names and the same client-owned jump
-picker used by workspace symbols.
+picker used by workspace symbols. Picker actions retain their source
+version/text and forward-map same-document positions through edits made while
+the menu is open.
 The generic completion menu is also Scheme-owned and LSP-independent, with
 client-local filtering/navigation and version-stamped stale-result rejection;
 the viewer paints its neutral model. LSP completion captures request context,
