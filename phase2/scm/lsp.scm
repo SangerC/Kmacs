@@ -147,6 +147,11 @@
                                     (cons "name" (path-basename root))))
                             roots)))))))
     ((and (jget message "id")
+          (equal? (jget message "method") "workspace/inlayHint/refresh"))
+     (lsp-refresh-inlay-hints id)
+     (lsp-send id (list (cons "jsonrpc" "2.0") (cons "id" (jget message "id"))
+                        (cons "result" 'null))))
+    ((and (jget message "id")
           (member (jget message "method")
                   '("client/registerCapability" "client/unregisterCapability"
                     "window/workDoneProgress/create")))
@@ -430,35 +435,47 @@
                      (vector->list label))))
         (else "")))
 
+(define (lsp-request-inlay-hints id uri version text)
+  (let* ((generation (+ 1 (or (get-entry uri
+                                    (or (lsp-get id "hint-generations") '()))
+                               0)))
+         (encoding (or (lsp-get id "encoding") "utf-16"))
+         (end (lsp-position-of-byte text (core-byte-length text) encoding)))
+    (lsp-put! id "hint-generations"
+      (put-entry uri generation (or (lsp-get id "hint-generations") '())))
+    (lsp-request id "textDocument/inlayHint"
+      (list (cons "textDocument" (list (cons "uri" uri)))
+            (cons "range"
+                  (list (cons "start" (list (cons "line" 0)
+                                            (cons "character" 0)))
+                        (cons "end" (list (cons "line" (car end))
+                                          (cons "character" (cadr end)))))))
+      (lambda (result)
+        (when (= generation
+                 (or (get-entry uri
+                       (or (lsp-get id "hint-generations") '())) 0))
+          (lsp-put! id "hints"
+            (put-entry uri (list version text result)
+                       (or (lsp-get id "hints") '())))
+          (core-view-changed))))
+    #t))
+
 (define (lsp-inlay-hints ft)
   (let ((id (lsp-id-of ft)))
     (and id
-         (let* ((uri (lsp-uri))
-                (version (core-buffer-version))
-                (text (core-buffer-text))
-                (generation (+ 1 (or (get-entry uri
-                                           (or (lsp-get id "hint-generations") '()))
-                                      0)))
-                (encoding (or (lsp-get id "encoding") "utf-16"))
-                (end (lsp-position-of-byte text (core-byte-length text) encoding)))
-           (lsp-put! id "hint-generations"
-             (put-entry uri generation (or (lsp-get id "hint-generations") '())))
-           (lsp-request id "textDocument/inlayHint"
-             (list (cons "textDocument" (list (cons "uri" uri)))
-                   (cons "range"
-                         (list (cons "start" (list (cons "line" 0)
-                                                   (cons "character" 0)))
-                               (cons "end" (list (cons "line" (car end))
-                                                 (cons "character" (cadr end)))))))
-             (lambda (result)
-               (when (= generation
-                        (or (get-entry uri
-                              (or (lsp-get id "hint-generations") '())) 0))
-                 (lsp-put! id "hints"
-                   (put-entry uri (list version text result)
-                              (or (lsp-get id "hints") '())))
-                 (core-view-changed))))
-           #t))))
+         (lsp-request-inlay-hints id (lsp-uri) (core-buffer-version)
+                                  (core-buffer-text)))))
+
+(define (lsp-refresh-inlay-hints id)
+  (for-each
+    (lambda (entry)
+      (let* ((uri (car entry))
+             (version (get-entry uri (or (lsp-get id "synced") '())))
+             (text (get-entry uri (or (lsp-get id "synced-text") '()))))
+        (when (and version text)
+          (lsp-request-inlay-hints id uri version text))))
+    (or (lsp-get id "hints") '()))
+  #t)
 
 (define (lsp-forward-inlay-hints id record)
   (let ((version (car record)) (text (cadr record)) (hints (caddr record)))

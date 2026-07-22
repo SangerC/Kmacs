@@ -306,6 +306,12 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     publishes only if its generation is still current. The fake peer
     deliberately holds version 4, replies with version 5 first, then releases
     version 4; the render state remains on version 5.
+20. ~~Server-driven hint refresh~~ **DONE.**
+    `workspace/inlayHint/refresh` iterates subscribed URI records and requests
+    each against its stored synchronized version/text, rather than switching an
+    arbitrary user's current buffer during an async callback. The request is
+    acknowledged with JSON null. The fake peer sends a refresh after the first
+    result and proves a second hint request arrives before hover can succeed.
 
 ## Testing strategy
 

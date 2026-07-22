@@ -43,10 +43,11 @@ def location(uri, line, character):
                                   "end": {"line": line, "character": character + 1}}}
 
 
-def inlay_result(request_id, version):
+def inlay_result(request_id, version, count):
     return {"jsonrpc": "2.0", "id": request_id, "result": [
         {"position": {"line": 0, "character": 1},
-         "label": [{"value": ": "}, {"value": "text@" + str(version)}],
+         "label": [{"value": ": "},
+                   {"value": "text@" + str(version) + "#" + str(count)}],
          "kind": 2}]}
 
 
@@ -62,8 +63,10 @@ def main():
     documents = {}
     versions = {}
     client_requests = {"configuration": False, "registration": False,
-                       "folders": False}
+                       "folders": False, "hint-refresh": False}
     held_hint = None
+    inlay_count = 0
+    refresh_sent = False
     while True:
         message = read_message()
         if message is None:
@@ -94,6 +97,9 @@ def main():
             folders = message.get("result") or []
             client_requests["folders"] = bool(
                 folders and folders[0].get("uri", "").startswith("file://"))
+        elif method is None and message.get("id") == 903:
+            client_requests["hint-refresh"] = (
+                "result" in message and message["result"] is None)
         elif method == "textDocument/didOpen":
             open_uri = message["params"]["textDocument"]["uri"]
             document = message["params"]["textDocument"]["text"]
@@ -144,7 +150,8 @@ def main():
                           key for key, value in client_requests.items() if not value))}})
         elif method == "textDocument/inlayHint":
             uri = message["params"]["textDocument"]["uri"]
-            response = inlay_result(message["id"], versions[uri])
+            inlay_count += 1
+            response = inlay_result(message["id"], versions[uri], inlay_count)
             if versions[uri] >= 3 and held_hint is None:
                 held_hint = response
             elif held_hint is not None:
@@ -153,6 +160,10 @@ def main():
                 held_hint = None
             else:
                 send(response)
+            if not refresh_sent:
+                refresh_sent = True
+                send({"jsonrpc": "2.0", "id": 903,
+                      "method": "workspace/inlayHint/refresh", "params": {}})
         elif method == "textDocument/completion":
             time.sleep(0.03)  # leave a deterministic window for stale-reply tests
             send({"jsonrpc": "2.0", "id": message["id"],

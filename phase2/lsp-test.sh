@@ -107,16 +107,16 @@ assert model["diagnostics"] == [
 # one string and the buffer remains byte-identical.
 before_hints = evaluate('(core-buffer-text)')
 assert evaluate('(lsp-inlay-hints "txt")') == '#t'
-poll('(lsp-current-inlay-hints)', '((1 ": text@0" 2))')
+poll('(lsp-current-inlay-hints)', '((1 ": text@0#2" 2))')
 model = json.loads(ast.literal_eval(evaluate('(render-view)')))
-assert model["inlayHints"] == [{"offset": 1, "label": ": text@0", "kind": 2}]
+assert model["inlayHints"] == [{"offset": 1, "label": ": text@0#2", "kind": 2}]
 assert evaluate('(core-buffer-text)') == before_hints
 
 # Diagnostics retain their published version/text coordinate space and map
 # through later content-bearing edits before the server refreshes them.
 evaluate('(replace-selection 0 0 "XX" "human")')
 assert evaluate('(lsp-diagnostics "txt")') == '((0 2 1 "boom"))'
-assert evaluate('(lsp-current-inlay-hints)') == '((3 ": text@0" 2))'
+assert evaluate('(lsp-current-inlay-hints)') == '((3 ": text@0#2" 2))'
 model = json.loads(ast.literal_eval(evaluate('(render-view)')))
 assert model["diagnostics"][0]["character"] == 2, model["diagnostics"]
 
@@ -201,7 +201,7 @@ current_text = evaluate('(core-buffer-text)')
 assert current_text == '"AXXYYllo\n"', current_text
 assert evaluate('(lsp-sync "txt")') == '#t'
 poll('(cadddr (car (lsp-diagnostics "txt")))', '"incremental:AXXYYllo\n"')
-poll('(lsp-current-inlay-hints)', '((1 ": text@2" 2))')
+poll('(lsp-current-inlay-hints)', '((1 ": text@2#3" 2))')
 
 # LSP CompletionList results feed the generic menu. The request captured
 # client/buffer/version and the "AX" prefix range; generic ranking puts the
@@ -228,9 +228,9 @@ assert evaluate('(core-buffer-text)') == '"AXIOMXYYllo\n!"'
 assert evaluate('(lsp-sync "txt")') == '#t'
 evaluate('(insert-text "?" "human")')
 assert evaluate('(lsp-sync "txt")') == '#t'
-poll('(lsp-current-inlay-hints)', '((1 ": text@5" 2))')
+poll('(lsp-current-inlay-hints)', '((1 ": text@5#5" 2))')
 time.sleep(0.05)
-assert evaluate('(lsp-current-inlay-hints)') == '((1 ": text@5" 2))'
+assert evaluate('(lsp-current-inlay-hints)') == '((1 ": text@5#5" 2))'
 
 # A confined readonly client may read diagnostics but not control the server.
 assert evaluate('(eval-string "(length (lsp-diagnostics \\"txt\\"))" '
