@@ -169,6 +169,22 @@ poll('(picker-items)',
 evaluate('(handle-key "\\r")')
 poll('(list (picker-open?) (selections))', '(#f ((2 2)))')
 
+# Document symbols flatten nested DocumentSymbol trees into hierarchical names
+# and reuse the ordinary captured-client jump picker.
+evaluate('(begin (set-register "document-symbols" (list)) '
+         '  (lsp-document-symbols "txt" '
+         '    (lambda (symbols) (set-register "document-symbols" '
+         '      (list (car (car symbols)) (car (cadr symbols)) '
+         '            (number->string (caddr (cadr symbols))))))))')
+poll('(register "document-symbols")',
+     '("Document" "Document / member" "0")')
+evaluate('(lsp-document-symbol-picker "txt")')
+poll('(picker-items)',
+     f'("Document  {source_file}:1:1" "Document / member  {source_file}:1:3")')
+evaluate('(handle-key "j")')
+evaluate('(handle-key "\\r")')
+poll('(list (picker-open?) (selections))', '(#f ((2 2)))')
+
 # A second root gets its own server instance. Workspace-symbol search fans out
 # to both and invokes its continuation once with the merged result, while the
 # current source file continues routing buffer-local requests to the longest

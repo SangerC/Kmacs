@@ -348,6 +348,10 @@
   '(k any "Continuation receiving normalized symbols."))
 (define-signature "lsp-symbol-picker" "Search workspace symbols and present jump targets in the requesting client's picker." 'boolean #f 'edit
   '(ft string "Filetype key.") '(query string "Symbol query."))
+(define-signature "lsp-document-symbols" "Return current-document symbols as hierarchical (name path line character) entries." 'boolean #t 'read
+  '(ft string "Filetype key.") '(k any "Continuation receiving normalized symbols."))
+(define-signature "lsp-document-symbol-picker" "Present current-document symbols as jump targets in the requesting client's picker." 'boolean #f 'edit
+  '(ft string "Filetype key."))
 (define-signature "lsp-hover" "Request hover text at the cursor; the callback receives a string or #f." 'boolean #t 'read
   '(ft string "Filetype key.") '(k any "Continuation receiving the hover text or #f."))
 (define-signature "lsp-hover-message" "Request hover text at the cursor and post it to the editor message stream." 'boolean #f 'read

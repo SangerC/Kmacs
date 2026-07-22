@@ -382,6 +382,9 @@ with the same rules used by proposal overlays. Multi-root
 filetype, buffer-local requests route to the longest matching root, and symbol
 search fans out across every instance before de-duplicating the merged
 `(name path line character)` results into client-owned picker jumps.
+`textDocument/documentSymbol` accepts both protocol result shapes. Recursive
+symbols flatten into parent/child labels while retaining selection coordinates,
+then use the same captured-client picker and jump path as workspace symbols.
 Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into

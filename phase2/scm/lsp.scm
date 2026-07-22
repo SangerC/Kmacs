@@ -742,6 +742,59 @@
                          (lambda () (lsp-goto client ft location)))))
                symbols))))))
 
+;; --- document symbols -----------------------------------------------------
+;; Normalize flat SymbolInformation or recursive DocumentSymbol results into
+;; the same (name path line character) records used by workspace pickers.
+(define (lsp-document-symbol-tree symbol path prefix)
+  (let ((location (jget symbol "location")))
+    (if location
+        (let ((flat (lsp-symbol->list symbol))) (if flat (list flat) '()))
+        (let* ((name (or (jget symbol "name") "?"))
+               (label (if (string=? prefix "") name
+                          (string-append prefix " / " name)))
+               (range (or (jget symbol "selectionRange") (jget symbol "range")))
+               (position (and range (jget range "start")))
+               (current (if position
+                            (list (list label path (jget position "line")
+                                        (jget position "character"))) '()))
+               (children (jget symbol "children")))
+          (append current
+            (if (vector? children)
+                (apply append
+                  (map (lambda (child)
+                         (lsp-document-symbol-tree child path label))
+                       (vector->list children)))
+                '()))))))
+
+(define (lsp-document-symbol-list result path)
+  (if (not (vector? result)) '()
+      (apply append
+        (map (lambda (symbol) (lsp-document-symbol-tree symbol path ""))
+             (vector->list result)))))
+
+(define (lsp-document-symbols ft k)
+  (let ((id (lsp-id-of ft))
+        (path (or (core-buffer-path) (core-buffer-name))))
+    (and id
+         (begin
+           (lsp-request id "textDocument/documentSymbol"
+             (list (cons "textDocument" (list (cons "uri" (lsp-uri)))))
+             (lambda (result) (k (lsp-document-symbol-list result path))))
+           #t))))
+
+(define (lsp-document-symbol-picker ft)
+  (let ((client (or (core-current-client) "batch")))
+    (lsp-document-symbols ft
+      (lambda (symbols)
+        (open-picker-for
+          client
+          (map (lambda (symbol)
+                 (let ((location (cdr symbol)))
+                   (list (string-append (car symbol) "  "
+                                        (lsp-reference-label location))
+                         (lambda () (lsp-goto client ft location)))))
+               symbols))))))
+
 ;; --- presentation over async results ----------------------------------------
 ;; A response arrives during job-output processing, with no current client, so
 ;; the presentation must name the client captured when the request was made.

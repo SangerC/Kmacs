@@ -317,6 +317,12 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     not process new client requests until their outstanding server request is
     answered. The fake peer marks the handshake failed if it observes a hint
     request while its refresh response is still pending.
+22. ~~Document symbols~~ **DONE.** `lsp-document-symbols` normalizes flat
+    `SymbolInformation` and recursive `DocumentSymbol` results to hierarchical
+    `(name path line character)` entries. `lsp-document-symbol-picker` captures
+    the requesting client and reuses the existing location labels and jump
+    actions. The fake peer returns a parent/member tree; tests cover flattening,
+    labels, picker navigation, and the member jump.
 
 ## Testing strategy
 

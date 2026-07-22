@@ -89,6 +89,9 @@ prevent an out-of-order older response from replacing newer hints.
 Server-initiated `workspace/inlayHint/refresh` requests refresh every subscribed
 URI from its stored synchronized snapshot without switching a client's buffer;
 the acknowledgement is sent before follow-up requests to avoid peer deadlock.
+Document symbols normalize either flat `SymbolInformation` or nested
+`DocumentSymbol` trees into hierarchical names and the same client-owned jump
+picker used by workspace symbols.
 The generic completion menu is also Scheme-owned and LSP-independent, with
 client-local filtering/navigation and version-stamped stale-result rejection;
 the viewer paints its neutral model. LSP completion captures request context,

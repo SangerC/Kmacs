@@ -217,6 +217,20 @@ def main():
                                              "end": {"line": 0, "character": 0}},
                                   "newText": "server-"}]}]}}})
             send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+        elif method == "textDocument/documentSymbol":
+            send({"jsonrpc": "2.0", "id": message["id"], "result": [
+                {"name": "Document", "kind": 2,
+                 "range": {"start": {"line": 0, "character": 0},
+                           "end": {"line": 1, "character": 1}},
+                 "selectionRange": {"start": {"line": 0, "character": 0},
+                                    "end": {"line": 0, "character": 1}},
+                 "children": [
+                     {"name": "member", "kind": 12,
+                      "range": {"start": {"line": 0, "character": 2},
+                                "end": {"line": 0, "character": 5}},
+                      "selectionRange": {
+                          "start": {"line": 0, "character": 2},
+                          "end": {"line": 0, "character": 3}}}]}]})
         elif method == "workspace/symbol":
             prefix = f"{TAG}_" if TAG else ""
             send({"jsonrpc": "2.0", "id": message["id"], "result": [
