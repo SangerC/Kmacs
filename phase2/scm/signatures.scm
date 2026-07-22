@@ -366,6 +366,11 @@
   '(ft string "Filetype key.") '(new-name string "Replacement symbol name."))
 (define-signature "lsp-format" "Format the current document with exact-version transactional application." 'boolean #f 'edit
   '(ft string "Filetype key."))
+(define-signature "lsp-format-options" "Return the live FormattingOptions object for a filetype." 'any #f 'read
+  '(ft string "Filetype key."))
+(define-signature "lsp-set-format-options" "Configure tab size and space indentation for a filetype." 'any #f 'edit
+  '(ft string "Filetype key.") '(tab-size integer "Positive tab width.")
+  '(insert-spaces boolean "Use spaces rather than tabs."))
 (define-signature "lsp-range-format" "Format the primary selection with exact-version transactional application." 'boolean #f 'edit
   '(ft string "Filetype key."))
 (define-signature "lsp-code-actions" "Request code actions; callback receives (title . action) entries." 'boolean #t 'read

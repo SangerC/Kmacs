@@ -107,6 +107,8 @@ and lands them as one exact-version `lsp-format` changeset; a response that
 races with local typing rejects without overwriting user work.
 Primary-selection range formatting shares that boundary and normalizes oriented
 selection endpoints before producing protocol positions.
+Formatting options are live Scheme policy per filetype, with validated tab size
+and tabs-versus-spaces settings shared by document and range requests.
 The stock Git surface now includes porcelain one-line blame as well as status,
 stage, unstage, and refresh; every path-bearing action safely quotes apostrophes.
 Phase 2 now also has exact-version atomic multi-buffer changesets: every named

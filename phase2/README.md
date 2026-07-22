@@ -429,6 +429,9 @@ ordinary async callback boundary.
 `lsp-range-format` applies the same policy to the primary selection: oriented
 selection endpoints normalize to an LSP range, and returned edits commit as one
 exact-version `lsp-range-format` changeset through the shared applicator.
+`lsp-set-format-options` keeps `tabSize` and `insertSpaces` as validated,
+late-bound per-filetype Scheme policy; both formatting request forms read the
+same live options object.
 
 `lsp-completion` is its first protocol producer. It captures the requesting
 identity, buffer, version, cursor, prefix range, and text before sending

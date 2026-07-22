@@ -351,9 +351,11 @@ assert evaluate('(core-buffer-text)') == '"!pretty alpha\n"'
 
 # Range formatting derives protocol bounds from an oriented primary selection
 # but applies the returned edit to normalized byte bounds in one transaction.
-evaluate('(begin (set-selections (list (list 7 1))) '
+assert evaluate('(lsp-format-options "txt")') == '(("tabSize" . 4) ("insertSpaces" . #t))'
+evaluate('(begin (lsp-set-format-options "txt" 2 #f) '
+         '       (set-selections (list (list 7 1))) '
          '       (lsp-range-format "txt"))')
-poll('(core-buffer-text)', '"!RANGE alpha\n"')
+poll('(core-buffer-text)', '"!RANGE2 alpha\n"')
 assert evaluate('(cadr (car (reverse (core-transactions))))') == '"lsp-range-format"'
 
 # Polite shutdown terminates the server process.

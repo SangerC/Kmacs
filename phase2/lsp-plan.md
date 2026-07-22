@@ -350,6 +350,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     one exact-version `lsp-range-format` changeset. A reversed-selection test
     proves orientation does not leak into the request. Whole- and range-format
     responses share one captured-snapshot edit applicator.
+28. ~~Live formatting options~~ **DONE.** `lsp-set-format-options` validates and
+    stores per-filetype `tabSize`/`insertSpaces` policy in Scheme. Document and
+    range formatting share it, defaulting to four spaces. The fake peer varies
+    its edit only when it receives the configured two-column tab policy,
+    proving the live options reach the wire.
 
 ## Testing strategy
 

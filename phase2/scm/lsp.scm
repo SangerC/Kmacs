@@ -19,6 +19,7 @@
 (define *lsp-servers* '())              ; filetype -> server command
 (define *lsp-state* '())                ; connection id -> state alist
 (define *lsp-configuration* '())        ; section -> JSON-compatible value
+(define *lsp-format-options* '())       ; filetype -> FormattingOptions object
 
 (define (lsp-set-configuration section value)
   (set! *lsp-configuration*
@@ -27,6 +28,21 @@
 
 (define (lsp-configuration section)
   (or (get-entry (canonical-name section) *lsp-configuration*) 'null))
+
+(define (lsp-set-format-options ft tab-size insert-spaces)
+  (unless (and (string? ft) (integer? tab-size) (> tab-size 0)
+               (boolean? insert-spaces))
+    (error 'wrong-type-arg
+           "format options require filetype, positive tab size, and boolean"))
+  (let ((options (list (cons "tabSize" tab-size)
+                       (cons "insertSpaces" insert-spaces))))
+    (set! *lsp-format-options*
+          (put-entry ft options *lsp-format-options*))
+    options))
+
+(define (lsp-format-options ft)
+  (or (get-entry ft *lsp-format-options*)
+      (list (cons "tabSize" 4) (cons "insertSpaces" #t))))
 
 ;; --- json navigation --------------------------------------------------------
 (define (jget object key)
@@ -632,8 +648,7 @@
                (text (core-buffer-text)))
            (lsp-request id "textDocument/formatting"
              (list (cons "textDocument" (list (cons "uri" uri)))
-                   (cons "options" (list (cons "tabSize" 4)
-                                         (cons "insertSpaces" #t))))
+                   (cons "options" (lsp-format-options ft)))
              (lambda (result)
                (lsp-apply-document-edits
                  id "lsp-format" buffer version text result)))
@@ -654,8 +669,7 @@
              (list (cons "textDocument" (list (cons "uri" uri)))
                    (cons "range" (list (cons "start" (lsp-position-json start))
                                        (cons "end" (lsp-position-json end))))
-                   (cons "options" (list (cons "tabSize" 4)
-                                         (cons "insertSpaces" #t))))
+                   (cons "options" (lsp-format-options ft)))
              (lambda (result)
                (lsp-apply-document-edits
                  id "lsp-range-format" buffer version text result)))
