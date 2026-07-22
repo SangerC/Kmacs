@@ -800,8 +800,8 @@ assert_eq "tree-sitter highlight spans advance through incremental edits" \
                 (core-apply-transaction "human" 0 (list (list 0 0 " ")))
                 (ts-current-highlight-spans))')"
 
-assert_eq "unchanged highlights reuse cached spans and edits invalidate them" \
-    '(2 2 3 #t #t)' \
+assert_eq "unchanged highlights reuse cached spans and harmless shifts avoid queries" \
+    '(2 2 2 #t #t)' \
     "$(run 'int x;' \
         '(begin (ts-highlight-enable "c")
                 (let* ((first (ts-current-highlight-spans))
@@ -812,6 +812,34 @@ assert_eq "unchanged highlights reuse cached spans and edits invalidate them" \
                   (let ((third (ts-current-highlight-spans)))
                     (list first-count second-count (list-ref (ts-status "c") 6)
                           (equal? first second) (not (equal? first third))))))')"
+
+assert_eq "partial highlighting re-queries text damage and equals a full query" \
+    '(3 ((0 3 "type" "type") (4 9 "function" "function") (10 14 "type" "type") (18 24 "keyword" "keyword") (25 26 "value" "value")) #t)' \
+    "$(run 'int main(void) { return 0; }' \
+        '(begin (ts-highlight-enable "c")
+                (ts-current-highlight-spans)
+                (core-apply-transaction "human" 0 (list (list 4 8 "entry")))
+                (let* ((partial (ts-current-highlight-spans))
+                       (count (list-ref (ts-status "c") 6))
+                       (config (get-entry "c" *ts-highlight-configs*))
+                       (full (ts-highlight-captures
+                               (ts-query "c" (car config)) (cadr config))))
+                  (list count partial (equal? partial full))))')"
+
+assert_eq "partial highlighting matches a full query after structural replacement" \
+    '(3 #t)' \
+    "$(run 'int a; int b; int c;' \
+        '(begin (ts-highlight-enable "c")
+                (ts-current-highlight-spans)
+                (core-apply-transaction
+                  "human" 0
+                  (list (list 7 13 "int bee(void) { return 1; }")))
+                (let* ((partial (ts-current-highlight-spans))
+                       (count (list-ref (ts-status "c") 6))
+                       (config (get-entry "c" *ts-highlight-configs*))
+                       (full (ts-highlight-captures
+                               (ts-query "c" (car config)) (cadr config))))
+                  (list count (equal? partial full))))')"
 
 assert_eq "Scheme filetype routing infers grammar, selection, and highlighting" \
     '("c" "c" 2 ((4 5) (11 12)) ((0 3 "type" "type") (7 10 "type" "type")))' \
@@ -833,7 +861,7 @@ assert_eq "buffer filetype routing is independent across named buffers" \
                   (list (buffer-filetype) other)))')"
 
 assert_eq "forked buffers inherit syntax routing and then parse incrementally" \
-    '("c" ((1 4 "type" "type")) (1 1 1 1 1 1 2))' \
+    '("c" ((1 4 "type" "type")) (1 1 1 1 1 1 1))' \
     "$(run 'int x;' \
         '(begin
            (set-buffer-filetype "c")

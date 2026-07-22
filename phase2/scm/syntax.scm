@@ -48,6 +48,91 @@
 (define *ts-highlight-cache* '())        ; buffer -> (version grammar generation spans)
 (define *ts-highlight-generation* 0)
 
+(define (ts-highlight-captures captures mappings)
+  (let loop ((rest captures) (out '()))
+    (if (null? rest) (reverse out)
+        (let* ((capture (car rest))
+               (mapping (assoc (car capture) mappings))
+               (face (and mapping (cadr mapping))))
+          (loop (cdr rest)
+                (if face
+                    (cons (list (caddr capture) (cadddr capture) face
+                                (car capture)) out)
+                    out))))))
+
+(define (ts-highlight-insert span spans)
+  (cond ((null? spans) (list span))
+        ((equal? span (car spans)) spans)
+        ((or (< (car span) (caar spans))
+             (and (= (car span) (caar spans))
+                  (< (cadr span) (cadar spans))))
+         (cons span spans))
+        (else (cons (car spans) (ts-highlight-insert span (cdr spans))))))
+
+(define (ts-highlight-sort-unique spans)
+  (let loop ((rest spans) (out '()))
+    (if (null? rest) out
+        (loop (cdr rest) (ts-highlight-insert (car rest) out)))))
+
+(define (ts-highlight-damage-range start end limit)
+  ;; A text-only edit can leave tree-sitter's structural changed ranges empty.
+  ;; Give its conflict anchor one byte so an intersecting query match is still
+  ;; reconsidered; at EOF, use the preceding byte.
+  (cond ((< start end) (list start end))
+        ((< start limit) (list start (+ start 1)))
+        ((> start 0) (list (- start 1) start))
+        (else (list 0 0))))
+
+(define (ts-highlight-span-damaged? span ranges)
+  (and (not (null? ranges))
+       (or (and (< (car span) (cadar ranges))
+                (< (caar ranges) (cadr span)))
+           (ts-highlight-span-damaged? span (cdr ranges)))))
+
+(define (ts-highlight-keep-undamaged spans ranges)
+  (cond ((null? spans) '())
+        ((ts-highlight-span-damaged? (car spans) ranges)
+         (ts-highlight-keep-undamaged (cdr spans) ranges))
+        (else (cons (car spans)
+                    (ts-highlight-keep-undamaged (cdr spans) ranges)))))
+
+(define (ts-highlight-partial cached version language config)
+  (let* ((old-version (car cached))
+         (changes (core-changes-since old-version))
+         ;; Updating the syntax tree also stamps the exact structural damage.
+         (changed (ts-changed-ranges language))
+         (limit (core-byte-length (core-buffer-text))))
+    (and (list? changes) (list? changed)
+         (= (car changed) old-version) (= (cadr changed) version)
+         (let map-old ((rest (cadddr cached)) (kept '()) (damage '()))
+           (if (null? rest)
+               (let* ((syntax-damage
+                        (map (lambda (range) (list (car range) (cadr range)))
+                             (caddr changed)))
+                      (ranges (merge-ranges
+                                (sort-ranges (append syntax-damage damage))))
+                      (fresh
+                        (apply append
+                          (map (lambda (range)
+                                 (ts-highlight-captures
+                                   (ts-query-range language (car config)
+                                                   (car range) (cadr range))
+                                   (cadr config)))
+                               ranges))))
+                 (ts-highlight-sort-unique
+                   (append (ts-highlight-keep-undamaged kept ranges) fresh)))
+               (let* ((span (car rest))
+                      (mapped (proposal-rebase-overlay
+                                (list (car span) (cadr span) "") changes)))
+                 (if (cadddr mapped)
+                     (map-old (cdr rest) kept
+                       (cons (ts-highlight-damage-range
+                               (car mapped) (cadr mapped) limit) damage))
+                     (map-old (cdr rest)
+                       (cons (list (car mapped) (cadr mapped)
+                                   (caddr span) (cadddr span)) kept)
+                       damage))))))))
+
 (define (ts-set-highlighting language query mappings)
   (unless (and (string? language) (string? query) (list? mappings))
     (error 'wrong-type-arg "highlight config must be language, query, mapping list"))
@@ -103,23 +188,18 @@
                    (string=? language (cadr cached))
                    (= (caddr config) (caddr cached)))
               (cadddr cached)
-              (let ((mappings (cadr config)))
-                (let loop ((captures (ts-query language (car config))) (out '()))
-                  (if (null? captures)
-                      (let ((spans (reverse out)))
-                        (set! *ts-highlight-cache*
-                              (put-entry buffer
-                                         (list version language (caddr config) spans)
-                                         *ts-highlight-cache*))
-                        spans)
-                      (let* ((mapping (assoc (car (car captures)) mappings))
-                             (face (and mapping (cadr mapping))))
-                        (loop (cdr captures)
-                              (if face
-                                  (cons (list (caddr (car captures))
-                                              (cadddr (car captures)) face
-                                              (car (car captures))) out)
-                                  out)))))))))))
+              (let ((spans
+                      (or (and cached
+                               (string=? language (cadr cached))
+                               (= (caddr config) (caddr cached))
+                               (ts-highlight-partial cached version language config))
+                          (ts-highlight-captures
+                            (ts-query language (car config)) (cadr config)))))
+                (set! *ts-highlight-cache*
+                      (put-entry buffer
+                                 (list version language (caddr config) spans)
+                                 *ts-highlight-cache*))
+                spans))))))
 
 (ts-set-highlighting "c"
   "\"return\" @keyword

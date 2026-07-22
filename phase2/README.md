@@ -474,7 +474,9 @@ highlighter while keeping independent lazy native parse caches; branch edits
 become incremental after the first parse, and accepting or rejecting the branch
 cleans its routing state.
 [`tree-sitter-plan.md`](tree-sitter-plan.md) scopes query ranges, structural
-selections, incremental tree handles, and neutral highlight spans.
+selections, incremental tree handles, and neutral highlight spans. The cache
+forward-maps intact spans across edits and uses bounded queries to refresh
+merged raw and syntactic damage, falling back to a full query on discontinuity.
 
 ### Atomic multi-buffer changesets
 

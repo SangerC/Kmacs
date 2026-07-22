@@ -1,6 +1,6 @@
 # Phase 2 tree-sitter migration
 
-Status: **checkpoints 1–11 and checkpoint 12a implemented.** Phase 2 links the repository's vendored
+Status: **checkpoints 1–12 implemented.** Phase 2 links the repository's vendored
 tree-sitter v0.25.9 runtime plus C and Scheme grammars as an in-process pure-C
 library service. `ts-languages` and `ts-parse` prove grammar discovery and
 current-buffer parsing through signed read authority. `ts-query` compiles
@@ -80,15 +80,19 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
     transition. Full parses reset the stamp to `(version version ())`. Tests
     cover multiline points and a two-version catch-up; this is the authoritative
     substrate for later partial highlight-query invalidation.
-12. **Partial highlight queries (under way):** checkpoint 12a adds
+12. **Partial highlight queries (done, first form):** checkpoint 12a adds
     `ts-query-range`, a signed read-only primitive that bounds query execution
     to a validated half-open byte window in the current syntax tree. It returns
     the same neutral capture records as `ts-query`, reuses the compiled-query
     cache, and preserves the ordinary parse/update path. Tests prove capture
-    filtering and invalid-range containment. The next slice will forward cached
-    spans through transaction deltas and splice bounded results for the
-    version-stamped changed ranges; until that splice is equivalence-tested,
-    rendering deliberately retains the correct full-query fallback.
+    filtering and invalid-range containment. Checkpoint 12b forward-maps intact
+    cached spans through the content-bearing transaction stream, drops spans
+    touched by raw or syntactic damage, and splices captures from bounded
+    queries over the merged damage windows. Text-only edits receive a one-byte
+    query anchor even when tree-sitter reports no structural change. A cache or
+    history stamp mismatch retains the full-query fallback. Tests prove a
+    harmless coordinate shift performs no query traversal, while an edit inside
+    a capture executes a bounded query and remains equal to a fresh full query.
 
 Phase 2 currently references the single vendored source under
 `kakoune/src/tree-sitter`; this avoids duplicating third-party code during the
