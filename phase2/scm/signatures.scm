@@ -366,6 +366,8 @@
   '(ft string "Filetype key.") '(new-name string "Replacement symbol name."))
 (define-signature "lsp-format" "Format the current document with exact-version transactional application." 'boolean #f 'edit
   '(ft string "Filetype key."))
+(define-signature "lsp-range-format" "Format the primary selection with exact-version transactional application." 'boolean #f 'edit
+  '(ft string "Filetype key."))
 (define-signature "lsp-code-actions" "Request code actions; callback receives (title . action) entries." 'boolean #t 'read
   '(ft string "Filetype key.") '(k any "Continuation receiving actions."))
 (define-signature "lsp-code-action-picker" "Request code actions and open the requesting client's action picker." 'boolean #f 'edit

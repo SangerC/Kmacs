@@ -349,6 +349,13 @@ poll('(if (member "lsp frame handler error" (messages)) "contained" "waiting")',
      '"contained"')
 assert evaluate('(core-buffer-text)') == '"!pretty alpha\n"'
 
+# Range formatting derives protocol bounds from an oriented primary selection
+# but applies the returned edit to normalized byte bounds in one transaction.
+evaluate('(begin (set-selections (list (list 7 1))) '
+         '       (lsp-range-format "txt"))')
+poll('(core-buffer-text)', '"!RANGE alpha\n"')
+assert evaluate('(cadr (car (reverse (core-transactions))))') == '"lsp-range-format"'
+
 # Polite shutdown terminates the server process.
 assert evaluate('(lsp-stop "txt")') == "#t"
 evaluate('(core-stop)')

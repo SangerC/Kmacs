@@ -426,6 +426,9 @@ converts TextEdits against the exact captured source text, and applies them as
 one `lsp-format` changeset at the captured version. A delayed response that
 races with a local transaction rejects atomically and is contained by the
 ordinary async callback boundary.
+`lsp-range-format` applies the same policy to the primary selection: oriented
+selection endpoints normalize to an LSP range, and returned edits commit as one
+exact-version `lsp-range-format` changeset through the shared applicator.
 
 `lsp-completion` is its first protocol producer. It captures the requesting
 identity, buffer, version, cursor, prefix range, and text before sending

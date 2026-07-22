@@ -345,6 +345,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     changeset. The fake peer delays responses: the first formats successfully,
     while local input racing the second makes its stale base reject without
     overwriting or partially applying any edit.
+27. ~~Range formatting~~ **DONE.** `lsp-range-format` converts the normalized
+    primary selection to protocol positions and applies returned TextEdits as
+    one exact-version `lsp-range-format` changeset. A reversed-selection test
+    proves orientation does not leak into the request. Whole- and range-format
+    responses share one captured-snapshot edit applicator.
 
 ## Testing strategy
 

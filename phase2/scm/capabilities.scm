@@ -119,7 +119,7 @@
     lsp-document-symbols lsp-document-symbol-picker
     lsp-diagnostic-picker lsp-hover-message lsp-inlay-hints
     lsp-completion
-    lsp-rename lsp-format
+    lsp-rename lsp-format lsp-range-format
     lsp-code-action-picker
     ts-languages ts-parse ts-query ts-query-range ts-node-at ts-status ts-changed-ranges ts-select ts-expand ts-children
     ts-set-highlighting ts-highlight-enable ts-highlight-disable ts-current-highlight-spans

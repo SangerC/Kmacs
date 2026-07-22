@@ -617,23 +617,48 @@
   (let ((entries (lsp-workspace-edit-entries id workspace-edit)))
     (and (pair? entries) (apply-changeset author entries))))
 
+(define (lsp-apply-document-edits id author buffer version text result)
+  (let ((edits (lsp-text-edits text result
+                 (or (lsp-get id "encoding") "utf-16"))))
+    (and (pair? edits)
+         (apply-changeset author (list (list buffer version edits))))))
+
 (define (lsp-format ft)
   (let ((id (lsp-id-of ft)))
     (and id
          (let ((uri (lsp-uri))
                (buffer (core-buffer-name))
                (version (core-buffer-version))
-               (text (core-buffer-text))
-               (encoding (or (lsp-get id "encoding") "utf-16")))
+               (text (core-buffer-text)))
            (lsp-request id "textDocument/formatting"
              (list (cons "textDocument" (list (cons "uri" uri)))
                    (cons "options" (list (cons "tabSize" 4)
                                          (cons "insertSpaces" #t))))
              (lambda (result)
-               (let ((edits (lsp-text-edits text result encoding)))
-                 (when (pair? edits)
-                   (apply-changeset "lsp-format"
-                                    (list (list buffer version edits)))))))
+               (lsp-apply-document-edits
+                 id "lsp-format" buffer version text result)))
+           #t))))
+
+(define (lsp-range-format ft)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (let* ((uri (lsp-uri))
+                (buffer (core-buffer-name))
+                (version (core-buffer-version))
+                (text (core-buffer-text))
+                (encoding (or (lsp-get id "encoding") "utf-16"))
+                (selection (car (selection-ranges)))
+                (start (lsp-position-of-byte text (car selection) encoding))
+                (end (lsp-position-of-byte text (cadr selection) encoding)))
+           (lsp-request id "textDocument/rangeFormatting"
+             (list (cons "textDocument" (list (cons "uri" uri)))
+                   (cons "range" (list (cons "start" (lsp-position-json start))
+                                       (cons "end" (lsp-position-json end))))
+                   (cons "options" (list (cons "tabSize" 4)
+                                         (cons "insertSpaces" #t))))
+             (lambda (result)
+               (lsp-apply-document-edits
+                 id "lsp-range-format" buffer version text result)))
            #t))))
 
 (define (lsp-rename ft new-name)
