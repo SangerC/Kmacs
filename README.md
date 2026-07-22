@@ -169,7 +169,8 @@ The live register bank now has typed lanes: copy text and a global mark can
 share address `a` without collision. Kakoune's `Z`/`z` and `"aZ`/`"az` grammar
 saves and restores complete oriented selection sets across buffers while
 mapping through later transactions. `Space Z` adds unnamed marks and `Space z`
-opens their buffer-grouped picker.
+opens their buffer-grouped picker; `Space "` opens the existing copy registers
+without changing their storage or paste semantics.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

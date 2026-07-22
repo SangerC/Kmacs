@@ -442,6 +442,17 @@ assert_eq "unnamed marks appear in the mark-filtered buffer-grouped picker" \
                (list mark-count first-buffer? second-buffer? marks-only?
                      (length (picker-items)) (mode)))))')"
 
+assert_eq "Space quote opens copy registers and choosing uses ordinary paste" \
+    '(("[copy] a  1 value(s)") "COPYbc" ((0 4)) "normal")' \
+    "$(run abc \
+        '(begin
+           (set-register "a" (list "COPY"))
+           (set-selections (list (list 0 1)))
+           (handle-key " ") (handle-key "\"")
+           (let ((labels (picker-items)))
+             (picker-choose)
+             (list labels (core-buffer-text) (selections) (mode))))')"
+
 assert_eq "hook failures are contained and later hooks still run" \
     '(8 ("first:tab-width" "last:8") ("hook error: option-set"))' \
     "$(run '' \

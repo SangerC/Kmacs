@@ -645,12 +645,18 @@ z           jump to the default ^ mark
 "az         jump to named mark a
 <space>Z    append an unnamed mark
 <space>z    open the mark-only picker
+<space>"    open the copy-register picker
 ```
 
 The leading `"` is Kakoune's literal register prefix. The Vim-style `m` and
 `'` mark aliases are intentionally not installed. The default and named
 bindings preserve Kakoune's register grammar; the Space bindings only add the
 interactive and unnamed workflows.
+
+The copy picker is likewise additive: it exposes the existing copy lane and
+does not introduce a second register model, active-register state, or implicit
+history. Choosing an entry pastes it through the same transaction path as the
+ordinary paste command.
 
 The mark picker groups entries by buffer and labels named addresses alongside
 unnamed `·` entries, source line, and selection count. `register-picker` opens

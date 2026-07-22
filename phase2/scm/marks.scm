@@ -166,6 +166,7 @@
           (else (error 'invalid-filter "register filter must be all, mark, or copy")))))
 
 (define (open-mark-picker) (open-register-picker "mark"))
+(define (open-copy-picker) (open-register-picker "copy"))
 
 (define (enter-mark-register-mode) (set-mode "mark-register"))
 (define (enter-mark-leader-mode) (set-mode "mark-leader"))
@@ -188,6 +189,9 @@
 (define (open-quick-mark-picker)
   (set-mode "normal")
   (open-mark-picker))
+(define (open-quick-copy-picker)
+  (set-mode "normal")
+  (open-copy-picker))
 
 (define-command "mark-register-prefix" enter-mark-register-mode "Read a mark register address.")
 (define-command "mark-leader-prefix" enter-mark-leader-mode "Read an extended mark command.")
@@ -195,6 +199,7 @@
 (define-command "mark-jump-default" jump-quick-default-mark "Jump to the default global mark.")
 (define-command "mark-add-unnamed" set-quick-unnamed-mark "Add an unnamed global mark.")
 (define-command "mark-picker" open-quick-mark-picker "Open global marks grouped by buffer.")
+(define-command "copy-register-picker" open-quick-copy-picker "Open copy registers.")
 (define-command "register-picker" open-register-picker "Open typed register entries.")
 (define-command "mark-prefix-cancel" cancel-mark-mode "Cancel mark address input.")
 
@@ -206,6 +211,7 @@
 (map-key "mark-leader" "escape" "mark-prefix-cancel")
 (map-key "mark-leader" "Z" "mark-add-unnamed")
 (map-key "mark-leader" "z" "mark-picker")
+(map-key "mark-leader" "\"" "copy-register-picker")
 
 (for-each
   (lambda (character)
