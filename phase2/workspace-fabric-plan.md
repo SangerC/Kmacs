@@ -175,8 +175,11 @@ buffer → workspace → repository/worktree
    ibuffer grouping; reconnect restores them. Workspace and agent rows invoke
    distinct switch and follow providers so following does not overwrite the
    saved human return context.
-3. Add a tmux adapter that discovers, focuses and creates windows by workspace
-   identity rather than window name.
+3. **Implemented, first form.** Add a tmux adapter that focuses a stable
+   advertised target, falling back through workspace identity and socket name.
+   Missing windows delegate to a trusted creation provider, agent following
+   has a separate trusted provider, and registry bytes are never executed as
+   launch commands.
 4. Add Git-status worktree discovery, creation and fabric activation.
 5. Add cross-server buffer and agent previews, then remote-buffer activation.
 6. Make sidecar notes durable with explicit workspace/repository/global scope

@@ -18,6 +18,7 @@
 (kmacs-load "workspace-switcher")
 (kmacs-load "completion")
 (kmacs-load "git")
+(kmacs-load "tmux-workspace")
 (kmacs-load "lsp")
 (kmacs-load "stock")
 (kmacs-load "jobs")

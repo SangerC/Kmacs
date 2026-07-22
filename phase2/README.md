@@ -126,6 +126,8 @@ relocatable bootstrap for modules in `scm/`:
   navigation, and selection over the shared mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
   providers into picker actions without teaching the editor about the host;
+- `tmux-workspace.scm` adapts those actions to stable tmux targets while
+  delegating window creation and agent following to trusted host policy;
 - `completion.scm` owns per-identity completion menus: stable prefix/substring
   ranking, navigation, version-stamped replacement ranges, and stale-result
   rejection;
@@ -645,6 +647,15 @@ role-tagged agents into child actions. Selecting the workspace invokes
 `workspace-switch`; selecting an agent invokes `workspace-follow` through its
 separate injected provider. Both capture the human's current context first,
 so following an agent does not replace the location restored on return.
+
+The first tmux adapter keeps that host boundary explicit. It resolves a stable
+target from advertised `hostTarget`, then workspace identity, then the session
+socket name, and invokes `tmux select-window` with a shell-quoted target. A
+missing target delegates `(session metadata target)` to an injected trusted
+creation provider; agent rows similarly delegate `(session agent metadata
+target)` to a separate trusted follow provider. Registry metadata is never
+interpreted as a command or launcher. Tests replace the command runner and
+host providers, so this policy is verified without requiring tmux in CI.
 
 Tests inject deterministic providers to verify labels, picker-key selection,
 and malformed entries, then exercise the default provider in a live session.

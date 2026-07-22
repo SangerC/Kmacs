@@ -315,6 +315,9 @@ proposals, and host placement.
 The switcher now preserves per-identity buffer, selection, mode,
 investigation, and ibuffer context across reconnects, and exposes separate
 workspace-switch and agent-follow activation paths.
+Its tmux adapter focuses stable advertised targets and delegates missing-window
+creation and agent following to trusted host policy without executing registry
+metadata.
 
 ## Layout
 

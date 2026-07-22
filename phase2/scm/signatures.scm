@@ -327,6 +327,17 @@
   "Return the requesting identity's saved local workspace context." 'object #f 'read)
 (define-signature "workspace-switcher"
   "Present discovered workspace sessions in the requesting client's picker." 'integer #f 'edit)
+(define-signature "set-tmux-command-provider"
+  "Install the trusted tmux command runner used by the workspace adapter." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting one shell command."))
+(define-signature "set-tmux-create-provider"
+  "Install trusted policy for creating a missing tmux workspace surface." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting session, metadata, and stable target."))
+(define-signature "set-tmux-follow-action-provider"
+  "Install trusted tmux policy for activating a workspace and following an agent." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting session, agent, metadata, and stable target."))
+(define-signature "install-tmux-workspace-provider"
+  "Install the tmux workspace switch and follow adapters." 'boolean #t 'trusted)
 (define-signature "announce-presence" "Announce a string presence field for the requesting identity." 'string #f 'read
   '(key string "Presence field name.") '(value string "Presence field value."))
 (define-signature "presence" "Return a client's announced presence fields (default the requester)." 'list #f 'read

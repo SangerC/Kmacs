@@ -776,6 +776,38 @@ assert_eq "current workspace advertisement reports scoped fabric metadata" \
                    (jget info "hostTarget")
                    (if (vector? (jget info "agents")) #t #f))))')"
 
+assert_eq "tmux adapter selects the advertised stable host target" \
+    '("kmacs:auth" "tmux select-window -t '\''kmacs:auth'\''" #f)' \
+    "$(run x \
+        '(begin
+           (define command "") (define created #f)
+           (set-workspace-session-provider
+             (lambda ()
+               (list (list "auth.sock"
+                      (list (cons "workspace" "auth")
+                            (cons "host" "tmux")
+                            (cons "hostTarget" "kmacs:auth"))))))
+           (set-tmux-command-provider
+             (lambda (value) (set! command value) (list 0 "")))
+           (set-tmux-create-provider
+             (lambda args (set! created #t)))
+           (list (tmux-workspace-activate "auth.sock") command created))')"
+
+assert_eq "tmux adapter delegates missing-window creation by workspace identity" \
+    '("created:parser:parser.sock" "parser")' \
+    "$(run x \
+        '(begin
+           (set-workspace-session-provider
+             (lambda ()
+               (list (list "parser.sock" (list (cons "workspace" "parser"))))))
+           (set-tmux-command-provider (lambda ignored (list 1 "missing")))
+           (set-tmux-create-provider
+             (lambda (session info target)
+               (string-append "created:" target ":" session)))
+           (list (tmux-workspace-activate "parser.sock")
+                 (tmux-workspace-target "parser.sock"
+                   (cadar (workspace-sessions)))))')"
+
 # Agent roster (§4.1): presence is self-reported per identity and cleared on
 # demand; the phase-1 invariant preserved is that edit activity is never
 # self-reported (the session roster test below derives it from transactions).
