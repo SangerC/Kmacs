@@ -133,6 +133,8 @@ relocatable bootstrap for modules in `scm/`:
   rejection;
 - `git.scm` owns the stock Magit-style git status buffer: capture parsing,
   cursor-to-file mapping, and stage/unstage/refresh over `core-capture`;
+- `git-worktrees.scm` discovers porcelain worktree records, joins them to
+  advertised workspace sessions, and delegates missing surfaces to host policy;
 - `lsp.scm` owns the language-server protocol state machine: handshake,
   request/response correlation, buffer sync, and the diagnostics store;
 - `syntax.scm` owns structural-syntax policy over narrow native tree-sitter
@@ -324,7 +326,8 @@ and `git-status` renders a named `*git-status*` buffer through a normal
 transaction, so its content participates in history, the change stream, and
 viewer updates. The buffer enters a `git-status` mode whose keymap navigates by
 line and maps the cursor's line back to a status entry: `s` stages, `u`
-unstages, `g` refreshes, `q` leaves. The reads are signed read authority and
+unstages, `g` refreshes, `w` opens the worktree picker, and `q` leaves. The
+reads are signed read authority and
 reach readonly agents and MCP; `git-status` is edit authority because it opens
 a buffer and changes mode. Confinement holds through the granted-procedure
 boundary — a readonly client reads status because its granted procedure runs
@@ -337,6 +340,16 @@ status buffer, navigates two lines to the first entry, stages it through the
 `s` key, and verifies the porcelain code flips from ` M` to `M `. A second case
 proves a readonly profile reads the entries but is denied both `git-status` and
 `core-capture`.
+
+`git-worktrees.scm` extends that surface without putting repository policy in
+the core. It parses `git worktree list --porcelain`, including detached and
+locked records, and joins each canonical worktree path to structured workspace
+advertisements. Choosing a running worktree uses the ordinary context-saving
+`workspace-switch`; choosing an inactive one delegates its metadata to a
+trusted host provider. `git-worktree-create` shell-quotes the explicit path and
+branch, runs `git worktree add`, then delegates launch through the same provider.
+Tests inject both Git and host providers, so discovery, activation, and command
+construction remain deterministic and do not create real worktrees.
 
 ### Language server client
 

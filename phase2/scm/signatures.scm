@@ -338,6 +338,22 @@
   '(procedure any "Procedure accepting session, agent, metadata, and stable target."))
 (define-signature "install-tmux-workspace-provider"
   "Install the tmux workspace switch and follow adapters." 'boolean #t 'trusted)
+(define-signature "set-git-worktree-command-provider"
+  "Install the trusted Git worktree command provider." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting Git arguments and returning output."))
+(define-signature "set-git-worktree-open-provider"
+  "Install trusted host policy for opening a worktree without a running session." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting a worktree metadata object."))
+(define-signature "git-worktrees"
+  "Discover repository worktrees from Git porcelain output." 'list #f 'read)
+(define-signature "git-worktree-activate"
+  "Activate a worktree through its running session or trusted host policy." 'any #f 'edit
+  '(path string "A path present in fresh Git worktree discovery."))
+(define-signature "git-worktree-picker"
+  "Present repository worktrees in the requesting client's picker." 'integer #f 'edit)
+(define-signature "git-worktree-create"
+  "Create a Git worktree and delegate opening it to trusted host policy." 'any #t 'trusted
+  '(path string "New worktree path.") '(branch string "Branch to check out."))
 (define-signature "announce-presence" "Announce a string presence field for the requesting identity." 'string #f 'read
   '(key string "Presence field name.") '(value string "Presence field value."))
 (define-signature "presence" "Return a client's announced presence fields (default the requester)." 'list #f 'read

@@ -19,6 +19,7 @@
 (kmacs-load "completion")
 (kmacs-load "git")
 (kmacs-load "tmux-workspace")
+(kmacs-load "git-worktrees")
 (kmacs-load "lsp")
 (kmacs-load "stock")
 (kmacs-load "jobs")

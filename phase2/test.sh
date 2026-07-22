@@ -808,6 +808,45 @@ assert_eq "tmux adapter delegates missing-window creation by workspace identity"
                  (tmux-workspace-target "parser.sock"
                    (cadar (workspace-sessions)))))')"
 
+assert_eq "git worktree porcelain preserves branch, detached, and locked metadata" \
+    '(("main" "/repo/main" #f) ("detached" "/repo/review" "agent owns it"))' \
+    "$(run x \
+        '(map (lambda (entry)
+                (list (git-worktree--branch entry) (jget entry "worktree")
+                      (or (jget entry "locked") #f)))
+              (git-worktree-parse
+                "worktree /repo/main\nHEAD abc\nbranch refs/heads/main\n\nworktree /repo/review\nHEAD def\ndetached\nlocked agent owns it\n"))')"
+
+assert_eq "worktree picker activates running sessions and delegates missing ones" \
+    '("switched:main.sock" "opened:/repo/agent")' \
+    "$(run x \
+        '(begin
+           (set-git-worktree-command-provider
+             (lambda ignored
+               "worktree /repo/main\nbranch refs/heads/main\n\nworktree /repo/agent\nbranch refs/heads/agent\n"))
+           (set-workspace-session-provider
+             (lambda () (list (list "main.sock"
+                               (list (cons "worktree" "/repo/main"))))))
+           (set-workspace-window-provider
+             (lambda (session) (string-append "switched:" session)))
+           (set-git-worktree-open-provider
+             (lambda (entry) (string-append "opened:" (jget entry "worktree"))))
+           (list (git-worktree-activate "/repo/main")
+                 (git-worktree-activate "/repo/agent")))')"
+
+assert_eq "worktree creation quotes inputs then delegates host launch" \
+    '("worktree add -- '\''/repo/new tree'\'' '\''feature/x'\''" "opened:/repo/new tree:feature/x")' \
+    "$(run x \
+        '(begin
+           (define command "")
+           (set-git-worktree-command-provider (lambda (args) (set! command args) ""))
+           (set-git-worktree-open-provider
+             (lambda (entry)
+               (string-append "opened:" (jget entry "worktree") ":"
+                              (git-worktree--branch entry))))
+           (let ((opened (git-worktree-create "/repo/new tree" "feature/x")))
+             (list command opened)))')"
+
 # Agent roster (§4.1): presence is self-reported per identity and cleared on
 # demand; the phase-1 invariant preserved is that edit activity is never
 # self-reported (the session roster test below derives it from transactions).

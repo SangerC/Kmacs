@@ -180,7 +180,10 @@ buffer → workspace → repository/worktree
    Missing windows delegate to a trusted creation provider, agent following
    has a separate trusted provider, and registry bytes are never executed as
    launch commands.
-4. Add Git-status worktree discovery, creation and fabric activation.
+4. **Implemented, first form.** Add Git-status worktree discovery, explicit
+   trusted creation and fabric activation. Porcelain worktree paths join to
+   structured session advertisements; running worktrees use the normal
+   context-preserving switch path and inactive ones delegate to host policy.
 5. Add cross-server buffer and agent previews, then remote-buffer activation.
 6. Make sidecar notes durable with explicit workspace/repository/global scope
    and worktree-aware anchor recovery.

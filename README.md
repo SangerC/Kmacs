@@ -318,6 +318,9 @@ workspace-switch and agent-follow activation paths.
 Its tmux adapter focuses stable advertised targets and delegates missing-window
 creation and agent following to trusted host policy without executing registry
 metadata.
+The Git status surface now opens a worktree picker that joins porcelain
+worktrees to running sessions, preserves context when switching, and delegates
+explicit worktree creation and inactive launches to trusted providers.
 
 ## Layout
 
