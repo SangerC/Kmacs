@@ -479,6 +479,9 @@ forward-maps intact spans across edits and uses bounded queries to refresh
 merged raw and syntactic damage, falling back to a full query on discontinuity.
 Native status counters expose both query calls and returned-capture volume, so
 tests verify that a one-token edit does not rebuild an entire highlight list.
+The stock queries retain Phase 1's full C and Scheme capture classes, and the
+interactive `syntax-select`, `syntax-expand`, and `syntax-children` command trio
+infers grammar from buffer filetype.
 
 ### Atomic multi-buffer changesets
 

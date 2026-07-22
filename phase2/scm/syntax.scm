@@ -202,18 +202,27 @@
                 spans))))))
 
 (ts-set-highlighting "c"
-  "\"return\" @keyword
+  "[\"return\" \"if\" \"else\" \"while\" \"for\" \"do\" \"break\" \"continue\"
+    \"switch\" \"case\" \"default\" \"goto\" \"struct\" \"enum\" \"union\"
+    \"typedef\" \"static\" \"extern\" \"inline\" \"const\" \"sizeof\"] @keyword
    (primitive_type) @type
+   (type_identifier) @type
    (number_literal) @value
    (string_literal) @string
+   (system_lib_string) @string
+   (char_literal) @string
    (comment) @comment
+   (preproc_directive) @meta
+   (call_expression function: (identifier) @function)
    (function_declarator declarator: (identifier) @function)"
   (list (list "keyword" "keyword") (list "type" "type")
         (list "value" "value") (list "string" "string")
-        (list "comment" "comment") (list "function" "function")))
+        (list "comment" "comment") (list "meta" "meta")
+        (list "function" "function")))
 
 (ts-set-highlighting "scheme"
-  "(comment) @comment (string) @string (number) @value
+  "(comment) @comment (block_comment) @comment
+   (string) @string (character) @string (number) @value
    (boolean) @value (keyword) @keyword (list . (symbol) @function)"
   (list (list "comment" "comment") (list "string" "string")
         (list "value" "value") (list "keyword" "keyword")
@@ -283,6 +292,8 @@
   "Expand selections to their next containing named syntax nodes.")
 (define-command "syntax-children" syntax-children
   "Replace selections with named children of their syntax nodes.")
+(define-command "syntax-select" syntax-select
+  "Replace selections with captures from a tree-sitter query.")
 
 (ts-register-filetype "c" "c")
 (ts-register-filetype "scheme" "scheme")

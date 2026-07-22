@@ -129,6 +129,8 @@ spans in the render model, backed by compiled-query reuse; the terminal viewer
 paints them with selection precedence and row-damage compatibility. Stable
 buffer versions reuse their computed span list across renders, with query
 execution counters proving unchanged views do no repeated traversal.
+The stock C and Scheme policies now match Phase 1's keyword, type, literal,
+comment, call-site, and structural-command coverage.
 File-backed buffers infer grammar routes, and O(1) forks/proposal branches
 inherit those routes while retaining independent incremental parse caches.
 Phase 2 also migrates the explicit cross-session register bank: trusted code

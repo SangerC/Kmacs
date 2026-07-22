@@ -792,6 +792,29 @@ assert_eq "tree-sitter highlighting is Scheme-configured neutral byte spans" \
     "$(run 'int main(void) { return 0; }' \
         '(begin (ts-highlight-enable "c") (ts-current-highlight-spans))')"
 
+assert_eq "stock C highlighting preserves Phase 1 keyword type call and literal coverage" \
+    '(#t #t #t 3)' \
+    "$(run '#include <stdio.h>
+typedef Foo Bar;
+int main(void) { puts("x"); char c = '\''y'\''; return 0; }' \
+        '(begin
+           (ts-highlight-enable "c")
+           (let ((faces (map cadddr (ts-current-highlight-spans))))
+             (let loop ((rest faces) (strings 0))
+               (if (null? rest)
+                   (list (if (member "keyword" faces) #t #f)
+                         (if (member "type" faces) #t #f)
+                         (if (member "function" faces) #t #f)
+                         strings)
+                   (loop (cdr rest)
+                         (+ strings (if (string=? (car rest) "string") 1 0)))))))')"
+
+assert_eq "stock Scheme highlighting includes block comments and characters" \
+    '((0 11 "comment" "comment") (13 19 "function" "function") (23 26 "string" "string"))' \
+    "$(run '#| block |# (define ch #\a)' \
+        '(begin (ts-highlight-enable "scheme")
+                (ts-current-highlight-spans))')"
+
 assert_eq "tree-sitter highlight spans advance through incremental edits" \
     '((1 4 "type" "type"))' \
     "$(run 'int x;' \
@@ -873,6 +896,13 @@ assert_eq "Scheme filetype routing infers grammar, selection, and highlighting" 
                 (list (buffer-filetype) (ts-current-language)
                       (syntax-select "(identifier) @id") (selections)
                       (ts-current-highlight-spans)))')"
+
+assert_eq "syntax-select is an interactive late-bound command" \
+    '(2 ((4 5) (11 12)))' \
+    "$(run 'int a; int b;' \
+        '(begin (set-buffer-filetype "c")
+                (list (execute-command "syntax-select" "(identifier) @id")
+                      (selections)))')"
 
 assert_eq "buffer filetype routing is independent across named buffers" \
     '("scheme" "c")' \
