@@ -329,6 +329,9 @@ Sidecar notes are now durable and explicitly workspace-, repository-, or
 global-scoped. Repository notes use common-Git identity plus worktree-relative
 anchors, allowing the same annotation to recover in sibling worktrees while
 the core continues to treat note buffers as ordinary flat buffers.
+Investigations can now be exported as versioned JSON or persisted in the same
+three scopes. Imports allocate fresh graph identities, remap typed relations,
+and relocate repository-relative source anchors into the current worktree.
 
 ## Layout
 

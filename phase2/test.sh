@@ -549,6 +549,44 @@ assert_eq "durable sidecars recover repository-relative anchors across worktrees
                              (jget (car (investigation-relations)) "target"))
                            "scope")))))')"
 
+assert_eq "persistent investigations import fresh identities and relocate worktree paths" \
+    '(1 #t "/repo/worktree-b/src/a.c" ((7 9)) 2 1)' \
+    "$(run alpha \
+        '(begin
+           (define stored (list))
+           (set-sidecar-note-storage-providers
+             (lambda (key) (get-entry key stored))
+             (lambda (key payload) (set! stored (put-entry key payload stored)) #t))
+           (define (workspace--git directory arguments)
+             (cond ((string=? arguments "rev-parse --show-toplevel")
+                    (if (string-position "worktree-b" directory)
+                        "/repo/worktree-b" "/repo/worktree-a"))
+                   ((or (string=? arguments "rev-parse --path-format=absolute --git-common-dir")
+                        (string=? arguments "rev-parse --git-common-dir"))
+                    "/repo/.git")
+                   ((string=? arguments "rev-parse --abbrev-ref HEAD") "agent")
+                   (else #f)))
+           (set! *workspace-roots* (list "/repo/worktree-a"))
+           (let* ((root (investigation-create "Call graph"))
+                  (location (investigation-add-child
+                              root "location" "callee"
+                              (list (cons "buffer" "src/a.c")
+                                    (cons "path" "/repo/worktree-a/src/a.c")
+                                    (cons "selections" (list (list 7 9))))))
+                  (old-root root)
+                  (version (jget (json-parse (investigation-export)) "version")))
+             (investigation-save "repository")
+             (set! *investigation-nodes* (list))
+             (set! *investigation-relations* (list))
+             (set! *investigation-roots* (list))
+             (set! *workspace-roots* (list "/repo/worktree-b"))
+             (let* ((new-root (investigation-load "Call graph" "repository"))
+                    (child (investigation-node (car (investigation-children new-root)))))
+               (list version (not (string=? old-root new-root))
+                     (jget child "path") (jget child "selections")
+                     (length (investigation-nodes))
+                     (length (investigation-relations))))))')"
+
 assert_eq "ibuffer visits buffers and composes with investigation sidecars" \
     '(#t "notes" "note" 1 "*note:buffer-2*")' \
     "$(run alpha \

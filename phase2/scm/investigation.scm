@@ -68,6 +68,9 @@
 
 (define (sidecar-note-identity target scope)
   (let ((anchor (sidecar-note-anchor target)))
+    (when (and (string=? scope "repository")
+               (string=? (jget anchor "repository") ""))
+      (error 'no-repository "repository-scoped note needs a Git-backed target"))
     (list (cons "scope" scope)
           (cons "owner"
                 (cond ((string=? scope "workspace") (workspace-id))
@@ -362,6 +365,149 @@
     (error 'invalid-note-scope "scope must be workspace, repository, or global"))
   (investigation-note-current-buffer-scoped scope))
 
+(define (investigation--json-value value)
+  (cond ((or (string? value) (number? value) (boolean? value)
+             (eq? value 'null)) value)
+        ((vector? value)
+         (list->vector (map investigation--json-value (vector->list value))))
+        ((null? value) (vector))
+        ((and (list? value)
+              (all? (lambda (entry)
+                      (and (pair? entry) (string? (car entry)))) value))
+         (map (lambda (entry)
+                (cons (car entry) (investigation--json-value (cdr entry)))) value))
+        ((list? value) (list->vector (map investigation--json-value value)))
+        (else (canonical-name value))))
+
+(define (investigation-export-node node)
+  (let ((anchor (and (jget node "path") (sidecar-note-anchor node))))
+    (investigation--json-value
+      (if anchor (append node (list (cons "anchor" anchor))) node))))
+
+(define (investigation-export . rest)
+  (let ((root (if (null? rest) (investigation-active-root) (car rest))))
+    (unless (and root (investigation-node root))
+      (error 'unknown-node "investigation root is unknown"))
+    (let ((reachable (map cadr (investigation-flatten root))))
+      (json-serialize
+        (list (cons "version" 1)
+              (cons "root" root)
+              (cons "nodes"
+                    (list->vector
+                      (map (lambda (id) (investigation-export-node
+                                          (investigation-node id))) reachable)))
+              (cons "relations"
+                    (list->vector
+                      (map investigation--json-value
+                        (investigation-filter
+                          (lambda (relation)
+                            (and (member (jget relation "source") reachable)
+                                 (member (jget relation "target") reachable)))
+                          (investigation-relations))))))))))
+
+(define (investigation--drop-fields object fields)
+  (investigation-filter
+    (lambda (entry) (not (member (car entry) fields))) object))
+
+(define (investigation--runtime-value key value)
+  (if (and (string=? key "selections") (vector? value))
+      (map (lambda (selection)
+             (if (vector? selection) (vector->list selection) selection))
+           (vector->list value))
+      value))
+
+(define (investigation--recover-path anchor fallback)
+  (let ((repository (and (pair? anchor) (jget anchor "repository")))
+        (relative (and (pair? anchor) (jget anchor "relativePath")))
+        (root (workspace-primary-root)))
+    (if (and (string? repository) (not (string=? repository ""))
+             (string? relative) (not (string=? relative "")) root
+             (string=? repository
+               (or (workspace--git root
+                     "rev-parse --path-format=absolute --git-common-dir") "")))
+        (let ((top (workspace--git root "rev-parse --show-toplevel")))
+          (if top (string-append top "/" relative) fallback))
+        fallback)))
+
+(define (investigation-import payload)
+  (let* ((document (if (string? payload) (json-parse payload) payload))
+         (nodes (jget document "nodes"))
+         (relations (jget document "relations"))
+         (old-root (jget document "root")))
+    (unless (and (= 1 (jget document "version"))
+                 (vector? nodes) (vector? relations) (string? old-root))
+      (error 'invalid-investigation "unsupported investigation document"))
+    (let ((mapping '()))
+      (for-each
+        (lambda (saved)
+          (let* ((old-id (jget saved "id"))
+                 (kind (jget saved "kind"))
+                 (label (jget saved "label"))
+                 (anchor (jget saved "anchor"))
+                 (metadata
+                   (map (lambda (entry)
+                          (cons (car entry)
+                            (if (string=? (car entry) "path")
+                                (investigation--recover-path anchor (cdr entry))
+                                (investigation--runtime-value (car entry) (cdr entry)))))
+                        (investigation--drop-fields saved '("id" "kind" "label" "anchor"))))
+                 (created (investigation-create-node kind label metadata)))
+            (set! mapping (put-entry old-id (jget created "id") mapping))))
+        (vector->list nodes))
+      (for-each
+        (lambda (relation)
+          (let ((source (get-entry (jget relation "source") mapping))
+                (target (get-entry (jget relation "target") mapping)))
+            (when (and source target)
+              (investigation-relate source (jget relation "type") target
+                                    (or (jget relation "metadata") '())))))
+        (vector->list relations))
+      (let ((root (get-entry old-root mapping)))
+        (unless root (error 'invalid-investigation "root was not imported"))
+        (investigation-set-active root)
+        root))))
+
+(define (investigation-storage-identity label scope)
+  (let* ((advertisement (workspace-current-advertisement))
+         (repository (or (jget advertisement "repository") "")))
+    (when (and (string=? scope "repository") (string=? repository ""))
+      (error 'no-repository "repository-scoped investigation needs a Git workspace"))
+    (list (cons "scope" scope)
+          (cons "owner" (cond ((string=? scope "workspace") (workspace-id))
+                              ((string=? scope "repository") repository)
+                              (else "global")))
+          (cons "label" label))))
+
+(define (investigation-storage-key identity)
+  (string-append "kmacs-investigation-"
+    (number->string (sidecar-note--hash (json-serialize identity)) 16)))
+
+(define (investigation-save scope)
+  (unless (member scope '("workspace" "repository" "global"))
+    (error 'invalid-investigation-scope scope))
+  (let* ((root (investigation-active-root))
+         (node (and root (investigation-node root))))
+    (unless node (error 'unknown-node "no active investigation"))
+    (let* ((identity (investigation-storage-identity (jget node "label") scope))
+           (payload (json-serialize
+                      (list (cons "identity" identity)
+                            (cons "investigation" (json-parse
+                                                    (investigation-export)))))))
+      ((car *sidecar-note-write-provider*)
+        (investigation-storage-key identity) payload)
+      identity)))
+
+(define (investigation-load label scope)
+  (unless (member scope '("workspace" "repository" "global"))
+    (error 'invalid-investigation-scope scope))
+  (let* ((identity (investigation-storage-identity label scope))
+         (payload ((car *sidecar-note-read-provider*)
+                   (investigation-storage-key identity)))
+         (record (and (string? payload) (json-parse payload))))
+    (unless (and (pair? record) (equal? identity (jget record "identity")))
+      (error 'investigation-not-found label))
+    (investigation-import (json-serialize (jget record "investigation")))))
+
 (define (investigation-quit)
   (let ((target (get-entry (investigation-owner) *investigation-return-buffers*)))
     (when (and target (member target (core-buffer-names))) (switch-buffer target))
@@ -378,6 +524,10 @@
   "Open a workspace, repository, or global sidecar note for the current buffer.")
 (define-command "sidecar-note-save" sidecar-note-save-current "Persist the current sidecar note.")
 (define-command "investigation-refresh" investigation-open "Refresh the investigation tree.")
+(define-command "investigation-save" investigation-save
+  "Persist the active investigation in workspace, repository, or global scope.")
+(define-command "investigation-load" investigation-load
+  "Load a named persistent investigation from an explicit scope.")
 (define-command "investigation-quit" investigation-quit "Leave the investigation tree.")
 
 (map-key "extension-leader" "i" "investigation-open")

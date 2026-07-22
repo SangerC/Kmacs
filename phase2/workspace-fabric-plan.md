@@ -192,8 +192,10 @@ buffer → workspace → repository/worktree
    workspace/repository/global scope and worktree-aware anchor recovery.
    Identity-checked JSON uses the owner-only atomic store; repository anchors
    pair the common Git directory with a worktree-relative source path.
-7. Persist/export investigations using the same repository identity and anchor
-   model.
+7. **Implemented, first form.** Persist and export investigations using the
+   same repository identity and anchor model. Versioned JSON imports with fresh
+   node IDs and remapped relations; source paths relocate beneath the current
+   worktree while retaining selections and generic metadata.
 8. Add a cross-workspace dashboard for attention, proposals, builds and tests.
 
 The acceptance standard is deliberately experiential: moving among several

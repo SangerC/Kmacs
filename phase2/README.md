@@ -764,6 +764,17 @@ payload and checked on load, so a collision cannot return another note.
 Notes save at request completion and may be flushed explicitly with
 `sidecar-note-save`.
 
+Investigations use the same model. `investigation-export` produces versioned
+JSON containing reachable nodes and typed relations; runtime list structures
+are normalized into portable arrays. `investigation-import` assigns fresh node
+IDs and remaps every internal relation, avoiding collisions with the live
+graph. Source nodes carry the same common-Git/worktree-relative anchors as
+notes, so import resolves them beneath the current worktree while retaining
+selection ranges and generic metadata. `investigation-save` and
+`investigation-load` add workspace, repository, or global persistence keyed by
+the investigation label. Repository scope is rejected when no Git identity is
+available instead of sharing an ambiguous empty namespace.
+
 The initial interaction is:
 
 ```text

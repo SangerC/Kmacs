@@ -239,6 +239,18 @@
   '(scope string "workspace, repository, or global."))
 (define-signature "sidecar-note-save-current"
   "Persist the current sidecar note when one is active." 'any #f 'edit)
+(define-signature "investigation-export"
+  "Export the active investigation as versioned portable JSON." 'string #f 'read)
+(define-signature "investigation-import"
+  "Import versioned investigation JSON with fresh graph identities." 'string #f 'edit
+  '(payload string "Portable investigation JSON."))
+(define-signature "investigation-save"
+  "Persist the active investigation in an explicit scope." 'object #f 'edit
+  '(scope string "workspace, repository, or global."))
+(define-signature "investigation-load"
+  "Load a named persistent investigation from an explicit scope." 'string #f 'edit
+  '(label string "Investigation label.")
+  '(scope string "workspace, repository, or global."))
 (define-signature "clients" "Return identities currently attached to the session." 'list-of-string #f 'read)
 (define-signature "author-stats" "Return per-buffer (author edit-count latest-version) activity." 'list #f 'read)
 (define-signature "client-activity" "Return live clients joined with profile and current-buffer activity." 'list #f 'read)
