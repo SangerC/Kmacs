@@ -306,6 +306,9 @@ registry makes workspaces discoverable; the switcher asks a window provider
 (default tmux in Phase 1) to focus panes, never moving the view itself. Phase 2
 has migrated the provider-driven switcher and its owner-checked, atomically
 published session registry; host-window activation remains injectable policy.
+The accepted [workspace fabric plan](phase2/workspace-fabric-plan.md) keeps that
+one-server-per-workspace boundary while specifying seamless agent/worktree
+switching and independently scoped registers, notes, and investigations.
 
 ## Layout
 

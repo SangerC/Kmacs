@@ -602,6 +602,11 @@ Steering a disconnected name is asserted to be a soft `#f` miss.
 
 ### Workspace switcher policy
 
+[`workspace-fabric-plan.md`](workspace-fabric-plan.md) records the accepted
+direction for keeping one server per workspace while making worktree, project,
+agent, buffer, register, note, and investigation navigation feel like one
+continuous editor environment.
+
 `workspace-switcher.scm` preserves the viewer-not-host boundary from §9.6.
 `workspace-sessions` asks an installed discovery provider for `(session
 info-or-#f)` entries, turns them into labeled picker actions, and
