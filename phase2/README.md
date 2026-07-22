@@ -624,10 +624,23 @@ Opportunistic reaping is deliberately conservative: only a missing socket
 allows its same-owner regular advertisement to be removed; a stale socket is
 left alone.
 
+The first workspace-fabric metadata increment is implemented above that same
+opaque native transport. `workspace-current-advertisement` derives structured
+JSON metadata for workspace roots, repository/worktree and branch identity,
+connected clients, explicitly `role=agent` roster entries, edit activity,
+modified-buffer and pending-proposal counts, plus configured host and host
+target. `workspace-announce-current` publishes it atomically. Discovery parses
+structured advertisements but preserves old string entries, and switcher
+labels summarize branch, agents, modifications, and proposals. Repository and
+host policy remain Scheme-owned; the native registry still only validates and
+moves bounded bytes.
+
 Tests inject deterministic providers to verify labels, picker-key selection,
 and malformed entries, then exercise the default provider in a live session.
 They prove metadata round-trips, readonly discovery, trusted-only publication,
 dead-advertisement cleanup, and preservation when a socket node still exists.
+They also round-trip a structured advertisement through a live registry and
+verify the richer label and derived metadata.
 
 ### Global marks and typed registers
 

@@ -722,6 +722,37 @@ assert_eq "workspace switcher rejects malformed discovery entries" '"rejected"' 
                 (catch #t (lambda () (workspace-switcher) "accepted")
                           (lambda error "rejected")))')"
 
+assert_eq "workspace switcher labels structured fabric advertisements" \
+    '("auth · feature/auth · 2 agents · 3 modified · 1 proposals")' \
+    "$(run x \
+        '(begin
+           (set-workspace-session-provider
+             (lambda ()
+               (list (list "auth.sock"
+                           (list (cons "workspace" "auth")
+                                 (cons "branch" "feature/auth")
+                                 (cons "agents" (vector (list) (list)))
+                                 (cons "modifiedBuffers" 3)
+                                 (cons "pendingProposals" 1))))))
+           (workspace-switcher)
+           (picker-items))')"
+
+assert_eq "current workspace advertisement reports scoped fabric metadata" \
+    '(1 "demo" 1 1 "tmux" "kmacs:auth" #t)' \
+    "$(run x \
+        '(begin
+           (set-workspace-id "demo")
+           (add-workspace-root "/work/demo")
+           (workspace-meta-set "host" "tmux")
+           (workspace-meta-set "host-target" "kmacs:auth")
+           (insert-text "!")
+           (let ((info (workspace-current-advertisement)))
+             (list (jget info "version") (jget info "workspace")
+                   (vector-length (jget info "roots"))
+                   (jget info "modifiedBuffers") (jget info "host")
+                   (jget info "hostTarget")
+                   (if (vector? (jget info "agents")) #t #f))))')"
+
 # Agent roster (§4.1): presence is self-reported per identity and cleared on
 # demand; the phase-1 invariant preserved is that edit activity is never
 # self-reported (the session roster test below derives it from transactions).
@@ -1413,6 +1444,18 @@ assert_eq "workspace announcement becomes the switcher's default discovery metad
     '(("kmacs.sock" "project - clean"))' \
     "$(./kmacs-client.py --client registry "$session_socket" \
         '(begin (workspace-announce "project - clean") (workspace-sessions))')"
+assert_eq "structured workspace announcement round-trips through the native registry" \
+    '("fabric" "kmacs:fabric" "tmux" #t)' \
+    "$(./kmacs-client.py --client registry "$session_socket" \
+        '(begin
+           (set-workspace-id "fabric")
+           (workspace-meta-set "host" "tmux")
+           (workspace-meta-set "host-target" "kmacs:fabric")
+           (workspace-announce-current)
+           (let ((info (cadar (workspace-sessions))))
+             (list (jget info "workspace") (jget info "hostTarget")
+                   (jget info "host")
+                   (if (vector? (jget info "agents")) #t #f))))')"
 
 printf stale >"$session_tmp/dead.sock.kmacs"
 python3 - "$session_tmp/ghost.sock" <<'PY'

@@ -163,8 +163,11 @@ buffer → workspace → repository/worktree
 
 ## Incremental implementation
 
-1. Enrich the existing session advertisement with repository/worktree identity,
-   agents, activity, modified/proposal counts and host metadata.
+1. **Implemented, first form.** Enrich the existing session advertisement with
+   repository/worktree identity, explicitly role-tagged agents, activity,
+   modified/proposal counts and host metadata. Structured JSON round-trips
+   through the owner-checked registry while legacy display strings remain
+   readable.
 2. Upgrade the workspace switcher into a context-preserving workspace/agent
    picker while retaining injected discovery and activation providers.
 3. Add a tmux adapter that discovers, focuses and creates windows by workspace

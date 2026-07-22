@@ -308,6 +308,10 @@
 (define-signature "workspace-announce"
   "Atomically advertise this session's workspace information after conservative reaping." 'boolean #t 'trusted
   '(info string "Opaque display information for this workspace session."))
+(define-signature "workspace-current-advertisement"
+  "Return structured repository, worktree, agent, activity, proposal, and host metadata." 'object #f 'read)
+(define-signature "workspace-announce-current"
+  "Atomically publish this session's structured workspace-fabric metadata." 'boolean #t 'trusted)
 (define-signature "workspace-reap"
   "Remove stale advertisements only when their corresponding socket is absent." 'integer #t 'trusted)
 (define-signature "workspace-switch"

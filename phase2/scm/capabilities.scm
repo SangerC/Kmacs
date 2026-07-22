@@ -76,7 +76,7 @@
     mode option register register-typed-entries mark mark-entries messages command-names command-documentation
     shared-register-get
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
-    workspace-sessions
+    workspace-sessions workspace-current-advertisement
     announce-presence presence forget-presence roster announce-location
     picker-items picker-index picker-open?
     completion-items completion-index completion-open? completion-query
@@ -108,7 +108,7 @@
     move-characters move-line-boundary select-next-word
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of
-    resolve-workspace register-workspace-provider workspace-sessions
+    resolve-workspace register-workspace-provider workspace-sessions workspace-current-advertisement
     workspace-switch workspace-switcher
     announce-presence presence forget-presence roster announce-location steer-to
     open-picker picker-items picker-index picker-open?

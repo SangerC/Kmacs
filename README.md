@@ -309,6 +309,9 @@ published session registry; host-window activation remains injectable policy.
 The accepted [workspace fabric plan](phase2/workspace-fabric-plan.md) keeps that
 one-server-per-workspace boundary while specifying seamless agent/worktree
 switching and independently scoped registers, notes, and investigations.
+Its first increment now publishes backward-compatible structured registry
+metadata for repository/worktree identity, agents, activity, modifications,
+proposals, and host placement.
 
 ## Layout
 
