@@ -723,7 +723,7 @@ assert_eq "workspace switcher rejects malformed discovery entries" '"rejected"' 
                           (lambda error "rejected")))')"
 
 assert_eq "workspace switcher labels structured fabric advertisements" \
-    '("auth · feature/auth · 2 agents · 3 modified · 1 proposals")' \
+    '("auth · feature/auth · 2 agents · 3 modified · 1 proposals" "  -> scout" "  -> worker")' \
     "$(run x \
         '(begin
            (set-workspace-session-provider
@@ -731,11 +731,34 @@ assert_eq "workspace switcher labels structured fabric advertisements" \
                (list (list "auth.sock"
                            (list (cons "workspace" "auth")
                                  (cons "branch" "feature/auth")
-                                 (cons "agents" (vector (list) (list)))
+                                 (cons "agents"
+                                   (vector (list (cons "name" "scout"))
+                                           (list (cons "name" "worker"))))
                                  (cons "modifiedBuffers" 3)
                                  (cons "pendingProposals" 1))))))
            (workspace-switcher)
            (picker-items))')"
+
+assert_eq "workspace switcher distinguishes switching from following an agent" \
+    '(("demo · 1 agent · 0 modified" "  -> worker · waiting · src/a.c") "follow:demo.sock:worker")' \
+    "$(run x \
+        '(begin
+           (define activation "none")
+           (set-workspace-session-provider
+             (lambda ()
+               (list (list "demo.sock"
+                      (list (cons "workspace" "demo")
+                            (cons "agents"
+                              (vector (list (cons "name" "worker")
+                                            (cons "status" "waiting")
+                                            (cons "buffer" "src/a.c")))))))))
+           (set-workspace-follow-provider
+             (lambda (session agent)
+               (set! activation (string-append "follow:" session ":" agent))))
+           (workspace-switcher)
+           (let ((labels (picker-items)))
+             (handle-key "j") (handle-key "\r")
+             (list labels activation)))')"
 
 assert_eq "current workspace advertisement reports scoped fabric metadata" \
     '(1 "demo" 1 1 "tmux" "kmacs:auth" #t)' \
@@ -1411,7 +1434,7 @@ cleanup_session_test() {
 }
 trap cleanup_session_test EXIT HUP INT TERM
 
-printf '%s\n' 'registry trusted' 'helper readonly' 'first editor' 'second editor' 'reader readonly' \
+printf '%s\n' 'registry trusted' 'helper readonly' 'first editor' 'second editor' 'reader readonly' 'returner editor' \
     >"$capability_map"
 bin/kmacs-core --server kmacs.scm abc "$session_socket" "$capability_map" \
     >"$session_log" 2>&1 &
@@ -1436,6 +1459,20 @@ PY
 
 assert_eq "session client helper binds an explicit identity" '"helper"' \
     "$(./kmacs-client.py --client helper "$session_socket" '(core-current-client)')"
+
+assert_eq "workspace context survives a viewer disconnect and restores on reconnect" \
+    '("context-buffer" ((2 4)) "review")' \
+    "$(./kmacs-client.py --client returner "$session_socket" \
+        '(begin
+           (core-buffer-create "context-buffer" "abcdef")
+           (switch-buffer "context-buffer")
+           (set-selections (list (list 2 4)))
+           (set-mode "review")
+           (list (core-buffer-name) (selections) (mode)))')"
+assert_eq "reconnected viewer lands in its saved workspace context" \
+    '("context-buffer" ((2 4)) "review")' \
+    "$(./kmacs-client.py --client returner "$session_socket" \
+        '(list (core-buffer-name) (selections) (mode))')"
 
 assert_eq "workspace registry discovers the live sibling session socket" \
     '(("kmacs.sock" #f))' \
@@ -1573,7 +1610,7 @@ second.sendall(frame("HELLO", "second"))
 assert receive(first) == '#t'
 assert receive(second) == '#t'
 
-first.sendall(frame("EVAL", '(begin (handle-key "i") (mode))'))
+first.sendall(frame("EVAL", '(begin (set-mode "normal") (handle-key "i") (mode))'))
 assert receive(first) == '"insert"'
 second.sendall(frame("EVAL", '(mode)'))
 assert receive(second) == '"normal"'

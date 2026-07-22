@@ -303,6 +303,9 @@
 (define-signature "set-workspace-window-provider"
   "Install the trusted host provider that activates a workspace session." 'boolean #t 'trusted
   '(procedure any "Procedure accepting a session name."))
+(define-signature "set-workspace-follow-provider"
+  "Install the trusted provider that activates a session and follows an agent." 'boolean #t 'trusted
+  '(procedure any "Procedure accepting session and agent names."))
 (define-signature "workspace-sessions"
   "Return the workspace sessions reported by the discovery provider." 'list #f 'read)
 (define-signature "workspace-announce"
@@ -317,6 +320,11 @@
 (define-signature "workspace-switch"
   "Activate a named workspace through the installed window provider." 'any #f 'edit
   '(session string "Session name to activate."))
+(define-signature "workspace-follow"
+  "Activate a workspace and follow a named agent without replacing saved human context." 'any #f 'edit
+  '(session string "Session name to activate.") '(agent string "Agent identity to follow."))
+(define-signature "workspace-context"
+  "Return the requesting identity's saved local workspace context." 'object #f 'read)
 (define-signature "workspace-switcher"
   "Present discovered workspace sessions in the requesting client's picker." 'integer #f 'edit)
 (define-signature "announce-presence" "Announce a string presence field for the requesting identity." 'string #f 'read

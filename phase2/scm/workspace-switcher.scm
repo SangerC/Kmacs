@@ -5,6 +5,9 @@
 
 (define *workspace-session-provider* (list core-workspace-sessions))
 (define *workspace-window-provider* (list (lambda (session) #f)))
+(define *workspace-follow-provider*
+  (list (lambda (session agent) ((car *workspace-window-provider*) session))))
+(define *workspace-contexts* '())       ; identity -> last local workspace context
 
 (define (set-workspace-session-provider procedure)
   (unless (procedure? procedure)
@@ -17,6 +20,49 @@
     (error 'wrong-type-arg "workspace window provider must be a procedure"))
   (set-car! *workspace-window-provider* procedure)
   #t)
+
+(define (set-workspace-follow-provider procedure)
+  (unless (procedure? procedure)
+    (error 'wrong-type-arg "workspace follow provider must be a procedure"))
+  (set-car! *workspace-follow-provider* procedure)
+  #t)
+
+(define (workspace-capture-context)
+  (let ((client (core-current-client)))
+    (when client
+      (set! *workspace-contexts*
+            (put-entry
+              client
+              (list (cons "buffer" (core-buffer-name))
+                    (cons "selections" (selections))
+                    (cons "mode" (mode))
+                    (cons "investigation" (investigation-active-root))
+                    (cons "ibufferGrouping" (ibuffer-grouping)))
+              *workspace-contexts*)))
+    (and client (get-entry client *workspace-contexts*))))
+
+(define (workspace-context . rest)
+  (get-entry (if (null? rest) (or (core-current-client) "batch")
+                 (canonical-name (car rest)))
+             *workspace-contexts*))
+
+(define (workspace-restore-context client)
+  (let ((context (get-entry (canonical-name client) *workspace-contexts*)))
+    (when context
+      (let ((buffer (jget context "buffer"))
+            (saved (jget context "selections"))
+            (saved-mode (jget context "mode"))
+            (root (jget context "investigation"))
+            (grouping (jget context "ibufferGrouping")))
+        (when (and buffer (member buffer (core-buffer-names)))
+          (when saved (set-client-selection client buffer saved))
+          (core-steer-client client buffer))
+        (when saved-mode (set-mode-for client saved-mode))
+        (when root
+          (set! *investigation-roots* (put-entry client root *investigation-roots*)))
+        (when grouping
+          (set! *ibuffer-grouping* (put-entry client grouping *ibuffer-grouping*))))
+      context)))
 
 (define (workspace-sessions)
   (let ((sessions ((car *workspace-session-provider*))))
@@ -117,7 +163,12 @@
 (define (workspace-reap) (core-workspace-reap))
 
 (define (workspace-switch session)
+  (workspace-capture-context)
   ((car *workspace-window-provider*) (canonical-name session)))
+
+(define (workspace-follow session agent)
+  (workspace-capture-context)
+  ((car *workspace-follow-provider*) (canonical-name session) (canonical-name agent)))
 
 (define (workspace-switcher-label entry)
   (unless (and (pair? entry) (string? (car entry))
@@ -144,12 +195,32 @@
       (else (car entry)))))
 
 (define (workspace-switcher)
-  (open-picker
-    (map (lambda (entry)
-           (let ((session (car entry)))
-             (list (workspace-switcher-label entry)
-                   (lambda () (workspace-switch session)))))
-         (workspace-sessions))))
+  (let ((sessions (workspace-sessions)))
+    (open-picker
+      (if (null? sessions) '()
+          (apply append
+            (map (lambda (entry)
+             (let* ((session (car entry)) (info (cadr entry))
+                    (agents (and (pair? info) (jget info "agents"))))
+               (cons
+                 (list (workspace-switcher-label entry)
+                       (lambda () (workspace-switch session)))
+                 (if (vector? agents)
+                     (map (lambda (agent)
+                            (let ((name (jget agent "name"))
+                                  (status (or (jget agent "status") ""))
+                                  (buffer (or (jget agent "buffer") "")))
+                              (list
+                                (string-append "  -> " name
+                                  (if (string=? status "") "" (string-append " · " status))
+                                  (if (string=? buffer "") "" (string-append " · " buffer)))
+                                (lambda () (workspace-follow session name)))))
+                          (vector->list agents))
+                     '()))))
+                 sessions))))))
 
 (define-command "workspace-switcher" workspace-switcher
   "Choose a discovered workspace session through the window provider.")
+
+(add-hook "request-complete" workspace-capture-context)
+(add-hook "client-connected" (lambda (client profile) (workspace-restore-context client)))

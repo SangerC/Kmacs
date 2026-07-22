@@ -168,8 +168,13 @@ buffer → workspace → repository/worktree
    modified/proposal counts and host metadata. Structured JSON round-trips
    through the owner-checked registry while legacy display strings remain
    readable.
-2. Upgrade the workspace switcher into a context-preserving workspace/agent
-   picker while retaining injected discovery and activation providers.
+2. **Implemented, first form.** Upgrade the workspace switcher into a
+   context-preserving workspace/agent picker while retaining injected
+   discovery and activation providers. Each completed request records the
+   identity's buffer, oriented selections, mode, active investigation and
+   ibuffer grouping; reconnect restores them. Workspace and agent rows invoke
+   distinct switch and follow providers so following does not overwrite the
+   saved human return context.
 3. Add a tmux adapter that discovers, focuses and creates windows by workspace
    identity rather than window name.
 4. Add Git-status worktree discovery, creation and fabric activation.

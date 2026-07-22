@@ -312,6 +312,9 @@ switching and independently scoped registers, notes, and investigations.
 Its first increment now publishes backward-compatible structured registry
 metadata for repository/worktree identity, agents, activity, modifications,
 proposals, and host placement.
+The switcher now preserves per-identity buffer, selection, mode,
+investigation, and ibuffer context across reconnects, and exposes separate
+workspace-switch and agent-follow activation paths.
 
 ## Layout
 

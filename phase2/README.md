@@ -635,12 +635,25 @@ labels summarize branch, agents, modifications, and proposals. Repository and
 host policy remain Scheme-owned; the native registry still only validates and
 moves bounded bytes.
 
+The second fabric increment preserves local context per identity. A
+`request-complete` hook records the current buffer, oriented selections, mode,
+active investigation, and ibuffer grouping. When the same identity reconnects,
+the ordinary client hook restores its buffer slot and Scheme-owned context.
+This makes a host-level workspace change reversible without treating tmux as
+editor state. Structured switcher advertisements also expand explicitly
+role-tagged agents into child actions. Selecting the workspace invokes
+`workspace-switch`; selecting an agent invokes `workspace-follow` through its
+separate injected provider. Both capture the human's current context first,
+so following an agent does not replace the location restored on return.
+
 Tests inject deterministic providers to verify labels, picker-key selection,
 and malformed entries, then exercise the default provider in a live session.
 They prove metadata round-trips, readonly discovery, trusted-only publication,
 dead-advertisement cleanup, and preservation when a socket node still exists.
 They also round-trip a structured advertisement through a live registry and
-verify the richer label and derived metadata.
+verify the richer label and derived metadata. A reconnect regression proves
+buffer, selections, and mode restoration, while provider tests distinguish a
+plain workspace activation from an agent-follow activation.
 
 ### Global marks and typed registers
 

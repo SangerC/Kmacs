@@ -76,7 +76,7 @@
     mode option register register-typed-entries mark mark-entries messages command-names command-documentation
     shared-register-get
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
-    workspace-sessions workspace-current-advertisement
+    workspace-sessions workspace-current-advertisement workspace-context
     announce-presence presence forget-presence roster announce-location
     picker-items picker-index picker-open?
     completion-items completion-index completion-open? completion-query
@@ -109,7 +109,7 @@
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of
     resolve-workspace register-workspace-provider workspace-sessions workspace-current-advertisement
-    workspace-switch workspace-switcher
+    workspace-switch workspace-follow workspace-switcher
     announce-presence presence forget-presence roster announce-location steer-to
     open-picker picker-items picker-index picker-open?
     open-completion completion-items completion-index completion-open?
@@ -145,5 +145,9 @@
                     (eval-string expression)
                     (eval-string expression (capability-environment profile)))))
           (save-selection-context)
+          (run-hook "request-complete")
           (list #t result))))
-    (lambda error (list #f error))))
+    (lambda error
+      (save-selection-context)
+      (run-hook "request-complete")
+      (list #f error))))
