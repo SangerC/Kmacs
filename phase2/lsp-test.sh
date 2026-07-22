@@ -103,10 +103,20 @@ model = json.loads(ast.literal_eval(evaluate('(render-view)')))
 assert model["diagnostics"] == [
     {"line": 0, "character": 0, "severity": 1, "message": "boom"}], model["diagnostics"]
 
+# Inlay hints are async, viewer-neutral virtual text. Label parts normalize to
+# one string and the buffer remains byte-identical.
+before_hints = evaluate('(core-buffer-text)')
+assert evaluate('(lsp-inlay-hints "txt")') == '#t'
+poll('(lsp-current-inlay-hints)', '((1 ": text" 2))')
+model = json.loads(ast.literal_eval(evaluate('(render-view)')))
+assert model["inlayHints"] == [{"offset": 1, "label": ": text", "kind": 2}]
+assert evaluate('(core-buffer-text)') == before_hints
+
 # Diagnostics retain their published version/text coordinate space and map
 # through later content-bearing edits before the server refreshes them.
 evaluate('(replace-selection 0 0 "XX" "human")')
 assert evaluate('(lsp-diagnostics "txt")') == '((0 2 1 "boom"))'
+assert evaluate('(lsp-current-inlay-hints)') == '((3 ": text" 2))'
 model = json.loads(ast.literal_eval(evaluate('(render-view)')))
 assert model["diagnostics"][0]["character"] == 2, model["diagnostics"]
 

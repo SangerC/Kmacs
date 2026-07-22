@@ -5,7 +5,8 @@ framing, coordinate conversion, lifecycle and incremental sync, diagnostics,
 definition/hover/references, references picker presentation, and viewer-painted
 diagnostics. Multi-root workspace-symbol search and picker jumps are present;
 hover posts through the normal message stream, diagnostics can be opened as
-navigable picker entries, and server requests cover configuration, workspace
+navigable picker entries, inlay hints render as version-mapped virtual text,
+and server requests cover configuration, workspace
 folders, dynamic registration/progress acknowledgement, and atomic applyEdit.
 This document
 records the deliberately
@@ -146,6 +147,11 @@ Phase 1 delegated all display to Kakoune. Phase 2 must render it:
   have the menu; selecting a location steers there).
 - **Hover** → `message` — **DONE:** `lsp-hover-message` posts the asynchronous
   result through the standard viewer-visible message stream.
+- **Inlay hints** → **DONE (first form):** `lsp-inlay-hints` requests the
+  current document range, normalizes both label encodings, stamps results to
+  their source version/text, and forward-maps virtual-text anchors through the
+  transaction stream. The viewer paints neutral `inlayHints` without changing
+  buffer content or history.
 - **Completion** → **DONE.** The generic UI lives in `completion.scm`:
   filtering/ranking, client-local navigation, render-model/viewer presentation,
   and version-stamped stale-result rejection are editor policy independent of
@@ -284,6 +290,11 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     commands use `workspace/executeCommand`. Incoming `workspace/applyEdit`
     requests reuse WorkspaceEdit normalization and the changeset boundary as
     `lsp-server`, with an `{applied}` response. The fake peer drives both paths.
+17. ~~Inlay hints~~ **DONE (first form).** Initialize capabilities advertise
+    support; a whole-document request stores version-stamped results per URI,
+    label parts normalize in Scheme, and anchors forward-map through unsynced
+    edits. Render-model and terminal tests prove the hint is visible while the
+    underlying text remains byte-identical.
 
 ## Testing strategy
 

@@ -104,6 +104,10 @@ def styled_rows(model):
     ranges = sorted((min(a, b), max(a, b)) for a, b in model["selections"] if a != b)
     overlays = sorted(model.get("proposals", []),
                       key=lambda item: (item["start"], item["end"], item["name"]))
+    overlays += [{"start": item["offset"], "end": item["offset"],
+                  "text": item["label"], "name": "", "conflict": False,
+                  "inlay": True} for item in model.get("inlayHints", [])]
+    overlays.sort(key=lambda item: (item["start"], item["end"], item["name"]))
     highlights = sorted(model.get("highlights", []),
                         key=lambda item: (item["start"], item["end"], item["face"]))
     pieces = []
@@ -113,7 +117,8 @@ def styled_rows(model):
         if not (0 <= start <= end <= len(encoded)) or start < cursor:
             continue
         pieces.append(styled_source(encoded, cursor, start, ranges, highlights))
-        style = "\x1b[2;31m" if overlay.get("conflict") else "\x1b[2;36m"
+        style = ("\x1b[2;35m" if overlay.get("inlay") else
+                 "\x1b[2;31m" if overlay.get("conflict") else "\x1b[2;36m")
         pieces.append(style + overlay["text"].replace(
             "\n", "\x1b[0m\n" + style) + "\x1b[0m")
         cursor = end

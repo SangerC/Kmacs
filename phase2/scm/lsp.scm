@@ -183,7 +183,7 @@
     (set! *lsp-state*
           (put-entry id
                      (list (cons "next-id" 1) (cons "pending" '())
-                           (cons "diags" '()) (cons "synced" '())
+                           (cons "diags" '()) (cons "hints" '()) (cons "synced" '())
                            (cons "synced-text" '())
                            (cons "ready" #f) (cons "root" root)
                            (cons "encoding" "utf-16"))
@@ -196,8 +196,12 @@
             ;; conversion). A server that falls back to utf-16 is recorded and
             ;; lsp-position converts per line.
             (cons "capabilities"
-              (list (cons "general"
-                (list (cons "positionEncodings" (vector "utf-8" "utf-16")))))))
+              (list
+                (cons "general"
+                  (list (cons "positionEncodings" (vector "utf-8" "utf-16"))))
+                (cons "textDocument"
+                  (list (cons "inlayHint"
+                    (list (cons "dynamicRegistration" #f))))))))
       (lambda (result)
         (lsp-put! id "caps" (jget result "capabilities"))
         (lsp-put! id "encoding" (or (jref result "capabilities" "positionEncoding") "utf-16"))
@@ -407,6 +411,69 @@
     (lsp-hover ft
       (lambda (text)
         (message-for client (or text "no hover information"))))))
+
+;; --- inlay hints -----------------------------------------------------------
+;; Hints are version-stamped virtual text. They never enter the buffer or its
+;; history; rendering forward-maps their published positions through ordinary
+;; transactions, exactly like diagnostics and proposal anchors.
+(define (lsp-inlay-label label)
+  (cond ((string? label) label)
+        ((vector? label)
+         (apply string-append
+                (map (lambda (part) (or (jget part "value") ""))
+                     (vector->list label))))
+        (else "")))
+
+(define (lsp-inlay-hints ft)
+  (let ((id (lsp-id-of ft)))
+    (and id
+         (let* ((uri (lsp-uri))
+                (version (core-buffer-version))
+                (text (core-buffer-text))
+                (encoding (or (lsp-get id "encoding") "utf-16"))
+                (end (lsp-position-of-byte text (core-byte-length text) encoding)))
+           (lsp-request id "textDocument/inlayHint"
+             (list (cons "textDocument" (list (cons "uri" uri)))
+                   (cons "range"
+                         (list (cons "start" (list (cons "line" 0)
+                                                   (cons "character" 0)))
+                               (cons "end" (list (cons "line" (car end))
+                                                 (cons "character" (cadr end)))))))
+             (lambda (result)
+               (lsp-put! id "hints"
+                 (put-entry uri (list version text result)
+                            (or (lsp-get id "hints") '())))
+               (core-view-changed)))
+           #t))))
+
+(define (lsp-forward-inlay-hints id record)
+  (let ((version (car record)) (text (cadr record)) (hints (caddr record)))
+    (if (not (vector? hints)) '()
+        (let ((encoding (or (lsp-get id "encoding") "utf-16"))
+              (changes (and version (not (= version (core-buffer-version)))
+                            (core-changes-since version))))
+          (map
+            (lambda (hint)
+              (let* ((position (jget hint "position"))
+                     (old-byte (lsp-byte-of-position
+                                 text (jget position "line")
+                                 (jget position "character") encoding))
+                     (mapped (if changes
+                                 (proposal-rebase-overlay
+                                   (list old-byte old-byte "") changes)
+                                 (list old-byte old-byte "" #f))))
+                (list (car mapped) (lsp-inlay-label (jget hint "label"))
+                      (or (jget hint "kind") 1))))
+            (vector->list hints))))))
+
+(define (lsp-current-inlay-hints)
+  (let ((uri (lsp-uri)))
+    (let loop ((states *lsp-state*))
+      (if (null? states) '()
+          (let* ((id (caar states))
+                 (record (get-entry uri (or (get-entry "hints" (cdr (car states))) '()))))
+            (if record (lsp-forward-inlay-hints id record)
+                (loop (cdr states))))))))
 
 ;; --- completion ------------------------------------------------------------
 (define (lsp-completion-byte? byte)

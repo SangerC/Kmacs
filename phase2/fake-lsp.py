@@ -64,7 +64,8 @@ def main():
         if method == "initialize":
             send({"jsonrpc": "2.0", "id": message["id"],
                   "result": {"capabilities": {"positionEncoding": "utf-8",
-                                              "textDocumentSync": 2}}})
+                                              "textDocumentSync": 2,
+                                              "inlayHintProvider": True}}})
         elif method == "initialized":
             send({"jsonrpc": "2.0", "id": 900,
                   "method": "workspace/configuration",
@@ -133,6 +134,11 @@ def main():
                       "hovered" if all(client_requests.values())
                       else "server-request-failed:" + ",".join(
                           key for key, value in client_requests.items() if not value))}})
+        elif method == "textDocument/inlayHint":
+            send({"jsonrpc": "2.0", "id": message["id"], "result": [
+                {"position": {"line": 0, "character": 1},
+                 "label": [{"value": ": "}, {"value": "text"}],
+                 "kind": 2}]})
         elif method == "textDocument/completion":
             time.sleep(0.03)  # leave a deterministic window for stale-reply tests
             send({"jsonrpc": "2.0", "id": message["id"],

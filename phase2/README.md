@@ -386,6 +386,10 @@ Hover has a direct presentation surface too: `lsp-hover-message` posts its
 asynchronous result through the ordinary viewer-visible message stream.
 `lsp-diagnostic-picker` turns the current buffer's published diagnostics into
 severity-labeled jump actions without inventing another menu implementation.
+`lsp-inlay-hints` requests whole-document hints, normalizes string or label-part
+arrays, and retains their source version/text. The same change-stream mapping
+keeps hint anchors attached through later edits; `render-view` exports neutral
+virtual text and the terminal paints it dimly without mutating model text.
 
 The generic completion menu is now independent of LSP. Producers submit
 `(label replacement)` candidates, a byte range, and a filter query. Scheme

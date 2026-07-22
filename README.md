@@ -81,6 +81,9 @@ paints diagnostics from the neutral render model. Hover results enter the
 ordinary message stream, while diagnostics also open as navigable picker
 entries. Published diagnostic positions forward-map through unsynchronized
 local edits using the same versioned change stream as proposal overlays.
+Requested inlay hints use that anchor path too: label parts normalize in
+Scheme, the render model carries virtual text, and the terminal paints it
+without changing buffer bytes or history.
 The generic completion menu is also Scheme-owned and LSP-independent, with
 client-local filtering/navigation and version-stamped stale-result rejection;
 the viewer paints its neutral model. LSP completion captures request context,

@@ -156,6 +156,11 @@ conflict = dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
 rows = viewer.styled_rows(conflict)
 assert "\x1b[2;31mMINE\x1b[0mtwo" == rows[1]
 
+hinted = dict(base, inlayHints=[{"offset": 3, "label": ": str", "kind": 2}])
+rows = viewer.styled_rows(hinted)
+assert rows[0] == "one\x1b[2;35m: str\x1b[0m"
+assert hinted["text"] == base["text"]
+
 multiline = dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
                                   "end": 7, "text": "TWO\nMORE", "conflict": False}])
 rows = viewer.styled_rows(multiline)

@@ -81,7 +81,7 @@
     picker-items picker-index picker-open?
     completion-items completion-index completion-open? completion-query
     git-current-branch git-status-entries git-status-text git-blame-line
-    lsp-ready? lsp-encoding lsp-configuration lsp-diagnostics lsp-hover-message
+    lsp-ready? lsp-encoding lsp-configuration lsp-diagnostics lsp-hover-message lsp-inlay-hints
     ts-languages ts-parse ts-query ts-query-range ts-node-at ts-status ts-changed-ranges ts-current-highlight-spans
     buffer-filetype ts-current-language syntax-node-at
     signature-names signature-documentation tool-schemas invoke-tool
@@ -115,7 +115,7 @@
     completion-query completion-move completion-choose
     git-current-branch git-status-entries git-status-text git-blame-line git-status
     lsp-ready? lsp-encoding lsp-configuration lsp-diagnostics lsp-open lsp-sync
-    lsp-reference-picker lsp-symbol-picker lsp-diagnostic-picker lsp-hover-message
+    lsp-reference-picker lsp-symbol-picker lsp-diagnostic-picker lsp-hover-message lsp-inlay-hints
     lsp-completion
     lsp-rename
     lsp-code-action-picker

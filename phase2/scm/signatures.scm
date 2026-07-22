@@ -352,6 +352,8 @@
   '(ft string "Filetype key.") '(k any "Continuation receiving the hover text or #f."))
 (define-signature "lsp-hover-message" "Request hover text at the cursor and post it to the editor message stream." 'boolean #f 'read
   '(ft string "Filetype key."))
+(define-signature "lsp-inlay-hints" "Request and display version-stamped inlay hints for the current buffer." 'boolean #f 'read
+  '(ft string "Filetype key."))
 (define-signature "lsp-completion" "Request completion at the cursor and open the requesting client's version-stamped menu." 'boolean #f 'edit
   '(ft string "Filetype key."))
 (define-signature "lsp-rename" "Rename the symbol at the cursor and atomically apply the returned WorkspaceEdit." 'boolean #f 'edit

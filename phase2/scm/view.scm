@@ -34,6 +34,15 @@
 (define (diagnostics-view-json)
   (string-append "[" (join (map diagnostic-json (lsp-current-diagnostics)) ",") "]"))
 
+(define (inlay-hint-json hint)
+  (string-append
+    "{\"offset\":" (number->string (car hint)) ","
+    "\"label\":\"" (json-escape (cadr hint)) "\","
+    "\"kind\":" (number->string (caddr hint)) "}"))
+
+(define (inlay-hints-view-json)
+  (string-append "[" (join (map inlay-hint-json (lsp-current-inlay-hints)) ",") "]"))
+
 (define (highlight-json highlight)
   (string-append
     "{\"start\":" (number->string (car highlight)) ","
@@ -81,6 +90,7 @@
     "\"picker\":" (picker-view-json) ","
     "\"completion\":" (completion-view-json) ","
     "\"diagnostics\":" (diagnostics-view-json) ","
+    "\"inlayHints\":" (inlay-hints-view-json) ","
     "\"highlights\":" (highlights-view-json) ","
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
