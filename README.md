@@ -119,6 +119,9 @@ also derives all original edit points without repeated prefix scans.
 Each incremental replacement retains tree-sitter's version-stamped syntactic
 changed ranges, including byte and row/column endpoints, for downstream
 incremental consumers.
+The query service can now execute inside a validated byte window, establishing
+the bounded-query half of partial highlight invalidation while the render cache
+continues to use its correctness-first full-query fallback.
 Scheme-configured tree-sitter highlight queries now produce neutral byte/face
 spans in the render model, backed by compiled-query reuse; the terminal viewer
 paints them with selection precedence and row-damage compatibility. Stable

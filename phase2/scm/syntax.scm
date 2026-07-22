@@ -4,6 +4,8 @@
 (define (ts-languages) (core-ts-languages))
 (define (ts-parse language) (core-ts-parse language))
 (define (ts-query language query) (core-ts-query language query))
+(define (ts-query-range language query start end)
+  (core-ts-query-range language query start end))
 
 (define (ts-select language query)
   (let ((ranges (map (lambda (capture) (list (caddr capture) (cadddr capture)))

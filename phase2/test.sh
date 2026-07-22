@@ -702,6 +702,18 @@ assert_eq "tree-sitter query returns capture, type, and exact byte range" \
     "$(run 'int main(void) { return 0; }' \
         '(ts-query "c" "(function_definition) @function")')"
 
+assert_eq "tree-sitter bounded query returns only captures in its byte window" \
+    '(("id" "identifier" 11 12))' \
+    "$(run 'int a; int b; int c;' \
+        '(ts-query-range "c" "(identifier) @id" 7 13)')"
+
+assert_eq "tree-sitter bounded query rejects an invalid byte window" \
+    '"invalid-range"' \
+    "$(run 'int a;' \
+        '(catch #t
+           (lambda () (ts-query-range "c" "(identifier) @id" 4 99) "accepted")
+           (lambda failure "invalid-range"))')"
+
 assert_eq "tree-sitter query errors are contained" '"query-error"' \
     "$(run x '(catch #t (lambda () (ts-query "c" "(not_a_c_node) @x") "accepted")
                     (lambda failure "query-error"))')"

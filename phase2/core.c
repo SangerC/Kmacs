@@ -2540,14 +2540,15 @@ static s7_pointer core_ts_parse(s7_scheme *sc, s7_pointer args)
     return result;
 }
 
-static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
+static s7_pointer ts_query_active(s7_scheme *sc, const char *procedure,
+                                  s7_pointer args, bool bounded)
 {
     s7_pointer name = s7_car(args);
     s7_pointer source = s7_cadr(args);
     if (!s7_is_string(name))
-        return s7_wrong_type_arg_error(sc, "core-ts-query", 1, name, "a string");
+        return s7_wrong_type_arg_error(sc, procedure, 1, name, "a string");
     if (!s7_is_string(source))
-        return s7_wrong_type_arg_error(sc, "core-ts-query", 2, source, "a string");
+        return s7_wrong_type_arg_error(sc, procedure, 2, source, "a string");
     const TSLanguage *language = ts_language_for(s7_string(name));
     if (!language)
         return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
@@ -2562,6 +2563,20 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
         return s7_f(sc);
     TSQueryCursor *cursor = ts_query_cursor_new();
     ts_query_cursor_exec(cursor, query, ts_tree_root_node(tree));
+    if (bounded) {
+        s7_pointer start_value = s7_caddr(args), end_value = s7_cadddr(args);
+        if (!s7_is_integer(start_value) || !s7_is_integer(end_value)) {
+            ts_query_cursor_delete(cursor);
+            return core_error(sc, "invalid-range", "syntax byte offsets must be integers");
+        }
+        s7_int start = s7_integer(start_value), end = s7_integer(end_value);
+        if (start < 0 || end < start || (uint64_t)end > current->length ||
+            (uint64_t)end > UINT32_MAX) {
+            ts_query_cursor_delete(cursor);
+            return core_error(sc, "invalid-range", "syntax byte range is outside the buffer");
+        }
+        ts_query_cursor_set_byte_range(cursor, (uint32_t)start, (uint32_t)end);
+    }
     active_buffer->syntax_query_executions[ts_grammar_index(s7_string(name))]++;
     s7_pointer result = s7_nil(sc);
     TSQueryMatch match;
@@ -2584,6 +2599,16 @@ static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
     result = s7_reverse(sc, result);
     ts_query_cursor_delete(cursor);
     return result;
+}
+
+static s7_pointer core_ts_query(s7_scheme *sc, s7_pointer args)
+{
+    return ts_query_active(sc, "core-ts-query", args, false);
+}
+
+static s7_pointer core_ts_query_range(s7_scheme *sc, s7_pointer args)
+{
+    return ts_query_active(sc, "core-ts-query-range", args, true);
 }
 
 static TSTree *ts_parse_active(s7_scheme *sc, const char *grammar)
@@ -3085,6 +3110,8 @@ static void define_primitives(s7_scheme *sc)
                        "Parse the current buffer and return its root node type.");
     s7_define_function(sc, "core-ts-query", core_ts_query, 2, 0, false,
                        "Run a tree-sitter query and return capture/type/byte ranges.");
+    s7_define_function(sc, "core-ts-query-range", core_ts_query_range, 4, 0, false,
+                       "Run a tree-sitter query inside a current-buffer byte range.");
     s7_define_function(sc, "core-ts-node-at", core_ts_node_at, 2, 0, false,
                        "Return the innermost named node at a byte offset.");
     s7_define_function(sc, "core-ts-expand", core_ts_expand, 3, 0, false,

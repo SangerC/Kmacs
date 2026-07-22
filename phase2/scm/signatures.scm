@@ -372,6 +372,11 @@
 (define-signature "ts-query" "Run a tree-sitter query; return (capture node-type start-byte end-byte) entries." 'list #f 'read
   '(language string "Registered grammar name.")
   '(query string "Tree-sitter S-expression query source."))
+(define-signature "ts-query-range" "Run a tree-sitter query in a half-open byte range." 'list #f 'read
+  '(language string "Registered grammar name.")
+  '(query string "Tree-sitter S-expression query source.")
+  '(start integer "Inclusive current-buffer byte offset.")
+  '(end integer "Exclusive current-buffer byte offset."))
 (define-signature "ts-node-at" "Return (node-type start-byte end-byte) for the innermost named node at an offset." 'any #f 'read
   '(language string "Registered grammar name.") '(offset integer "Byte offset."))
 (define-signature "ts-status" "Return (cached-version full-parses incremental-parses replayed-edits source-rebuilds point-passes query-executions)." 'list #f 'read

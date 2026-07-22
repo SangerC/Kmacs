@@ -82,7 +82,7 @@
     completion-items completion-index completion-open? completion-query
     git-current-branch git-status-entries git-status-text git-blame-line
     lsp-ready? lsp-encoding lsp-configuration lsp-diagnostics lsp-hover-message
-    ts-languages ts-parse ts-query ts-node-at ts-status ts-changed-ranges ts-current-highlight-spans
+    ts-languages ts-parse ts-query ts-query-range ts-node-at ts-status ts-changed-ranges ts-current-highlight-spans
     buffer-filetype ts-current-language syntax-node-at
     signature-names signature-documentation tool-schemas invoke-tool
     render-view))
@@ -119,7 +119,7 @@
     lsp-completion
     lsp-rename
     lsp-code-action-picker
-    ts-languages ts-parse ts-query ts-node-at ts-status ts-changed-ranges ts-select ts-expand ts-children
+    ts-languages ts-parse ts-query ts-query-range ts-node-at ts-status ts-changed-ranges ts-select ts-expand ts-children
     ts-set-highlighting ts-highlight-enable ts-highlight-disable ts-current-highlight-spans
     ts-register-filetype ts-register-extension set-buffer-filetype infer-buffer-filetype
     buffer-filetype ts-current-language
