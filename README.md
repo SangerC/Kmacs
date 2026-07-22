@@ -166,9 +166,10 @@ configures an owner-only directory, editors publish atomic fsynced multi-value
 registers, and readonly agents may consume them without receiving raw
 filesystem authority.
 The live register bank now has typed lanes: copy text and a global mark can
-share address `a` without collision. `ma` saves the complete oriented selection
-set, `'a` restores it across buffers while mapping through later transactions,
-and named plus unnamed marks appear in a buffer-grouped picker.
+share address `a` without collision. Kakoune's `Z`/`z` and `"aZ`/`"az` grammar
+saves and restores complete oriented selection sets across buffers while
+mapping through later transactions. `Space Z` adds unnamed marks and `Space z`
+opens their buffer-grouped picker.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

@@ -639,12 +639,18 @@ persisted across server restarts.
 Normal-mode keys are deliberately compact:
 
 ```text
-ma          set or replace named mark a
-'a          jump to named mark a
-m<enter>    append an unnamed mark
-M           open the mark-only picker
-'<enter>    open the mark-only picker
+Z           set or replace the default ^ mark
+z           jump to the default ^ mark
+"aZ         set or replace named mark a
+"az         jump to named mark a
+<space>Z    append an unnamed mark
+<space>z    open the mark-only picker
 ```
+
+The leading `"` is Kakoune's literal register prefix. The Vim-style `m` and
+`'` mark aliases are intentionally not installed. The default and named
+bindings preserve Kakoune's register grammar; the Space bindings only add the
+interactive and unnamed workflows.
 
 The mark picker groups entries by buffer and labels named addresses alongside
 unnamed `·` entries, source line, and selection count. `register-picker` opens

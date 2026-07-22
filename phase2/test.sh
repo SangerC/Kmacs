@@ -371,9 +371,9 @@ assert_eq "typed register lanes keep copy text and a named mark at one address" 
         '(begin
            (set-register "a" (list "COPY"))
            (set-raw-selections (list (list 2 4) (list 6 5)))
-           (handle-key "m") (handle-key "a")
+           (handle-key "\"") (handle-key "a") (handle-key "Z")
            (set-selections (list (list 0 0))) (insert-text "XX")
-           (handle-key (string (integer->char 39))) (handle-key "a")
+           (handle-key "\"") (handle-key "a") (handle-key "z")
            (list (core-buffer-text) (selections) (register "a") (mode)))')"
 
 assert_eq "global named marks jump across buffers and restore selection sets" \
@@ -382,17 +382,33 @@ assert_eq "global named marks jump across buffers and restore selection sets" \
         '(begin
            (core-buffer-create "other" "beta")
            (set-selections (list (list 1 3)))
-           (handle-key "m") (handle-key "a")
+           (handle-key "\"") (handle-key "a") (handle-key "Z")
            (switch-buffer "other")
-           (handle-key (string (integer->char 39))) (handle-key "a")
+           (handle-key "\"") (handle-key "a") (handle-key "z")
            (list (core-buffer-name) (selections) (jget (mark "a") "id")))')"
+
+assert_eq "default mark uses Kakoune Z and z without replacing its copy lane" \
+    '("XXabcdef" ((4 6)) ("COPY") "^")' \
+    "$(run abcdef \
+        '(begin
+           (set-register "^" (list "COPY"))
+           (set-selections (list (list 2 4))) (handle-key "Z")
+           (set-selections (list (list 0 0))) (insert-text "XX")
+           (handle-key "z")
+           (list (core-buffer-text) (selections) (register "^")
+                 (jget (mark "^") "id")))')"
+
+assert_eq "marks do not install Vim-style normal-mode aliases" '(#f #f)' \
+    "$(run '' \
+        '(list (key-binding "normal" "m")
+               (key-binding "normal" (string (integer->char 39))))')"
 
 assert_eq "mark endpoints inside replaced text collapse to the replacement start" \
     '("aQf" ((1 1)))' \
     "$(run abcdef \
         '(begin
            (set-selections (list (list 3 3)))
-           (handle-key "m") (handle-key "b")
+           (handle-key "\"") (handle-key "b") (handle-key "Z")
            (set-selections (list (list 1 5))) (replace-selections "Q")
            (jump-mark "b")
            (list (core-buffer-text) (selections)))')"
@@ -411,12 +427,12 @@ assert_eq "unnamed marks appear in the mark-filtered buffer-grouped picker" \
     '(3 #t #t #t 4 "picker")' \
     "$(run alpha \
         '(begin
-           (handle-key "m") (handle-key "\r")
+           (handle-key " ") (handle-key "Z")
            (core-buffer-create "other" "beta") (switch-buffer "other")
-           (handle-key "m") (handle-key "\r")
-           (handle-key "m") (handle-key "c")
+           (handle-key " ") (handle-key "Z")
+           (handle-key "\"") (handle-key "c") (handle-key "Z")
            (set-register "x" (list "copied"))
-           (open-mark-picker)
+           (handle-key " ") (handle-key "z")
            (let ((labels (picker-items)))
              (let ((mark-count (length labels))
                    (first-buffer? (if (string-position "[mark] *scratch*:1" (car labels)) #t #f))
