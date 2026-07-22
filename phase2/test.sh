@@ -836,6 +836,17 @@ assert_eq "render windows never split a UTF-8 codepoint" \
              (list (jget model "textStart") (jget model "text")
                    (map vector->list (vector->list (jget model "selections"))))))')"
 
+assert_eq "render windows preserve multibyte UTF-8 inside JSON" \
+    '(6 #t 8 ((4 4)))' \
+    "$(run 'αβγ😀delta' \
+        '(begin
+           (set-selections (list (list 10 10)))
+           (let ((model (json-parse (render-view-window 4))))
+             (list (jget model "textStart")
+                   (string=? (jget model "text") "😀delt")
+                   (core-byte-length (jget model "text"))
+                   (map vector->list (vector->list (jget model "selections"))))))')"
+
 assert_eq "render windows execute syntax queries only inside the byte window" \
     '(28 #t)' \
     "$(run x \
@@ -1053,6 +1064,8 @@ assert_eq "json decodes a unicode escape to UTF-8 bytes" '2' \
     "$(run x '(string-length (json-parse "\"\\u00e9\""))')"
 assert_eq "json combines a surrogate pair into one codepoint" '4' \
     "$(run x '(string-length (json-parse "\"\\uD83D\\uDE00\""))')"
+assert_eq "json round-trips raw multibyte UTF-8 without re-encoding bytes" '#t' \
+    "$(run x '(string=? "é😀" (json-parse (json-serialize "é😀")))')"
 assert_eq "json round-trips objects, arrays, literals, and escapes" \
     '"{\"a\":1,\"b\":[true,false,null],\"s\":\"x\\ny\"}"' \
     "$(run x '(json-serialize (json-parse "{\"a\":1,\"b\":[true,false,null],\"s\":\"x\\ny\"}"))')"

@@ -76,14 +76,29 @@
                   (cdr remaining))))))
 
 (define (json-escape string-value)
-  (apply string-append
-         (map (lambda (character)
-                (cond ((char=? character #\") "\\\"")
-                      ((char=? character #\\) "\\\\")
-                      ((char=? character #\newline) "\\n")
-                      ((char=? character #\tab) "\\t")
-                      (else (string character))))
-              (string->list string-value))))
+  (let ((digits "0123456789abcdef") (limit (string-length string-value)))
+    (let loop ((at 0) (pieces '()))
+      (if (= at limit) (apply string-append (reverse pieces))
+          (let* ((character (string-ref string-value at))
+                 (code (char->integer character))
+                 (escaped
+                   (cond ((= code 34) "\\\"")
+                         ((= code 92) "\\\\")
+                         ((= code 8) "\\b")
+                         ((= code 12) "\\f")
+                         ((= code 10) "\\n")
+                         ((= code 13) "\\r")
+                         ((= code 9) "\\t")
+                         ((< code 32)
+                          (string-append
+                            "\\u00"
+                            (string (string-ref digits (quotient code 16))
+                                    (string-ref digits (modulo code 16)))))
+                         ;; s7 strings are byte strings. Preserve non-ASCII
+                         ;; bytes instead of re-encoding each byte as a
+                         ;; Unicode character via (string character).
+                         (else (substring string-value at (+ at 1))))))
+            (loop (+ at 1) (cons escaped pieces)))))))
 
 (define (tool-name name)
   (list->string

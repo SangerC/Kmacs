@@ -146,27 +146,8 @@
       (if (= pos n) result (error 'json-parse "trailing data after value")))))
 
 ;; ---- writer ---------------------------------------------------------------
-(define (json--hex2 code)
-  (let ((digits "0123456789abcdef"))
-    (string (string-ref digits (quotient code 16))
-            (string-ref digits (modulo code 16)))))
-
-(define (json--escape-char c)
-  (let ((code (char->integer c)))
-    (cond ((char=? c #\") "\\\"")
-          ((char=? c #\\) "\\\\")
-          ((= code 8) "\\b")
-          ((= code 12) "\\f")
-          ((= code 10) "\\n")
-          ((= code 13) "\\r")
-          ((= code 9) "\\t")
-          ((< code 32) (string-append "\\u00" (json--hex2 code)))
-          (else (string c)))))
-
 (define (json--quote text)
-  (string-append "\""
-    (apply string-append (map json--escape-char (string->list text)))
-    "\""))
+  (string-append "\"" (json-escape text) "\""))
 
 (define (json-serialize value)
   (cond ((eq? value 'null) "null")

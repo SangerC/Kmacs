@@ -757,6 +757,12 @@ from the emitted damage. It also proves a readonly proposal produces a pushed
 same-version frame, is present in the render model, and paints as ghost text
 while the underlying model text remains byte-identical.
 
+Window serialization preserves non-ASCII source bytes verbatim while escaping
+JSON syntax and control bytes. The regression suite keeps an emoji inside a
+clipped window, parses the emitted JSON, and verifies both byte identity and
+locally rebased selection coordinates; the generic JSON codec separately
+round-trips raw multibyte UTF-8.
+
 ## Bootstrap
 
 The initial executable is deliberately a batch harness, not a pretend editor.
