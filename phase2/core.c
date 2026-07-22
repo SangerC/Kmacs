@@ -99,6 +99,7 @@ typedef struct {
     size_t syntax_incremental_source_rebuilds[2];
     size_t syntax_incremental_point_passes[2];
     size_t syntax_query_executions[2];
+    size_t syntax_query_captures[2];
     TSRange *syntax_changed_ranges[2];
     uint32_t syntax_changed_range_counts[2];
     s7_int syntax_changed_from_versions[2];
@@ -2580,6 +2581,7 @@ static s7_pointer ts_query_active(s7_scheme *sc, const char *procedure,
     active_buffer->syntax_query_executions[ts_grammar_index(s7_string(name))]++;
     s7_pointer result = s7_nil(sc);
     TSQueryMatch match;
+    size_t captures_returned = 0;
     while (ts_query_cursor_next_match(cursor, &match)) {
         for (uint16_t i = 0; i < match.capture_count; ++i) {
             TSQueryCapture capture = match.captures[i];
@@ -2594,8 +2596,11 @@ static s7_pointer ts_query_active(s7_scheme *sc, const char *procedure,
                         s7_make_integer(sc, ts_node_start_byte(capture.node)),
                         s7_make_integer(sc, ts_node_end_byte(capture.node))),
                 result);
+            captures_returned++;
         }
     }
+    active_buffer->syntax_query_captures[ts_grammar_index(s7_string(name))] +=
+        captures_returned;
     result = s7_reverse(sc, result);
     ts_query_cursor_delete(cursor);
     return result;
@@ -2711,7 +2716,7 @@ static s7_pointer core_ts_status(s7_scheme *sc, s7_pointer args)
     int index = ts_grammar_index(s7_string(name));
     if (index < 0)
         return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
-    return s7_list(sc, 7,
+    return s7_list(sc, 8,
                    s7_make_integer(sc, active_buffer->syntax_versions[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_full_parses[index]),
                    s7_make_integer(sc, (s7_int)active_buffer->syntax_incremental_parses[index]),
@@ -2720,7 +2725,8 @@ static s7_pointer core_ts_status(s7_scheme *sc, s7_pointer args)
                      (s7_int)active_buffer->syntax_incremental_source_rebuilds[index]),
                    s7_make_integer(sc,
                      (s7_int)active_buffer->syntax_incremental_point_passes[index]),
-                   s7_make_integer(sc, (s7_int)active_buffer->syntax_query_executions[index]));
+                   s7_make_integer(sc, (s7_int)active_buffer->syntax_query_executions[index]),
+                   s7_make_integer(sc, (s7_int)active_buffer->syntax_query_captures[index]));
 }
 
 static s7_pointer core_ts_changed_ranges(s7_scheme *sc, s7_pointer args)
@@ -3119,7 +3125,7 @@ static void define_primitives(s7_scheme *sc)
     s7_define_function(sc, "core-ts-children", core_ts_children, 3, 0, false,
                        "Return named children of the node spanning a byte range.");
     s7_define_function(sc, "core-ts-status", core_ts_status, 1, 0, false,
-                       "Return cached version/full parses/incremental parses/edits.");
+                       "Return parse, incremental replay, and query work counters.");
     s7_define_function(sc, "core-ts-changed-ranges", core_ts_changed_ranges, 1, 0, false,
                        "Return version-stamped ranges changed by the last syntax reparse.");
     s7_define_function(sc, "core-spawn-job", core_spawn_job, 1, 0, false,

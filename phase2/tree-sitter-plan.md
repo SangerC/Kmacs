@@ -1,6 +1,6 @@
 # Phase 2 tree-sitter migration
 
-Status: **checkpoints 1–12 implemented.** Phase 2 links the repository's vendored
+Status: **checkpoints 1–13 implemented.** Phase 2 links the repository's vendored
 tree-sitter v0.25.9 runtime plus C and Scheme grammars as an in-process pure-C
 library service. `ts-languages` and `ts-parse` prove grammar discovery and
 current-buffer parsing through signed read authority. `ts-query` compiles
@@ -93,6 +93,12 @@ The thin-core boundary follows DESIGN §7.1/§8.2:
     history stamp mismatch retains the full-query fallback. Tests prove a
     harmless coordinate shift performs no query traversal, while an edit inside
     a capture executes a bounded query and remains equal to a fresh full query.
+13. **Bounded-work accounting (done):** `ts-status` now reports cumulative
+    captures returned as well as query executions. This measures the Scheme-side
+    result volume that bounded refresh avoids, without claiming visibility into
+    tree-sitter's internal cursor traversal. A ten-declaration regression edits
+    one primitive type and proves the refresh returns one capture, preserves the
+    other cached spans, and remains equal to a fresh full query.
 
 Phase 2 currently references the single vendored source under
 `kakoune/src/tree-sitter`; this avoids duplicating third-party code during the

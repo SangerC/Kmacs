@@ -379,7 +379,7 @@
   '(end integer "Exclusive current-buffer byte offset."))
 (define-signature "ts-node-at" "Return (node-type start-byte end-byte) for the innermost named node at an offset." 'any #f 'read
   '(language string "Registered grammar name.") '(offset integer "Byte offset."))
-(define-signature "ts-status" "Return (cached-version full-parses incremental-parses replayed-edits source-rebuilds point-passes query-executions)." 'list #f 'read
+(define-signature "ts-status" "Return (cached-version full-parses incremental-parses replayed-edits source-rebuilds point-passes query-executions query-captures)." 'list #f 'read
   '(language string "Registered grammar name."))
 (define-signature "ts-changed-ranges"
   "Return (from-version to-version ranges) for the last parse transition; each range is (start-byte end-byte start-row start-column end-row end-column)." 'list #f 'read

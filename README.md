@@ -121,7 +121,9 @@ changed ranges, including byte and row/column endpoints, for downstream
 incremental consumers.
 The query service can execute inside validated byte windows, and the highlight
 cache now forward-maps intact spans while re-querying only merged text and
-syntax damage. Cache/history discontinuities retain a full-query fallback.
+syntax damage. Query accounting proves a one-token edit in a many-capture
+buffer returns only the damaged capture. Cache/history discontinuities retain
+a full-query fallback.
 Scheme-configured tree-sitter highlight queries now produce neutral byte/face
 spans in the render model, backed by compiled-query reuse; the terminal viewer
 paints them with selection precedence and row-damage compatibility. Stable

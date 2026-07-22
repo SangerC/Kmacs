@@ -477,6 +477,8 @@ cleans its routing state.
 selections, incremental tree handles, and neutral highlight spans. The cache
 forward-maps intact spans across edits and uses bounded queries to refresh
 merged raw and syntactic damage, falling back to a full query on discontinuity.
+Native status counters expose both query calls and returned-capture volume, so
+tests verify that a one-token edit does not rebuild an entire highlight list.
 
 ### Atomic multi-buffer changesets
 
