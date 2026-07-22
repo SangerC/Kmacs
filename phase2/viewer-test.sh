@@ -50,16 +50,16 @@ import sys
 
 editor = json.load(open(sys.argv[1]))
 observer = json.load(open(sys.argv[2]))
-assert editor["text"] == "Hi"
-assert editor["mode"] == "normal"
-assert editor["version"] == 2
-assert editor["selections"] == [[2, 2]]
-assert editor["client"] == "viewer"
-assert editor["profile"] == "editor"
-assert observer["text"] == "Hi"
-assert observer["version"] == 2
-assert observer["client"] == "observer"
-assert observer["profile"] == "readonly"
+assert editor["text"] == "Hi", editor
+assert editor["mode"] == "normal", editor
+assert editor["version"] == 2, editor
+assert editor["selections"] == [[2, 2]], editor
+assert editor["client"] == "viewer", editor
+assert editor["profile"] == "editor", editor
+assert observer["text"] == "Hi", observer
+assert observer["version"] == 2, observer
+assert observer["client"] == "observer", observer
+assert observer["profile"] == "readonly", observer
 PY
 
 ./kmacs-view.py --client watcher --watch-once "$socket_path" \

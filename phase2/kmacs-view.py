@@ -64,6 +64,11 @@ def state(session):
     return json.loads(ast.literal_eval(session.evaluate("(render-view-window 32768)")))
 
 
+def content_state(model):
+    """Return fields relevant to a watched buffer/view, excluding roster churn."""
+    return {key: value for key, value in model.items() if key != "activity"}
+
+
 def send_key(session, key):
     session.evaluate(f"(handle-key {scheme_string(key)})")
 
@@ -210,12 +215,16 @@ def main():
     try:
         if arguments.watch_once:
             session.watch_versions()
+            model = state(session)
             print("READY", flush=True)
             while True:
                 response, _version = session.read_frame()
                 if response == "EVENT":
-                    print(json.dumps(state(session), ensure_ascii=False))
-                    break
+                    next_model = state(session)
+                    if content_state(next_model) != content_state(model):
+                        print(json.dumps(next_model, ensure_ascii=False))
+                        break
+                    model = next_model
         elif arguments.keys_json is not None:
             for key in json.loads(arguments.keys_json):
                 send_key(session, key)

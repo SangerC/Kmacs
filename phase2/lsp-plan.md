@@ -1,25 +1,20 @@
 # Phase 2 LSP migration — scoping notes
 
-Status: **v1 implemented.** Steps 1–8 below now provide transport, JSON,
-framing, coordinate conversion, lifecycle and incremental sync, diagnostics,
-definition/hover/references, references picker presentation, and viewer-painted
-diagnostics. Multi-root workspace-symbol search and picker jumps are present;
-hover posts through the normal message stream, diagnostics can be opened as
-navigable picker entries, inlay hints render as version-mapped virtual text,
-and server requests cover configuration, workspace
-folders, dynamic registration/progress acknowledgement, and atomic applyEdit.
-This document
-records the deliberately
-deferred v2 work from
-Phase 1's LSP client (`kakoune/scm/lsp.scm`, ~860 lines).
+Status: **migration complete through step 28.** The implementation provides
+transport, JSON, framing, coordinate conversion, lifecycle and incremental
+sync, diagnostics, navigation, hover, completion, multi-root symbols, rename,
+code actions, inlay hints, document symbols, and document/range formatting with
+live formatting policy. Server requests cover configuration, workspace
+folders, dynamic registration/progress acknowledgement, refresh, and atomic
+`applyEdit`. This document records the completed migration from Phase 1's LSP
+client (`kakoune/scm/lsp.scm`, ~860 lines).
 Read `README.md` first for the architecture and the migration rule ("extend the
 native boundary only when a measured constraint demands it").
 
-The headline: the client is almost entirely protocol *policy* and ports as
-Scheme. The one real native gap is a **bidirectional subprocess transport** —
-today's jobs are stdout-only with stderr merged and no stdin, which cannot carry
-LSP. A second, larger gap is *presentation* (Phase 1 rode Kakoune's highlighters
-and completion menu; Phase 2 has neither yet).
+The result validates the original boundary: the client is almost entirely
+protocol *policy* in Scheme. The native addition is protocol-neutral
+bidirectional subprocess transport; presentation is a neutral Scheme render
+model consumed by the terminal viewer.
 
 ## What Phase 1 depended on, and where it lands in Phase 2
 
@@ -123,8 +118,9 @@ These are new `scm/` modules, built over the raw transport. None needs core work
    `lsp-on-message`. Definition, references, hover, captured-client jumps, and
    references picker presentation, and workspace-symbol search/presentation are
    implemented. Multiple instances of one filetype route buffer-local requests
-   by longest matching root and fan out workspace symbols (§6.4). Deferred to
-   Deferred to later work: completion and rename/code actions.
+   by longest matching root and fan out workspace symbols (§6.4). Completion,
+   rename, code actions, hints, symbols, and formatting are implemented in the
+   later steps below.
 
 5. **Presentation** (in `scm/lsp.scm` + `view.scm`): see next section.
 

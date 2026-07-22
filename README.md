@@ -17,9 +17,10 @@ architectural commitments behind all of this are in **[DESIGN.md](DESIGN.md)**
 extension language is **s7 Scheme**, chosen over Janet by a working-code
 bake-off ([phase0/](phase0/)).
 
-## Status: phase 2 is underway; phase 1 is complete
+## Status: all three roadmap phases are complete
 
-[phase2/](phase2/) is now the active from-scratch thin core. Its first Scheme
+[phase2/](phase2/) is the completed from-scratch thin-core architecture and the
+active Kmacs implementation. Its Scheme
 editor image owns commands, late-bound keymaps, modes, hooks, options,
 registers, Unicode-safe selection movement, and composable editing operators
 over a small native versioned transaction substrate. A Unix-socket session now
@@ -73,7 +74,7 @@ creation kept trusted-only and callback failures contained. A Scheme
 process-authored transactions wake viewers and feed the same change history.
 The local Unix socket is owner-only and rejects peers whose OS user ID differs
 from the server before applying the configured client-identity capability map.
-The first Phase 2 LSP slice is live over a bidirectional subprocess: Scheme owns
+The Phase 2 LSP client is live over a bidirectional subprocess: Scheme owns
 Content-Length framing, JSON, position encoding, handshake and incremental sync,
 diagnostics, definition, references, hover, and references picker presentation;
 workspace symbols use the same client-owned picker jump path, and the viewer
@@ -127,7 +128,7 @@ changesets, commands use `workspace/executeCommand`, and pushed
 Server-initiated configuration, workspace-folder, dynamic-registration, and
 progress requests are answered as Scheme policy; unknown methods receive an
 honest JSON-RPC Method-not-found error.
-The second large subsystem migration has started too: Phase 2 links the
+The second large subsystem migration is complete too: Phase 2 links the
 vendored tree-sitter runtime with C and Scheme grammars and exposes signed
 grammar discovery, current-snapshot parsing, and query capture byte ranges as
 the base for structural selection and highlighting. Query-driven
@@ -306,8 +307,8 @@ published session registry; host-window activation remains injectable policy.
 ## Build & test
 
 ```sh
-make            # builds kak with s7 + tree-sitter embedded
-make test       # upstream suite (533) + phase1 e2e + bridge e2e
+make            # builds the Phase 1 reference and Phase 2 thin core
+make test       # upstream (533) + Phase 1 + bridge + Phase 2 suites
 ```
 
 Requires a C++20 compiler; tree-sitter and s7 are vendored (no external

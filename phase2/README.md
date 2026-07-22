@@ -3,7 +3,9 @@
 Phase 2 is the from-scratch editor. It keeps the architecture proved by the
 Kakoune fork while removing Kakoune as the host: a small native substrate owns
 only the state and mechanisms that must be safe and fast; editor policy lives
-in the extension language.
+in the extension language. The Phase 2 architecture is complete; subsequent
+work extends and hardens this implementation without widening the core by
+default.
 
 The Phase 1 tree remains the executable specification. Phase 2 does not need
 feature parity before it can grow, but every migrated behavior needs a test
@@ -53,7 +55,7 @@ it there.
    watching reloads clean files and protects dirty buffers; an opt-in Scheme
    diff3 policy merges external changes into dirty buffers and marks
    overlapping edits in place.
-7. **Migration (under way):** move Phase 1's stock Scheme extensions across,
+7. **Migration (done, first production-shaped form):** move Phase 1's stock Scheme extensions across,
    extending the native boundary only when a measured constraint demands it.
    The workspace model (identity, ordered roots, opaque metadata,
    boundary-correct `root-of`) and its resolution provider chain (a
@@ -85,12 +87,12 @@ it there.
    The workspace switcher policy is also across: injected discovery and host
    window providers compose through the ordinary client-local picker, and the
    native cross-session registry supplies secure default discovery.
-   The first LSP migration slice is now complete: protocol-neutral
+   The LSP migration is complete through formatting policy: protocol-neutral
    bidirectional subprocess transport supports Scheme-owned framing, JSON,
    coordinates, lifecycle, incremental sync, diagnostics, navigation, hover, and
-   references and workspace-symbol picker presentation.
-   [`lsp-plan.md`](lsp-plan.md) records the v2 work deliberately deferred behind
-   larger editor mechanisms.
+   references and workspace-symbol picker presentation, completion, rename,
+   code actions, inlay hints, document symbols, and document/range formatting.
+   [`lsp-plan.md`](lsp-plan.md) records the completed 28-step implementation.
 
 ## Scheme editor image
 

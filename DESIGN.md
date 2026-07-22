@@ -106,6 +106,10 @@ Prior art to study for the from-scratch phase:
 | **1** | Fork Kakoune; move the interpreter in-process with the API learned in phase 0 | The real Kmacs. Close the sync-read and define-commands gaps; ship the four-point checklist. |
 | **2** | From-scratch thin core, editor rewritten in the extension language | The v2 fantasy, attempted only once the API is proven. |
 
+All three roadmap phases are complete. Phase 2 is the active implementation;
+future work is incremental product hardening and extension growth rather than
+another planned architecture phase.
+
 Phase 0 is deliberately unglamorous and deliberately first: a Scheme/Lua
 process that registers hooks, receives events, and drives the editor via
 `kak -p`/RPC. A toy Magit clone is plausibly buildable this way (scratch
