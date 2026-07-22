@@ -295,6 +295,12 @@ from `core-buffer-codepoints`. Jump/diagnostic display columns can stay byte-bas
     label parts normalize in Scheme, and anchors forward-map through unsynced
     edits. Render-model and terminal tests prove the hint is visible while the
     underlying text remains byte-identical.
+18. ~~Inlay hint sync lifecycle~~ **DONE (first form).** The first explicit hint
+    request opts its URI into refresh. After a later successful `lsp-sync`, the
+    client sends `didChange` and then a new hint request through the same ordered
+    pipe. The fake server labels results with its document version; the test
+    observes old hints forward-map while unsynced, then become version-2 hints
+    at the newly synchronized protocol position.
 
 ## Testing strategy
 

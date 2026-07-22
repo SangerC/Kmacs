@@ -389,7 +389,9 @@ severity-labeled jump actions without inventing another menu implementation.
 `lsp-inlay-hints` requests whole-document hints, normalizes string or label-part
 arrays, and retains their source version/text. The same change-stream mapping
 keeps hint anchors attached through later edits; `render-view` exports neutral
-virtual text and the terminal paints it dimly without mutating model text.
+virtual text and the terminal paints it dimly without mutating model text. An
+initial request subscribes that URI: later successful `lsp-sync` calls enqueue a
+fresh hint request after `didChange` on the same ordered process pipe.
 
 The generic completion menu is now independent of LSP. Producers submit
 `(label replacement)` candidates, a byte range, and a filter query. Scheme

@@ -323,6 +323,11 @@
                  (lsp-put! id "synced-text"
                            (put-entry uri (core-buffer-text)
                                       (or (lsp-get id "synced-text") '())))
+                 ;; An explicit first hint request opts this URI into refresh.
+                 ;; didChange and the follow-up request share the ordered
+                 ;; process pipe, so the server computes against this version.
+                 (when (get-entry uri (or (lsp-get id "hints") '()))
+                   (lsp-inlay-hints ft))
                  #t))))))
 
 ;; --- cursor position + location parsing -------------------------------------

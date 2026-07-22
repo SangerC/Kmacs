@@ -135,9 +135,11 @@ def main():
                       else "server-request-failed:" + ",".join(
                           key for key, value in client_requests.items() if not value))}})
         elif method == "textDocument/inlayHint":
+            uri = message["params"]["textDocument"]["uri"]
             send({"jsonrpc": "2.0", "id": message["id"], "result": [
                 {"position": {"line": 0, "character": 1},
-                 "label": [{"value": ": "}, {"value": "text"}],
+                 "label": [{"value": ": "},
+                           {"value": "text@" + str(versions[uri])}],
                  "kind": 2}]})
         elif method == "textDocument/completion":
             time.sleep(0.03)  # leave a deterministic window for stale-reply tests
