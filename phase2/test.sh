@@ -365,6 +365,67 @@ assert_eq "stock yank delete and paste use Scheme registers" \
                 (handle-key "p")
                 (list (core-buffer-text) (register "\"") (selections)))')"
 
+assert_eq "typed register lanes keep copy text and a named mark at one address" \
+    '("XXabcdef" ((4 6) (8 7)) ("COPY") "normal")' \
+    "$(run abcdef \
+        '(begin
+           (set-register "a" (list "COPY"))
+           (set-raw-selections (list (list 2 4) (list 6 5)))
+           (handle-key "m") (handle-key "a")
+           (set-selections (list (list 0 0))) (insert-text "XX")
+           (handle-key (string (integer->char 39))) (handle-key "a")
+           (list (core-buffer-text) (selections) (register "a") (mode)))')"
+
+assert_eq "global named marks jump across buffers and restore selection sets" \
+    '("*scratch*" ((1 3)) "a")' \
+    "$(run alpha \
+        '(begin
+           (core-buffer-create "other" "beta")
+           (set-selections (list (list 1 3)))
+           (handle-key "m") (handle-key "a")
+           (switch-buffer "other")
+           (handle-key (string (integer->char 39))) (handle-key "a")
+           (list (core-buffer-name) (selections) (jget (mark "a") "id")))')"
+
+assert_eq "mark endpoints inside replaced text collapse to the replacement start" \
+    '("aQf" ((1 1)))' \
+    "$(run abcdef \
+        '(begin
+           (set-selections (list (list 3 3)))
+           (handle-key "m") (handle-key "b")
+           (set-selections (list (list 1 5))) (replace-selections "Q")
+           (jump-mark "b")
+           (list (core-buffer-text) (selections)))')"
+
+assert_eq "choosing an unnamed mark from the picker jumps to its buffer" \
+    '("*scratch*" ((2 2)) "normal")' \
+    "$(run alpha \
+        '(begin
+           (set-selections (list (list 2 2)))
+           (set-unnamed-mark)
+           (core-buffer-create "other" "beta") (switch-buffer "other")
+           (open-mark-picker) (picker-choose)
+           (list (core-buffer-name) (selections) (mode)))')"
+
+assert_eq "unnamed marks appear in the mark-filtered buffer-grouped picker" \
+    '(3 #t #t #t 4 "picker")' \
+    "$(run alpha \
+        '(begin
+           (handle-key "m") (handle-key "\r")
+           (core-buffer-create "other" "beta") (switch-buffer "other")
+           (handle-key "m") (handle-key "\r")
+           (handle-key "m") (handle-key "c")
+           (set-register "x" (list "copied"))
+           (open-mark-picker)
+           (let ((labels (picker-items)))
+             (let ((mark-count (length labels))
+                   (first-buffer? (if (string-position "[mark] *scratch*:1" (car labels)) #t #f))
+                   (second-buffer? (if (string-position "[mark] other:1" (cadr labels)) #t #f))
+                   (marks-only? (all? (lambda (label) (not (string-position "[copy]" label))) labels)))
+               (close-picker) (open-register-picker "all")
+               (list mark-count first-buffer? second-buffer? marks-only?
+                     (length (picker-items)) (mode)))))')"
+
 assert_eq "hook failures are contained and later hooks still run" \
     '(8 ("first:tab-width" "last:8") ("hook error: option-set"))' \
     "$(run '' \

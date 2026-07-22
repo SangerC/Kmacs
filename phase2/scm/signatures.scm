@@ -210,6 +210,20 @@
   '(shared-name string "Shared register name.") '(register-name string "Session register name."))
 (define-signature "shared-register-pull" "Copy a shared register into this session." 'list-of-string #f 'edit
   '(shared-name string "Shared register name.") '(register-name string "Session register name."))
+(define-signature "register-typed-entries"
+  "List addressed register lanes as (address type value), optionally filtered by type." 'list #f 'read
+  '(type string "Lane type such as mark or copy; omit only in direct Scheme calls."))
+(define-signature "mark" "Return a named or internal unnamed mark record, or false." 'any #f 'read
+  '(address string "Alphabetic address or internal unnamed mark id."))
+(define-signature "mark-entries" "Return all global marks as typed register entries." 'list #f 'read)
+(define-signature "set-mark" "Save the current oriented selection set at a named mark address." 'any #f 'edit
+  '(address string "Single alphabetic global mark address."))
+(define-signature "set-unnamed-mark" "Append the current selection set to the unnamed global mark list." 'any #f 'edit)
+(define-signature "jump-mark" "Jump to a global mark and restore its forward-mapped selections." 'any #f 'edit
+  '(address string "Named address or internal unnamed mark id."))
+(define-signature "open-mark-picker" "Open the current client's buffer-grouped global mark picker." 'integer #f 'edit)
+(define-signature "open-register-picker" "Open typed register entries filtered by all, mark, or copy." 'integer #f 'edit
+  '(type string "all, mark, or copy."))
 (define-signature "clients" "Return identities currently attached to the session." 'list-of-string #f 'read)
 (define-signature "author-stats" "Return per-buffer (author edit-count latest-version) activity." 'list #f 'read)
 (define-signature "client-activity" "Return live clients joined with profile and current-buffer activity." 'list #f 'read)

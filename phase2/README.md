@@ -107,7 +107,7 @@ relocatable bootstrap for modules in `scm/`:
 - `lsp-position.scm` translates LSP `(line, character)` positions and flat byte
   offsets under utf-8 or utf-16, as pure functions over any text;
 - `editor.scm` owns the live command registry, late-bound dispatch, hooks,
-  validated options, multi-value registers, modes, and keymaps;
+  validated options, typed register lanes, modes, and keymaps;
 - `editing.scm` owns selections, multicursor transforms, yank/delete/paste,
   insertion, and the Scheme-facing undo/redo policy;
 - `shared-registers.scm` owns JSON multi-value policy and push/pull commands
@@ -139,6 +139,8 @@ relocatable bootstrap for modules in `scm/`:
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;
 - `proposals.scm` owns proposal branch lifecycle and acceptance policy;
+- `marks.scm` owns global named and unnamed selection marks, transaction-based
+  anchor mapping, and typed register/mark picker policy;
 - `capabilities.scm` builds injected worlds for server-bound profiles;
 - `signatures.scm` is the single registry for contracts, docs, and tool schemas.
 
@@ -617,6 +619,40 @@ Tests inject deterministic providers to verify labels, picker-key selection,
 and malformed entries, then exercise the default provider in a live session.
 They prove metadata round-trips, readonly discovery, trusted-only publication,
 dead-advertisement cleanup, and preservation when a socket node still exists.
+
+### Global marks and typed registers
+
+The session register bank has one address space with typed lanes. Existing
+`register`/`set-register` calls read and write the `copy` lane, so editing and
+cross-session register behavior stays compatible. A named address may also
+hold a `mark` lane without either value overwriting the other.
+
+Marks are global across every buffer in the workspace server and retain the
+complete oriented selection set. Each record carries its buffer, backing path,
+version, creation line, and author. Restoring a live-buffer mark replays exact
+transaction deltas: insertions before it move it forward, endpoints inside
+replaced text collapse to the replacement start, and selection direction is
+preserved. A mark can switch to another open buffer; a file-backed target can
+be reopened by path. Marks are currently live-workspace state and are not yet
+persisted across server restarts.
+
+Normal-mode keys are deliberately compact:
+
+```text
+ma          set or replace named mark a
+'a          jump to named mark a
+m<enter>    append an unnamed mark
+M           open the mark-only picker
+'<enter>    open the mark-only picker
+```
+
+The mark picker groups entries by buffer and labels named addresses alongside
+unnamed `·` entries, source line, and selection count. `register-picker` opens
+the unified view; its `all`, `mark`, and `copy` filters operate over the same
+typed bank. Choosing a mark restores it, while choosing a copy entry pastes
+that lane through the ordinary editing transaction path. Tests prove a copy
+and mark coexist at address `a`, cross-buffer jumps, edit-forward mapping,
+unnamed picker actions, and type filtering.
 
 ### Cross-session shared registers
 

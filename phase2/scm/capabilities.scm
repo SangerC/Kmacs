@@ -73,7 +73,7 @@
     clients client-profile author-stats client-activity
     selections selection-ranges selected-texts
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
-    mode option register messages command-names command-documentation
+    mode option register register-typed-entries mark mark-entries messages command-names command-documentation
     shared-register-get
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
     workspace-sessions
@@ -127,7 +127,8 @@
     ts-register-filetype ts-register-extension set-buffer-filetype infer-buffer-filetype
     buffer-filetype ts-current-language
     syntax-select syntax-expand syntax-children syntax-node-at
-    mode set-mode option set-option register set-register messages
+    mode set-mode option set-option register set-register register-typed-entries
+    mark mark-entries set-mark set-unnamed-mark jump-mark open-mark-picker open-register-picker messages
     shared-register-set shared-register-get shared-register-push shared-register-pull
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook
