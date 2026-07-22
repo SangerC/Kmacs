@@ -175,7 +175,10 @@ Investigation structure is likewise layered above the core: a Scheme-owned
 typed relation graph renders nested source locations in `*investigation*`,
 with mutable sidecar note buffers attached to any node. `Space i` opens that
 view, while the `Space b` ibuffer extension can visit, annotate, or add live
-buffers to it without introducing native buffer hierarchy.
+buffers to it without introducing native buffer hierarchy. Ibuffer defaults to
+a derived workspace → Git repository tree with separate External and Internal
+sections; flat and explicit graph-backed custom group projections use the same
+renderer without storing derived groups in the graph.
 [kakoune/](kakoune/)
 remains the completed Phase 1
 reference implementation, with s7 Scheme compiled into the editor

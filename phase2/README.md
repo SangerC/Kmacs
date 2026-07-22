@@ -698,19 +698,34 @@ investigation: j/k move, enter visits, n annotates, g refreshes, q returns
 
 `ibuffer.scm` renders live buffer name, modified state, and backing path in
 `*ibuffer*`. It consumes the existing buffer APIs rather than creating a
-second registry:
+second registry. Grouping providers return one neutral tree shape shared by
+derived and graph-backed views. The default projection is recomputed as
+workspace → nearest Git repository, with workspace files outside a repository,
+external paths, and internal/pathless buffers in explicit sections. These
+derived nodes never enter the investigation graph.
+
+The `custom` provider renders explicit `buffer-group` nodes and their
+`contains` relations from the graph. A buffer may therefore belong to several
+custom groups without acquiring multiple owners. `ibuffer-custom-group-create`
+and `ibuffer-custom-group-add` are the initial extension API; providers can be
+added with `register-ibuffer-group-provider`.
 
 ```text
 <space>b    open ibuffer
 
-ibuffer: j/k move, enter visits, n annotates, a adds to the active
-         investigation, g refreshes, q returns
+ibuffer: j/k move, enter visits or collapses a group, n annotates,
+         a adds to the active investigation, r refreshes, q returns
+
+grouping: g w selects workspace/repository (default)
+          g a selects the flat projection
+          g c selects custom graph groups
 ```
 
 The graph-building procedures are generic so later LSP reference,
 call-hierarchy, diagnostic, diff, and review extensions can add nested nodes
 without changing the editor core. Tests cover nested rendering, source
-selection restoration, mutable note reuse, and ibuffer composition.
+selection restoration, mutable note reuse, derived repository/external/internal
+classification, custom graph groups, collapse behavior, and ibuffer composition.
 
 ### Cross-session shared registers
 

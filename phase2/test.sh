@@ -511,9 +511,7 @@ assert_eq "ibuffer visits buffers and composes with investigation sidecars" \
         '(begin
            (core-buffer-create "notes" "note")
            (let ((count (ibuffer-open)))
-             (let loop ((index 0) (rows (get-entry (ibuffer-owner) *ibuffer-rows*)))
-               (unless (string=? "notes" (caar rows))
-                 (ibuffer-move 1) (loop (+ index 1) (cdr rows))))
+             (ibuffer-select-buffer "notes")
              (let ((listed? (if (member "notes" (map car (get-entry (ibuffer-owner) *ibuffer-rows*))) #t #f)))
                (ibuffer-add-to-investigation)
                (ibuffer-note)
@@ -522,6 +520,53 @@ assert_eq "ibuffer visits buffers and composes with investigation sidecars" \
                  (list listed? (core-buffer-name) (core-buffer-text)
                        (length (investigation-children (investigation-active-root)))
                        note-buffer)))))')"
+
+assert_eq "default ibuffer projection groups workspace repository external and internal" \
+    '(("Workspace: kmacs" "External" "Internal") "Repository: Kmacs" "buffer" "buffer" "buffer")' \
+    "$(run '' \
+        '(begin
+           (set-workspace-id "kmacs")
+           (let* ((root (path-parent (git--chomp (cadr (core-capture "pwd"))))))
+             (add-workspace-root root)
+             (let* ((nodes (ibuffer-workspace-provider
+                           (list (list "readme" #f (string-append root "/README.md"))
+                                 (list "outside" #f "/tmp/outside.c")
+                                 (list "scratch" #f #f))))
+                  (workspace (car nodes)))
+             (list (map (lambda (node) (jget node "label")) nodes)
+                   (jget (car (jget workspace "children")) "label")
+                   (jget (car (jget (car (jget workspace "children")) "children")) "kind")
+                   (jget (car (jget (cadr nodes) "children")) "kind")
+                   (jget (car (jget (caddr nodes) "children")) "kind")))))')"
+
+assert_eq "ibuffer providers switch views and graph-backed custom groups stay explicit" \
+    '("custom" "Review set" "notes" #t)' \
+    "$(run alpha \
+        '(begin
+           (core-buffer-create "notes" "note")
+           (ibuffer-open)
+           (let ((group (ibuffer-custom-group-create "Review set")))
+             (ibuffer-custom-group-add group "notes")
+             (ibuffer-set-grouping "custom")
+             (let* ((entries (get-entry (ibuffer-owner) *ibuffer-entries*))
+                    (group-node (cadar entries))
+                    (buffer-node (cadadr entries)))
+               (list (ibuffer-grouping) (jget group-node "label")
+                     (jget buffer-node "label")
+                     (if (investigation-node group) #t #f)))))')"
+
+assert_eq "ibuffer group headers collapse without changing the buffer registry" \
+    '(3 1 0)' \
+    "$(run alpha \
+        '(begin
+           (core-buffer-create "notes" "note")
+           (ibuffer-open)
+           (let ((before (length (get-entry (ibuffer-owner) *ibuffer-entries*)))
+                 (buffers (length (core-buffer-names))))
+             (ibuffer-toggle-group)
+             (list before
+                   (length (get-entry (ibuffer-owner) *ibuffer-entries*))
+                   (- (length (core-buffer-names)) buffers))))')"
 
 assert_eq "hook failures are contained and later hooks still run" \
     '(8 ("first:tab-width" "last:8") ("hook error: option-set"))' \
