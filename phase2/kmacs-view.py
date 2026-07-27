@@ -151,6 +151,11 @@ def screen_rows(model):
             marker = "> " if index == completion["index"] else "  "
             style = "\x1b[7m" if index == completion["index"] else "\x1b[2m"
             rows.append(f"{style}{marker}{label}\x1b[0m")
+    # the prompt is an input line with a visible caret, painted last so it sits
+    # closest to where the user is typing
+    prompt = model.get("prompt")
+    if prompt:
+        rows.append(f"\x1b[1m{prompt['label']}:\x1b[0m {prompt['text']}\x1b[7m \x1b[0m")
     return rows
 
 

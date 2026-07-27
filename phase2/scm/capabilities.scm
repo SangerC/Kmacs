@@ -72,7 +72,7 @@
     core-changes-since
     clients client-profile author-stats client-activity
     selections selection-ranges selected-texts
-    search-buffer
+    search-buffer prompt-open? prompt-text prompt-label
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register register-typed-entries mark mark-entries messages command-names command-documentation
     shared-register-get
@@ -109,6 +109,7 @@
     move-characters move-line-boundary select-next-word select-previous-word
     move-lines select-line
     search-buffer select-matches select-all-matches select-matches-within
+    prompt-open? prompt-text prompt-label
     search-next search-previous
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of

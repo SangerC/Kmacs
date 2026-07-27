@@ -148,5 +148,17 @@
 (define-command "search-previous" (lambda () (search-previous))
   "Select the previous match of this client's last pattern.")
 
+;; `/` is the interactive entry point: without a prompt a user could press `n`
+;; but never set a pattern, so search would be unreachable from the keyboard.
+(define-command "search-prompt"
+  (lambda ()
+    (open-prompt "search"
+      (lambda (pattern)
+        (if (string=? pattern "")
+            (message "search cancelled")
+            (search-next pattern)))))
+  "Prompt for a pattern and select the next match.")
+
 (map-key "normal" "n" "search-next")
 (map-key "normal" "N" "search-previous")
+(map-key "normal" "/" "search-prompt")

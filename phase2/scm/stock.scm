@@ -108,3 +108,6 @@
 (map-key "goto" "l" "goto-line-end")
 (map-key "goto" "escape" "goto-cancel")
 (map-key "insert" "escape" "enter-normal")
+
+;; insert mode consumes every key it has not bound as typed text
+(set-mode-default "insert" "self-insert")

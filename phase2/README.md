@@ -116,6 +116,8 @@ relocatable bootstrap for modules in `scm/`:
 - `movement.scm` owns character, vertical, line, and word movement over decoded
   Unicode records, including goal-column tracking, whole-line selection, and
   oriented extension selections;
+- `prompt.scm` owns text entry: a per-identity input line whose submit action
+  is a Scheme closure, the counterpart of the picker for free-form input;
 - `search.scm` owns literal text search as a selection producer: all matches,
   matches within the current selections, and stepping with per-identity recall;
 - `config.scm` resolves and loads the user init file, error-contained, after
@@ -226,6 +228,31 @@ the cursor lands on the text it just pushed down rather than the new line.
 leaders: `gg` goes to the first line, `ge` to the last, and `gh`/`gl` to the
 line bounds. Every goto target leaves the prefix mode as it resolves, so the
 prefix cannot be left hanging. `U` binds redo, which had a command but no key.
+
+### The prompt, and mode defaults
+
+`handle-key` dispatches nullary commands, so a key could run an action but
+never *supply an argument*: there was no way to type a search pattern, a file
+name, or a rename target. The prompt is that missing primitive — the
+counterpart of the picker, which chooses among known options, for free-form
+text. It has deliberately the same shape: state per identity, mode per
+identity, the viewer painting from the render model, and the action held here
+as a Scheme closure. `open-prompt` takes a label and a callback that receives
+the entered text; `open-prompt-for` names the client for asynchronous
+producers, as `open-picker-for` does. Submit closes the prompt *before* running
+the action, so the action may open another prompt or picker without the close
+clobbering it, and a failing action is contained to a message rather than
+unwinding into the key dispatcher.
+
+Text entry reuses the existing key path rather than adding a dispatch rule.
+Insert mode's "any unbound key is typed text" behavior was hardcoded into
+`handle-key`; it is now a registered **mode default**, so the prompt claims the
+same mechanism with `set-mode-default`. The consequence worth testing is that
+inside a prompt the characters `j`, `n`, and `d` type literally instead of
+moving and deleting — the suite asserts the buffer is untouched.
+
+`/` binds the search prompt, which is what makes the search feature reachable:
+before it, a user could press `n` to repeat a pattern that nothing could set.
 
 ### Search as a selection producer
 

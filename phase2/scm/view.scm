@@ -64,6 +64,15 @@
         "],\"index\":" (number->string (picker-index)) "}")
       "null"))
 
+;; a prompt is null unless one is open for the requesting client, else its
+;; label and the text entered so far — the viewer paints the input line alone
+(define (prompt-view-json)
+  (if (prompt-open?)
+      (string-append
+        "{\"label\":\"" (json-escape (prompt-label)) "\","
+        "\"text\":\"" (json-escape (prompt-text)) "\"}")
+      "null"))
+
 (define (completion-view-json)
   (if (completion-open?)
       (string-append
@@ -88,6 +97,7 @@
     "\"selections\":[" (join (map selection-json (selections)) ",") "],"
     "\"proposals\":[" (join (map proposal-overlay-json (proposal-overlays)) ",") "],"
     "\"picker\":" (picker-view-json) ","
+    "\"prompt\":" (prompt-view-json) ","
     "\"completion\":" (completion-view-json) ","
     "\"diagnostics\":" (diagnostics-view-json) ","
     "\"inlayHints\":" (inlay-hints-view-json) ","
@@ -185,6 +195,7 @@
       "\"proposals\":[" (join (map proposal-overlay-json
                                     (view-window-proposals start end)) ",") "],"
       "\"picker\":" (picker-view-json) ","
+    "\"prompt\":" (prompt-view-json) ","
       "\"completion\":" (completion-view-json) ","
       "\"diagnostics\":" (diagnostics-view-json) ","
       "\"inlayHints\":[" (join (map inlay-hint-json

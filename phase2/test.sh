@@ -708,6 +708,39 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+# The prompt (scm/prompt.scm) is the one primitive for entering TEXT, as the
+# picker is for choosing among known options. Without it a key can only run a
+# nullary command, so search could never be given a pattern from the keyboard.
+assert_eq "the search prompt reads a pattern and runs the search" \
+    '("prompt" "search" "at" "normal" ((5 7)) ("at"))' \
+    "$(run 'the cat sat' \
+        '(begin (set-selections (list (list 0 0))) (handle-key "/")
+                (let ((entry-mode (mode)) (label (prompt-label)))
+                  (handle-key "a") (handle-key "t")
+                  (let ((typed (prompt-text)))
+                    (handle-key "\r")
+                    (list entry-mode label typed (mode) (selections) (selected-texts)))))')"
+
+# the crux: a mode default routes unbound keys to text entry, so characters
+# that are normal-mode COMMANDS type literally instead of running
+assert_eq "keys that are commands elsewhere are literal text in a prompt" '("jnd" "abc jnd")' \
+    "$(run 'abc jnd' '(begin (handle-key "/") (handle-key "j") (handle-key "n") (handle-key "d")
+                              (list (prompt-text) (core-buffer-text)))')"
+
+assert_eq "prompt backspace removes the last character" '"a"' \
+    "$(run x '(begin (handle-key "/") (handle-key "a") (handle-key "b")
+                      (handle-key "\x7f;") (prompt-text))')"
+
+assert_eq "escape closes the prompt without running its action" '("normal" #f ((0 0)))' \
+    "$(run 'the cat' '(begin (set-selections (list (list 0 0))) (handle-key "/")
+                              (handle-key "a") (handle-key "escape")
+                              (list (mode) (prompt-open?) (selections)))')"
+
+assert_eq "a failing prompt action is contained" '(prompt-error "normal" ("prompt action error"))' \
+    "$(run x '(begin (open-prompt "boom" (lambda (text) (error (quote nope) "x")))
+                      (let ((outcome (prompt-submit)))
+                        (list outcome (mode) (messages))))')"
+
 # Stock editing commands built by composition rather than as new operations:
 # change is delete plus insert, so it inherits yank/transaction/multicursor.
 assert_eq "c deletes the selection, yanks it, and enters insert" \

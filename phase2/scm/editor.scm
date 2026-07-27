@@ -204,9 +204,21 @@
 (define (key-binding mode key)
   (get-entry key (or (get-entry (canonical-name mode) *keymaps*) '())))
 
+;; A mode may nominate a command to receive any key it has not bound, which is
+;; how insert mode consumes typed text. Registering this rather than hardcoding
+;; one mode lets a new text-entry mode (the prompt) reuse the same path.
+(define *mode-defaults* '())
+
+(define (set-mode-default mode command)
+  (let ((key (canonical-name mode)))
+    (set! *mode-defaults* (put-entry key (canonical-name command) *mode-defaults*))
+    key))
+
+(define (mode-default mode) (get-entry (canonical-name mode) *mode-defaults*))
+
 (define (handle-key key)
   (let* ((current-mode (mode))
          (command (key-binding current-mode key)))
     (cond (command (execute-command command))
-          ((equal? current-mode "insert") (execute-command "self-insert" key))
+          ((mode-default current-mode) => (lambda (fallback) (execute-command fallback key)))
           (else (message (string-append "unbound key: " key))))))

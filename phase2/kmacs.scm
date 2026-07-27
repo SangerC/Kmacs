@@ -16,6 +16,7 @@
 (kmacs-load "workspace")
 (kmacs-load "roster")
 (kmacs-load "picker")
+(kmacs-load "prompt")
 (kmacs-load "workspace-switcher")
 (kmacs-load "completion")
 (kmacs-load "git")

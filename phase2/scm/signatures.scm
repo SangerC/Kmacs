@@ -267,6 +267,11 @@
 (define-signature "select-line" "Select the whole line under each cursor." 'list #f 'edit)
 (define-signature "user-config-path" "Return the resolved user init file path, or false when configuration is disabled." 'any #t 'trusted)
 (define-signature "load-user-config" "Load the user init file; returns the path, false, or the symbol error." 'any #t 'trusted)
+(define-signature "prompt-open?" "Report whether the requesting client has an open prompt." 'boolean #f 'read)
+(define-signature "prompt-text" "Return the text entered in the requesting client's prompt." 'string #f 'read)
+(define-signature "prompt-label" "Return the requesting client's prompt label." 'string #f 'read)
+(define-signature "open-prompt-for" "Open a text prompt for a named client; the callback receives the entered text." 'any #t 'trusted
+  '(client string "Client whose prompt opens.") '(label string "Prompt label.") '(callback any "Procedure run with the entered text."))
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "select-matches" "Select every literal match of a pattern in the current buffer." 'list #f 'edit
