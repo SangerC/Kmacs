@@ -3226,6 +3226,17 @@ static s7_scheme *load_image(const char *image, const char *initial_text)
         s7_free(sc);
         return NULL;
     }
+    /* s7_load only reports whether the file could be opened, so a module that
+       raises part-way through would otherwise leave a half-built image that
+       fails much later and far less clearly. The image sets this sentinel once
+       every stock module has loaded. */
+    s7_pointer ready = s7_name_to_value(sc, "*kmacs-image-ready*");
+    if (ready == s7_undefined(sc) || !s7_is_boolean(ready) || !s7_boolean(sc, ready)) {
+        fprintf(stderr, "kmacs-core: %s did not finish loading\n", image);
+        cleanup();
+        s7_free(sc);
+        return NULL;
+    }
     return sc;
 }
 

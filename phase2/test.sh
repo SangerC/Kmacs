@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Keep the suite hermetic: never load a developer's real user init file.
+export KMACS_INIT=""
+
 cd "$(dirname "$0")"
 
 run() {
@@ -752,6 +755,46 @@ assert_eq "readonly may locate matches but not select them" '(((3 5)) "denied")'
                            (eval-string "(select-matches \"at\")" (capability-environment "readonly"))
                            "allowed")
                          (lambda error "denied")))')"
+
+# User configuration (scm/config.scm): the init file loads after every stock
+# module, so it can redefine them; a broken one must not stop the editor.
+config_tmp=$(mktemp -d)
+cat > "$config_tmp/init.scm" <<'INIT'
+(define-command "greet" (lambda () "hello from init"))
+(map-key "normal" "g" "greet")
+(define-command "delete" (lambda () "delete was redefined"))
+INIT
+assert_eq "user init defines commands, binds keys, and overrides stock ones" \
+    '("hello from init" "greet" "delete was redefined")' \
+    "$(KMACS_INIT="$config_tmp/init.scm" bin/kmacs-core kmacs.scm abc \
+        '(list (execute-command "greet") (key-binding "normal" "g") (handle-key "d"))')"
+
+printf '(this is not valid scheme\n' > "$config_tmp/bad.scm"
+assert_eq "a broken user init is contained and the editor still runs" \
+    '("abc" ("user config error: '"$config_tmp"'/bad.scm"))' \
+    "$(KMACS_INIT="$config_tmp/bad.scm" bin/kmacs-core kmacs.scm abc \
+        '(list (core-buffer-text) (messages))')"
+
+assert_eq "an empty KMACS_INIT disables user configuration" '(#f #f)' \
+    "$(KMACS_INIT= bin/kmacs-core kmacs.scm abc '(list (user-config-path) (load-user-config))')"
+
+assert_eq "a missing user init is not an error" '#f' \
+    "$(KMACS_INIT="$config_tmp/absent.scm" bin/kmacs-core kmacs.scm abc '(load-user-config)')"
+
+assert_eq "confined profiles cannot load code as configuration" '"denied"' \
+    "$(run abc \
+        '(catch #t (lambda () (eval-string "(load-user-config)" (capability-environment "editor")) "allowed")
+                   (lambda error "denied"))')"
+
+# An image that raises part-way through must fail loudly: s7_load only reports
+# whether the file opened, so without the readiness sentinel the host would run
+# against a half-built image and fail much later and far less clearly.
+printf '(define broken (error (quote boom) "deliberate"))\n' > "$config_tmp/partial.scm"
+if bin/kmacs-core "$config_tmp/partial.scm" abc '(core-buffer-text)' >/dev/null 2>&1; then
+    printf 'FAIL: a partially loaded image was accepted\n' >&2
+    exit 1
+fi
+rm -rf "$config_tmp"
 
 assert_eq "signed invocation uses the registered implementation" '"abc"' \
     "$(run abc '(invoke-tool "core_buffer_text" (list))')"

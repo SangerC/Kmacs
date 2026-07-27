@@ -117,6 +117,8 @@ relocatable bootstrap for modules in `scm/`:
   records, including oriented extension selections;
 - `search.scm` owns literal text search as a selection producer: all matches,
   matches within the current selections, and stepping with per-identity recall;
+- `config.scm` resolves and loads the user init file, error-contained, after
+  every stock module, so customization never requires editing the image;
 - `merge.scm` owns saved/current/disk diff3 policy and conflict presentation;
 - `workspace.scm` owns identity, ordered roots, opaque metadata,
   boundary-correct longest-prefix root resolution, and a priority-ordered
@@ -212,6 +214,32 @@ matches are (read authority, so a readonly agent may locate text) and
 `select-matches` turns them into selections (edit authority). The test suite
 asserts the composition with `delete`, both wraparound directions, selection
 scoping, multibyte bytes, the `n`/`N` recall, and that confinement split.
+
+### User configuration
+
+An editor whose extension language *is* the editor is only extensible in
+practice if a user can customize it without editing the shipped image. The
+bootstrap therefore reads a user init file last — after every stock module and
+signature — and that file is ordinary trusted Scheme. Because dispatch is
+late-bound, it can define commands, bind keys, set options, register language
+servers, or **redefine anything the stock modules defined**; the test suite
+proves an init file overriding the stock `delete` changes what the `d` key does.
+
+The path resolves from `$KMACS_INIT`, else `$XDG_CONFIG_HOME/kmacs/init.scm`,
+else `$HOME/.config/kmacs/init.scm`. Setting `KMACS_INIT` to the empty string
+disables configuration outright, which is how the test suite stays hermetic
+against a developer's real init file. A broken init must never stop the editor
+from starting, so the load is error-contained and reports through the ordinary
+message surface: the user gets a working editor plus a visible complaint rather
+than a dead one. Loading is trusted host policy — `load` and `getenv` are denied
+to confined profiles, so a readonly or editor agent cannot pull in code this way.
+
+Because a module that raises part-way through would otherwise leave the host
+running against a half-built image, the image sets a readiness sentinel once
+every stock module has loaded and the host refuses to start without it.
+`s7_load` only reports whether the file could be *opened*, so before this a
+load-time error surfaced much later and far less clearly — as a crash rather
+than a diagnostic.
 
 ## Session protocol
 

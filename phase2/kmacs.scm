@@ -32,6 +32,17 @@
 (kmacs-load "marks")
 (kmacs-load "investigation")
 (kmacs-load "ibuffer")
+(kmacs-load "config")
 (kmacs-load "capabilities")
 (kmacs-load "signatures")
 (kmacs-load "view")
+
+;; Every stock module has now loaded. The host checks this sentinel, so a
+;; module that raises part-way through fails loudly instead of leaving the
+;; editor running against a half-built image.
+(define *kmacs-image-ready* #t)
+
+;; The config module above only defines the loader; the user's init file is
+;; READ last, after every stock module and signature, so it can redefine any of
+;; them. Its errors are contained, so a broken init cannot unset readiness.
+(load-user-config)

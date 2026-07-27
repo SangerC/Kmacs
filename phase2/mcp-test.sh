@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Keep the suite hermetic: never load a developer's real user init file.
+export KMACS_INIT=""
+
 cd "$(dirname "$0")"
 test_tmp=$(mktemp -d)
 socket_path=$test_tmp/session.sock
