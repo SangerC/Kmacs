@@ -923,6 +923,37 @@ assert_eq "a missing match reports rather than moving" '(#f ("no matches: zz"))'
 assert_eq "searching with no remembered pattern is an error" 'no-search-pattern' \
     "$(run abc '(catch #t (lambda () (search-next)) (lambda error (car error)))')"
 
+# Replace is search composed with the ordinary multicursor replace, so it is
+# ONE transaction undone by a single u, with no replace-specific edit path.
+assert_eq "replace rewrites every match in one undoable transaction" \
+    '(3 1 "the cOG sOG on the mOG" "the cat sat on the mat")' \
+    "$(run 'the cat sat on the mat' \
+        '(let ((count (replace-all "at" "OG")) (version (core-buffer-version)))
+           (let ((after (core-buffer-text))) (undo)
+             (list count version after (core-buffer-text))))')"
+
+assert_eq "replace runs through the command prompt" '"a X b X"' \
+    "$(run 'a foo b foo' \
+        '(begin (handle-key ":")
+                (for-each handle-key (list "r" "e" "p" "l" "a" "c" "e" " " "f" "o" "o" " " "X"))
+                (handle-key "\r") (core-buffer-text))')"
+
+assert_eq "replace can be bounded by the current selections" '(2 "Z Z | at at")' \
+    "$(run 'at at | at at' \
+        '(begin (set-selections (list (list 0 6)))
+                (list (replace-within "at" "Z") (core-buffer-text)))')"
+
+assert_eq "replacing nothing leaves the buffer and version untouched" '(0 "abc" 0)' \
+    "$(run abc '(list (replace-all "zz" "Q") (core-buffer-text) (core-buffer-version))')"
+
+assert_eq "readonly may locate matches but not rewrite them" '("denied" 1)' \
+    "$(run 'a cat' \
+        '(list (catch #t (lambda ()
+                           (eval-string "(replace-all \"at\" \"Z\")" (capability-environment "readonly"))
+                           "allowed")
+                         (lambda error "denied"))
+               (eval-string "(replace-all \"at\" \"Z\")" (capability-environment "editor")))')"
+
 assert_eq "readonly may locate matches but not select them" '(((3 5)) "denied")' \
     "$(run 'a cat' \
         '(list (eval-string "(search-buffer \"at\")" (capability-environment "readonly"))

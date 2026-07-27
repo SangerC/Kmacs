@@ -124,6 +124,34 @@
           (set-selections (list match))
           match))))
 
+;; --- replace ----------------------------------------------------------------
+;; Replacement is search composed with the ordinary multicursor replace: select
+;; every match, then replace each selection. It is therefore ONE transaction,
+;; undone by a single `u`, and it inherits authorship and the change stream
+;; without a replace-specific edit path.
+(define (replace-all pattern replacement)
+  (unless (string? replacement)
+    (error 'wrong-type-arg "the replacement must be a string"))
+  (let* ((matches (buffer-search-matches (search-pattern-argument (list pattern))))
+         (count (length matches)))
+    (if (= count 0)
+        (begin (message (string-append "no matches: " pattern)) 0)
+        (begin
+          (set-selections matches)
+          (replace-selections replacement)
+          count))))
+
+;; replace only inside what is currently selected, so a scoped selection bounds
+;; the rewrite exactly as it bounds a search
+(define (replace-within pattern replacement)
+  (unless (string? replacement)
+    (error 'wrong-type-arg "the replacement must be a string"))
+  (if (select-matches-within pattern)
+      (let ((count (length (selections))))
+        (replace-selections replacement)
+        count)
+      0))
+
 ;; --- signed, fixed-arity surface --------------------------------------------
 ;; The interactive entry points above are variadic (an omitted pattern means
 ;; "this client's last one"), which the exact-arity contract system cannot
@@ -143,6 +171,10 @@
   "Select every match of a literal pattern in the buffer.")
 (define-command "search-within" (lambda (pattern) (select-matches-within pattern))
   "Keep only the matches of a pattern inside the current selections.")
+(define-command "replace" (lambda (pattern replacement) (replace-all pattern replacement))
+  "Replace every match of a literal pattern.")
+(define-command "replace-within" (lambda (pattern replacement) (replace-within pattern replacement))
+  "Replace matches of a pattern inside the current selections.")
 (define-command "search-next" (lambda () (search-next))
   "Select the next match of this client's last pattern.")
 (define-command "search-previous" (lambda () (search-previous))

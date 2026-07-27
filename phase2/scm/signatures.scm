@@ -274,6 +274,10 @@
   '(client string "Client whose prompt opens.") '(label string "Prompt label.") '(callback any "Procedure run with the entered text."))
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
+(define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit
+  '(pattern string "Literal text to find.") '(replacement string "Text to substitute."))
+(define-signature "replace-within" "Replace literal matches inside the current selections; returns the number replaced." 'integer #f 'edit
+  '(pattern string "Literal text to find.") '(replacement string "Text to substitute."))
 (define-signature "select-matches" "Select every literal match of a pattern in the current buffer." 'list #f 'edit
   '(pattern string "Literal text to find."))
 (define-signature "core-stop" "Stop the session event loop." 'boolean #t 'trusted)

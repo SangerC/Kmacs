@@ -287,6 +287,12 @@ multibyte pattern matches its exact bytes, and matches never overlap (each scan
 resumes at the previous hit's end). This first form matches literal text; a
 regular-expression engine is a subsystem of its own, and the entry points would
 keep their shapes if it replaced the matcher underneath. The projected agent
+Replacement follows from the same composition: `replace-all` selects every
+match and then runs the ordinary multicursor replace, so a rewrite is **one
+transaction** undone by a single `u`, inheriting authorship and the change
+stream with no replace-specific edit path. `replace-within` bounds the rewrite
+to the current selections exactly as scoped search bounds a search, and
+`:replace old new` drives both from the keyboard. The projected agent
 surface is two fixed-arity procedures, since the exact-arity contract system
 cannot describe the variadic interactive forms: `search-buffer` reports where
 matches are (read authority, so a readonly agent may locate text) and
