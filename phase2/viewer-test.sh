@@ -31,7 +31,8 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 printf '%s\n' 'viewer editor' 'observer readonly' 'watcher readonly' \
-    'ghost-watcher readonly' 'external editor' 'stop editor' >"$capability_map"
+    'ghost-watcher readonly' 'external editor' 'stop editor' \
+    'session-editor editor' >"$capability_map"
 bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
 server_pid=$!
@@ -187,6 +188,36 @@ selected_syntax = dict(syntax, selections=[[4, 8]])
 rows = viewer.styled_rows(selected_syntax)
 assert rows == ["\x1b[36mint\x1b[0m \x1b[7mmain\x1b[0m"]
 PY
+
+# A keyboard-only editing session through the real viewer, end to end: the
+# whole stack (terminal keys -> Scheme dispatch -> transactions -> disk) has to
+# work for an ordinary edit, not just for the individual features in isolation.
+#   :edit FILE   open        j        move down a line
+#   /beta ⏎      search      c ZETA   change the match
+#   :write       save
+# The cursor is on line 2 when the search runs, so it must land on the SECOND
+# "beta" — proving search starts from the cursor, not the buffer start.
+session_file=$test_tmp/session-demo.txt
+printf 'alpha beta\ngamma beta\ndelta\n' > "$session_file"
+session_keys=$(python3 -c '
+import json, sys
+path = sys.argv[1]
+keys  = [":"] + list("edit " + path) + ["\r"]
+keys += ["j"]
+keys += ["/"] + list("beta") + ["\r"]
+keys += ["c"] + list("ZETA") + ["escape"]
+keys += [":"] + list("write") + ["\r"]
+print(json.dumps(keys))' "$session_file")
+./kmacs-view.py --client session-editor --keys-json "$session_keys" \
+    "$socket_path" >/dev/null
+
+if [ "$(cat "$session_file")" != 'alpha beta
+gamma ZETA
+delta' ]; then
+    printf 'FAIL: keyboard-only editing session did not produce the expected file\n' >&2
+    cat "$session_file" >&2
+    exit 1
+fi
 
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"

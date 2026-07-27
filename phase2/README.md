@@ -267,7 +267,12 @@ without reading its source.
 
 `edit`, `write`, and `buffer` expose the existing file and buffer procedures as
 commands. With these plus the prompt and search, the editor is drivable from
-the keyboard alone: open a file, move, search, edit, and save.
+the keyboard alone, and `viewer-test.sh` proves it end to end rather than
+feature by feature: through the real terminal viewer it runs `:edit FILE`, `j`,
+`/beta` ⏎, `c ZETA` escape, `:write`, and checks the bytes on disk. Because the
+cursor is on the second line when the search runs, the edit must land on the
+*second* `beta` — so the assertion also pins search starting from the cursor
+rather than the buffer start.
 
 ### Search as a selection producer
 
