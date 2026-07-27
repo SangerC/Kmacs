@@ -72,6 +72,7 @@
     core-changes-since
     clients client-profile author-stats client-activity
     selections selection-ranges selected-texts
+    search-buffer
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register register-typed-entries mark mark-entries messages command-names command-documentation
     shared-register-get
@@ -106,6 +107,8 @@
     open-file save-buffer reload-buffer merge-disk-buffer fork-buffer
     yank-selections delete-selections paste-register undo redo
     move-characters move-line-boundary select-next-word
+    search-buffer select-matches select-all-matches select-matches-within
+    search-next search-previous
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of
     resolve-workspace register-workspace-provider workspace-sessions workspace-current-advertisement

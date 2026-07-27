@@ -705,6 +705,54 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+# Search (scm/search.scm). In the Kakoune model search CREATES SELECTIONS, so
+# these assert the selection-centric contract, not a cursor motion.
+assert_eq "search finds every non-overlapping match" '((0 2) (2 4))' \
+    "$(run aaaa '(search-matches (core-buffer-text) "aa")')"
+
+assert_eq "search selects all matches for multicursor editing" \
+    '(((5 7) (9 11) (20 22)) ("at" "at" "at"))' \
+    "$(run 'the cat sat on the mat' \
+        '(begin (select-all-matches "at") (list (selections) (selected-texts)))')"
+
+# the payoff: one search feeds the ordinary operators
+assert_eq "search composes with the delete operator" '"the c s"' \
+    "$(run 'the cat sat' '(begin (select-all-matches "at") (delete-selections) (core-buffer-text))')"
+
+assert_eq "search steps forward and wraps around the buffer" '((1 2) (3 4) (1 2))' \
+    "$(run aXbXc '(list (search-next "X") (search-next) (search-next))')"
+
+assert_eq "reverse search wraps to the last match" '(3 4)' \
+    "$(run aXbXc '(begin (set-selections (list (list 0 0))) (search-previous "X"))')"
+
+assert_eq "search can be scoped to the current selections" '((0 2) (3 5))' \
+    "$(run 'at at | at at' \
+        '(begin (set-selections (list (list 0 6))) (select-matches-within "at") (selections))')"
+
+# byte-indexed matching, so a multibyte pattern matches its exact bytes
+assert_eq "search matches multibyte patterns by their bytes" '(((0 5) (6 11)) ("café" "café"))' \
+    "$(run 'café café' '(begin (select-all-matches "café") (list (selections) (selected-texts)))')"
+
+assert_eq "n and N step through a client's remembered pattern" '(((3 4)) ((1 2)))' \
+    "$(run aXbXc \
+        '(begin (search-next "X") (handle-key "n")
+                (let ((forward (selections))) (handle-key "N")
+                  (list forward (selections))))')"
+
+assert_eq "a missing match reports rather than moving" '(#f ("no matches: zz"))' \
+    "$(run abc '(list (search-next "zz") (messages))')"
+
+assert_eq "searching with no remembered pattern is an error" 'no-search-pattern' \
+    "$(run abc '(catch #t (lambda () (search-next)) (lambda error (car error)))')"
+
+assert_eq "readonly may locate matches but not select them" '(((3 5)) "denied")' \
+    "$(run 'a cat' \
+        '(list (eval-string "(search-buffer \"at\")" (capability-environment "readonly"))
+               (catch #t (lambda ()
+                           (eval-string "(select-matches \"at\")" (capability-environment "readonly"))
+                           "allowed")
+                         (lambda error "denied")))')"
+
 assert_eq "signed invocation uses the registered implementation" '"abc"' \
     "$(run abc '(invoke-tool "core_buffer_text" (list))')"
 

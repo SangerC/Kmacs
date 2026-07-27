@@ -263,6 +263,10 @@
   '(author string "Authorship identity.") '(base integer "Version the edits were computed from.")
   '(edits list "List of (start end replacement) edits."))
 (define-signature "select-next-word" "Select the next word at every cursor." 'list #f 'edit)
+(define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
+  '(pattern string "Literal text to find."))
+(define-signature "select-matches" "Select every literal match of a pattern in the current buffer." 'list #f 'edit
+  '(pattern string "Literal text to find."))
 (define-signature "core-stop" "Stop the session event loop." 'boolean #t 'trusted)
 (define-signature "spawn-job" "Spawn a shell command on the native event loop." 'integer #t 'trusted
   '(command string "Shell command to run asynchronously."))

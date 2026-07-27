@@ -11,6 +11,7 @@
 (kmacs-load "editing")
 (kmacs-load "activity")
 (kmacs-load "movement")
+(kmacs-load "search")
 (kmacs-load "merge")
 (kmacs-load "workspace")
 (kmacs-load "roster")

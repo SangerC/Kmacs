@@ -115,6 +115,8 @@ relocatable bootstrap for modules in `scm/`:
 - `activity.scm` derives per-author and live-client activity from buffer history;
 - `movement.scm` owns character, line, and word movement over decoded Unicode
   records, including oriented extension selections;
+- `search.scm` owns literal text search as a selection producer: all matches,
+  matches within the current selections, and stepping with per-identity recall;
 - `merge.scm` owns saved/current/disk diff3 policy and conflict presentation;
 - `workspace.scm` owns identity, ordered roots, opaque metadata,
   boundary-correct longest-prefix root resolution, and a priority-ordered
@@ -185,6 +187,31 @@ from the rope, preserves UTF-8 boundaries, rebases selections/overlays into the
 local model, and bounds syntax queries to that window. The terminal requests a
 64 KiB window; explicit API consumers may still request the full `render-view`.
 Migration now grows Scheme policy on top of these mechanisms.
+
+### Search as a selection producer
+
+Search is not a cursor motion here. Following the Kakoune model, every search
+entry point *produces selections*, so the ordinary operators compose with it
+without knowing search exists: `select-all-matches` turns a pattern into one
+selection per hit, and `delete-selections` then edits all of them — multicursor
+editing falls out of the two features meeting, with no search-aware operator.
+`select-matches-within` keeps only the hits inside the current selections, so a
+search can be scoped by whatever selected it. `search-next`/`search-previous`
+step through matches from the primary range and wrap at both ends, and the
+pattern is remembered *per identity*, so `n`/`N` repeat a client's own search
+and two clients never clobber each other's.
+
+Matching is over byte offsets like every other coordinate in the image, so a
+multibyte pattern matches its exact bytes, and matches never overlap (each scan
+resumes at the previous hit's end). This first form matches literal text; a
+regular-expression engine is a subsystem of its own, and the entry points would
+keep their shapes if it replaced the matcher underneath. The projected agent
+surface is two fixed-arity procedures, since the exact-arity contract system
+cannot describe the variadic interactive forms: `search-buffer` reports where
+matches are (read authority, so a readonly agent may locate text) and
+`select-matches` turns them into selections (edit authority). The test suite
+asserts the composition with `delete`, both wraparound directions, selection
+scoping, multibyte bytes, the `n`/`N` recall, and that confinement split.
 
 ## Session protocol
 
