@@ -749,6 +749,59 @@ assert_eq "x then > indents the selected line" '"one
 two' '(begin (set-selections (list (list 4 4))) (handle-key "x") (handle-key ">")
               (core-buffer-text))')"
 
+# Line commenting keys off a per-filetype token: a parser can say where a
+# comment IS but not which token creates one, and a buffer mid-edit is often
+# unparseable anyway. Like indent it works from the selections, in one
+# transaction, and the block-level decision keeps a mixed block from flip-flopping.
+comment_tmp=$(mktemp -d)
+printf 'int a;\nint b;\n' > "$comment_tmp/x.c"
+assert_eq "commenting rewrites the block in one transaction" \
+    '(2 1 "// int a;
+// int b;
+")' \
+    "$(run '' "(begin (open-file \"$comment_tmp/x.c\") (set-selections (list (list 0 8)))
+                      (let ((count (toggle-comment)) (version (core-buffer-version)))
+                        (list count version (core-buffer-text))))")"
+
+assert_eq "commenting then uncommenting restores the text exactly" \
+    '(2 "int a;
+int b;
+")' \
+    "$(run '' "(begin (open-file \"$comment_tmp/x.c\") (set-selections (list (list 0 8)))
+                      (toggle-comment) (set-selections (list (list 0 12)))
+                      (list (toggle-comment) (core-buffer-text)))")"
+
+printf '  int a;\n\n  int b;\n' > "$comment_tmp/y.c"
+assert_eq "comments align with indentation and skip blank lines" \
+    '"  // int a;
+
+  // int b;
+"' \
+    "$(run '' "(begin (open-file \"$comment_tmp/y.c\") (set-selections (list (list 0 17)))
+                      (toggle-comment) (core-buffer-text))")"
+
+# a per-line decision would leave a mixed block oscillating; the block-level one
+# comments everything, so the next toggle uncomments everything
+printf '// int a;\nint b;\n' > "$comment_tmp/z.c"
+assert_eq "a partly commented block is fully commented, not flipped" \
+    '"// // int a;
+// int b;
+"' \
+    "$(run '' "(begin (open-file \"$comment_tmp/z.c\") (set-selections (list (list 0 12)))
+                      (toggle-comment) (core-buffer-text))")"
+
+printf '(a)\n' > "$comment_tmp/s.scm"
+assert_eq "the comment token follows the filetype" '";; (a)
+"' \
+    "$(run '' "(begin (open-file \"$comment_tmp/s.scm\") (set-selections (list (list 0 0)))
+                      (toggle-comment) (core-buffer-text))")"
+
+assert_eq "a filetype with no comment token reports and edits nothing" \
+    '(0 "plain" 0 ("no comment token for this filetype"))' \
+    "$(run plain '(begin (set-selections (list (list 0 0)))
+                          (list (toggle-comment) (core-buffer-text) (core-buffer-version) (messages)))')"
+rm -rf "$comment_tmp"
+
 # The command prompt makes every command reachable without a binding, which
 # matters because the registry is open: extensions and a user's init file add
 # commands no keymap knows about. Arguments split on spaces.

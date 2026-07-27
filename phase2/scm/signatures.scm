@@ -274,6 +274,7 @@
   '(client string "Client whose prompt opens.") '(label string "Prompt label.") '(callback any "Procedure run with the entered text."))
 (define-signature "indent-selections" "Indent every line the selections touch; returns the line count." 'integer #f 'edit)
 (define-signature "dedent-selections" "Remove one indent level from every line the selections touch; returns the line count." 'integer #f 'edit)
+(define-signature "toggle-comment" "Comment or uncomment every line the selections touch; returns the line count." 'integer #f 'edit)
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

@@ -120,6 +120,7 @@ relocatable bootstrap for modules in `scm/`:
   is a Scheme closure, the counterpart of the picker for free-form input;
 - `indent.scm` owns indent and dedent over the lines the selections touch,
   each as a single multicursor transaction;
+- `comment.scm` owns line commenting from a per-filetype token registry;
 - `search.scm` owns literal text search as a selection producer: all matches,
   matches within the current selections, and stepping with per-identity recall;
 - `config.scm` resolves and loads the user init file, error-contained, after
@@ -266,6 +267,21 @@ appears as one entry in the change stream, and dedenting an already-flush line
 commits nothing rather than an empty transaction. Dedent removes one leading
 tab or up to `indent-width` spaces. Afterwards the affected block stays
 selected, so repeating `>` indents the same lines again instead of drifting.
+
+### Line commenting
+
+The comment token is a per-filetype registration rather than something derived
+from the syntax tree: a parser can tell you where a comment *is*, but not which
+token to write to create one, and a buffer being edited is frequently not
+parseable at that moment anyway. Like indent it works from the selections and
+commits one transaction, and it inserts at each line's first non-blank
+character so comments align with the existing indentation instead of jumping to
+column zero. Blank lines are skipped.
+
+Toggling is decided for the block as a whole: only if every affected non-blank
+line is already commented does the block uncomment. Deciding per line would
+leave a mixed block flip-flopping and never converging — a partly commented
+block instead becomes fully commented, and the next toggle clears it.
 
 ### The command prompt
 
