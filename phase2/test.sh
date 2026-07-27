@@ -708,6 +708,70 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+# Vertical movement (scm/movement.scm). The invariant that makes j/k feel right
+# is the goal column: passing through a SHORTER line must not lose the column
+# you started in, so it is remembered rather than recomputed from the clamped
+# cursor. Buffer "hello\nab\nworld": column 4 survives the 2-character line.
+assert_eq "vertical movement keeps its goal column across a short line" \
+    '(((4 4)) ((8 8)) ((13 13)))' \
+    "$(run 'hello
+ab
+world' '(begin (set-selections (list (list 4 4)))
+                (let ((start (selections))) (move-lines 1)
+                  (let ((clamped (selections))) (move-lines 1)
+                    (list start clamped (selections)))))')"
+
+assert_eq "moving back up restores the original column" '((4 4))' \
+    "$(run 'hello
+ab
+world' '(begin (set-selections (list (list 4 4))) (move-lines 1) (move-lines -1) (selections))')"
+
+assert_eq "a horizontal motion clears the goal column" '((2 2))' \
+    "$(run 'hello
+ab
+world' '(begin (set-selections (list (list 4 4))) (move-lines 1)
+                (move-characters 0) (move-lines -1) (selections))')"
+
+# with several cursors one remembered column cannot describe them all, so each
+# keeps its own
+assert_eq "multiple cursors each keep their own column" '((6 6) (7 7))' \
+    "$(run 'abcd
+efgh' '(begin (set-selections (list (list 1 1) (list 2 2))) (move-lines 1) (selections))')"
+
+assert_eq "vertical movement stops at the first and last line" '(((1 1)) ((5 5)))' \
+    "$(run 'abc
+def' '(begin (set-selections (list (list 1 1))) (move-lines -5)
+              (let ((top (selections))) (move-lines 9) (list top (selections))))')"
+
+assert_eq "j and k step through the keymap" '(((5 5)) ((1 1)))' \
+    "$(run 'abc
+def' '(begin (set-selections (list (list 1 1))) (handle-key "j")
+              (let ((down (selections))) (handle-key "k") (list down (selections))))')"
+
+# line selection composes with the ordinary operators
+assert_eq "x selects a whole line and d deletes it" \
+    '(((4 8)) ("two
+") "one
+three")' \
+    "$(run 'one
+two
+three' '(begin (set-selections (list (list 5 5))) (handle-key "x")
+                (let ((range (selections)) (text (selected-texts)))
+                  (handle-key "d") (list range text (core-buffer-text))))')"
+
+assert_eq "line selection handles a final line with no newline" '(((2 4)) ("bb"))' \
+    "$(run 'a
+bb' '(begin (set-selections (list (list 3 3))) (select-line)
+             (list (selections) (selected-texts)))')"
+
+assert_eq "b selects the previous word" '(((6 10)) ("beta"))' \
+    "$(run 'alpha beta gamma' \
+        '(begin (set-selections (list (list 11 11))) (handle-key "b")
+                (list (selections) (selected-texts)))')"
+
+assert_eq "b at the buffer start is a no-op" '((0 0))' \
+    "$(run abc '(begin (set-selections (list (list 0 0))) (select-previous-word) (selections))')"
+
 # Search (scm/search.scm). In the Kakoune model search CREATES SELECTIONS, so
 # these assert the selection-centric contract, not a cursor motion.
 assert_eq "search finds every non-overlapping match" '((0 2) (2 4))' \

@@ -38,6 +38,7 @@
     (if extend? (list anchor next) (list next next))))
 
 (define (move-characters count . rest)
+  (clear-goal-column)
   (let ((extend? (and (not (null? rest)) (car rest))))
     (set-raw-selections
       (map (lambda (selection)
@@ -60,12 +61,90 @@
               (loop (- index 1)))))))
 
 (define (move-line-boundary end? . rest)
+  (clear-goal-column)
   (let ((extend? (and (not (null? rest)) (car rest))))
     (set-raw-selections
       (map (lambda (selection)
              (let ((next (line-boundary (cadr selection) end?)))
                (if extend? (list (car selection) next) (list next next))))
            *selections*))))
+
+;; --- vertical movement ------------------------------------------------------
+;; Moving down through a short line and back up must return to the column you
+;; started in, so a "goal column" is remembered per identity rather than
+;; recomputed from the (clamped) cursor each time. Any non-vertical motion
+;; clears it, which is why the other movement entry points call
+;; clear-goal-column. The goal applies to a single cursor; with several
+;; selections each uses its own column, since one remembered column cannot
+;; describe them all.
+
+(define *goal-columns* '())             ; client name -> column in characters
+
+(define (movement-owner) (or (core-current-client) "batch"))
+(define (goal-column) (get-entry (movement-owner) *goal-columns*))
+(define (set-goal-column value)
+  (set! *goal-columns* (put-entry (movement-owner) value *goal-columns*)))
+(define (clear-goal-column)
+  (set! *goal-columns* (remove-key (movement-owner) *goal-columns*)))
+
+;; column of `offset` within its line, counted in characters (not bytes) so a
+;; multibyte line behaves like the character grid the user sees
+(define (column-of offset)
+  (- (byte-offset->character-index offset)
+     (byte-offset->character-index (line-boundary offset #f))))
+
+(define (previous-line-start start)
+  (and (> start 0) (line-boundary (- start 1) #f)))
+
+(define (next-line-start start)
+  (let ((end (line-boundary start #t)))
+    (and (< end (core-byte-length (core-buffer-text))) (+ end 1))))
+
+;; the start of the line `count` lines away, stopping at the first/last line
+(define (advance-line-start start count)
+  (cond ((= count 0) start)
+        ((> count 0)
+         (let ((next (next-line-start start)))
+           (if next (advance-line-start next (- count 1)) start)))
+        (else
+         (let ((previous (previous-line-start start)))
+           (if previous (advance-line-start previous (+ count 1)) start)))))
+
+(define (move-selection-lines selection count extend? goal)
+  (let* ((cursor (cadr selection))
+         (column (or goal (column-of cursor)))
+         (target (advance-line-start (line-boundary cursor #f) count))
+         (width (- (byte-offset->character-index (line-boundary target #t))
+                   (byte-offset->character-index target)))
+         (next (character-index->byte-offset
+                 (+ (byte-offset->character-index target) (min column width)))))
+    (if extend? (list (car selection) next) (list next next))))
+
+(define (move-lines count . rest)
+  (let* ((extend? (and (not (null? rest)) (car rest)))
+         (single? (= (length *selections*) 1))
+         (goal (and single?
+                    (or (goal-column) (column-of (cadr (car *selections*)))))))
+    (if single?
+        (set-goal-column goal)
+        (clear-goal-column))
+    (set-raw-selections
+      (map (lambda (selection)
+             (move-selection-lines selection count extend? goal))
+           *selections*))))
+
+;; select the whole line under each cursor, including its newline when present,
+;; so the ordinary operators act on complete lines
+(define (select-line)
+  (clear-goal-column)
+  (set-selections
+    (map (lambda (selection)
+           (let* ((cursor (cadr selection))
+                  (start (line-boundary cursor #f))
+                  (end (line-boundary cursor #t))
+                  (limit (core-byte-length (core-buffer-text))))
+             (list start (if (< end limit) (+ end 1) end))))
+         *selections*)))
 
 (define (ascii-between? codepoint low high)
   (and (>= codepoint low) (<= codepoint high)))
@@ -94,5 +173,28 @@
             (else (skip (+ index 1)))))))
 
 (define (select-next-word)
+  (clear-goal-column)
   (set-raw-selections
     (map (lambda (selection) (next-word-range (cadr selection))) *selections*)))
+
+;; the word ending at or before `offset`, scanning backwards; the counterpart
+;; of next-word-range, so `b` selects a word the same way `w` does
+(define (previous-word-range offset)
+  (let* ((characters (buffer-codepoints))
+         (cursor (byte-offset->character-index offset)))
+    (let skip ((index (- cursor 1)))
+      (cond ((< index 0) (list 0 0))
+            ((word-codepoint? (car (list-ref characters index)))
+             (let scan ((start index))
+               (if (and (> start 0)
+                        (word-codepoint? (car (list-ref characters (- start 1)))))
+                   (scan (- start 1))
+                   (list (character-index->byte-offset start)
+                         (character-index->byte-offset (+ index 1))))))
+            (else (skip (- index 1)))))))
+
+(define (select-previous-word)
+  (clear-goal-column)
+  (set-raw-selections
+    (map (lambda (selection) (previous-word-range (car (selection-range selection))))
+         *selections*)))

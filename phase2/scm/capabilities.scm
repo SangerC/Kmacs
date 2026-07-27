@@ -106,7 +106,8 @@
     set-selections replace-selections insert-text replace-selection apply-changeset switch-buffer
     open-file save-buffer reload-buffer merge-disk-buffer fork-buffer
     yank-selections delete-selections paste-register undo redo
-    move-characters move-line-boundary select-next-word
+    move-characters move-line-boundary select-next-word select-previous-word
+    move-lines select-line
     search-buffer select-matches select-all-matches select-matches-within
     search-next search-previous
     workspace-id set-workspace-id workspace-roots add-workspace-root

@@ -113,8 +113,9 @@ relocatable bootstrap for modules in `scm/`:
 - `shared-registers.scm` owns JSON multi-value policy and push/pull commands
   over the narrow atomic cross-session register store;
 - `activity.scm` derives per-author and live-client activity from buffer history;
-- `movement.scm` owns character, line, and word movement over decoded Unicode
-  records, including oriented extension selections;
+- `movement.scm` owns character, vertical, line, and word movement over decoded
+  Unicode records, including goal-column tracking, whole-line selection, and
+  oriented extension selections;
 - `search.scm` owns literal text search as a selection producer: all matches,
   matches within the current selections, and stepping with per-identity recall;
 - `config.scm` resolves and loads the user init file, error-contained, after
@@ -189,6 +190,25 @@ from the rope, preserves UTF-8 boundaries, rebases selections/overlays into the
 local model, and bounds syntax queries to that window. The terminal requests a
 64 KiB window; explicit API consumers may still request the full `render-view`.
 Migration now grows Scheme policy on top of these mechanisms.
+
+### Vertical movement and the goal column
+
+Until now the editor had no way to move the cursor up or down a line at all.
+`move-lines` adds it, and the invariant that makes `j`/`k` feel right is the
+**goal column**: moving down through a short line clamps the cursor, but moving
+on must return to the column you started in, so the column is remembered per
+identity rather than recomputed from the clamped cursor. Any non-vertical
+motion clears it. With several cursors one remembered column cannot describe
+them all, so each keeps its own. Columns are counted in characters, not bytes,
+so a multibyte line behaves like the grid the user sees.
+
+`select-line` selects the whole line under each cursor including its newline
+(and handles a final line without one), so `x` then `d` deletes a line through
+the ordinary operators rather than a line-specific command.
+`select-previous-word` is the counterpart of `select-next-word`: from mid-word
+it selects back to the word start, and from a word start it selects the
+previous word. Normal mode binds `j`/`k` to move, `J`/`K` to extend, `x` to
+select a line, and `b` to the previous word.
 
 ### Search as a selection producer
 
