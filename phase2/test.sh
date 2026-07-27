@@ -708,6 +708,47 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+# Indentation works from the selections like every other operator, so the lines
+# it touches are the lines the selections touch, and each command is ONE
+# transaction — a block indent is undone by a single u.
+assert_eq "indent rewrites every selected line in one transaction" \
+    '(2 1 "    aa
+    bb
+cc")' \
+    "$(run 'aa
+bb
+cc' '(begin (set-selections (list (list 0 5)))
+             (list (indent-selections) (core-buffer-version) (core-buffer-text)))')"
+
+# the affected block stays selected, so the operator repeats rather than drifts
+assert_eq "repeating indent acts on the same block" \
+    '"        aa
+        bb"' \
+    "$(run 'aa
+bb' '(begin (set-selections (list (list 0 4))) (handle-key ">") (handle-key ">")
+             (core-buffer-text))')"
+
+assert_eq "dedent reverses indent" '"aa
+bb"' \
+    "$(run 'aa
+bb' '(begin (set-selections (list (list 0 4))) (handle-key ">") (handle-key "<")
+             (core-buffer-text))')"
+
+assert_eq "dedent removes a single leading tab" '(1 "xy")' \
+    "$(run '	xy' '(begin (set-selections (list (list 0 0)))
+                          (list (dedent-selections) (core-buffer-text)))')"
+
+assert_eq "dedenting an unindented line commits nothing" '(0 "abc" 0)' \
+    "$(run abc '(begin (set-selections (list (list 0 0)))
+                        (list (dedent-selections) (core-buffer-text) (core-buffer-version)))')"
+
+# line selection composes with indent without either knowing about the other
+assert_eq "x then > indents the selected line" '"one
+    two"' \
+    "$(run 'one
+two' '(begin (set-selections (list (list 4 4))) (handle-key "x") (handle-key ">")
+              (core-buffer-text))')"
+
 # The command prompt makes every command reachable without a binding, which
 # matters because the registry is open: extensions and a user's init file add
 # commands no keymap knows about. Arguments split on spaces.

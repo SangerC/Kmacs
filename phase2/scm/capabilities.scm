@@ -109,7 +109,7 @@
     move-characters move-line-boundary select-next-word select-previous-word
     move-lines select-line
     search-buffer select-matches select-all-matches select-matches-within
-    replace-all replace-within
+    replace-all replace-within indent-selections dedent-selections
     prompt-open? prompt-text prompt-label
     search-next search-previous
     workspace-id set-workspace-id workspace-roots add-workspace-root

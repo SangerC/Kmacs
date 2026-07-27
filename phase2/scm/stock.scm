@@ -162,3 +162,4 @@
 (define-command "edit" (lambda (path) (open-file path)) "Open a file into a buffer.")
 (define-command "write" (lambda () (save-buffer)) "Save the current buffer.")
 (define-command "buffer" (lambda (name) (switch-buffer name)) "Switch to a named buffer.")
+(define-command "quit" (lambda () (core-stop)) "Stop the editor session.")

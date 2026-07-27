@@ -118,6 +118,8 @@ relocatable bootstrap for modules in `scm/`:
   oriented extension selections;
 - `prompt.scm` owns text entry: a per-identity input line whose submit action
   is a Scheme closure, the counterpart of the picker for free-form input;
+- `indent.scm` owns indent and dedent over the lines the selections touch,
+  each as a single multicursor transaction;
 - `search.scm` owns literal text search as a selection producer: all matches,
   matches within the current selections, and stepping with per-identity recall;
 - `config.scm` resolves and loads the user init file, error-contained, after
@@ -253,6 +255,17 @@ moving and deleting — the suite asserts the buffer is untouched.
 
 `/` binds the search prompt, which is what makes the search feature reachable:
 before it, a user could press `n` to repeat a pattern that nothing could set.
+
+### Indentation
+
+Indent works from the selections like every other operator, so the lines it
+touches are the lines the selections touch and `x` (select line) or a vertical
+extension composes with `>` without indent knowing about either. Each command
+is a single multicursor transaction, so a block indent is undone by one `u` and
+appears as one entry in the change stream, and dedenting an already-flush line
+commits nothing rather than an empty transaction. Dedent removes one leading
+tab or up to `indent-width` spaces. Afterwards the affected block stays
+selected, so repeating `>` indents the same lines again instead of drifting.
 
 ### The command prompt
 
