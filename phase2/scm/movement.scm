@@ -133,6 +133,17 @@
              (move-selection-lines selection count extend? goal))
            *selections*))))
 
+(define (goto-first-line)
+  (clear-goal-column)
+  (set-selections (list (list 0 0))))
+
+;; the start of the final line; with a trailing newline that is the empty line
+;; after it, which is where a user expects to land
+(define (goto-last-line)
+  (clear-goal-column)
+  (let ((start (line-boundary (core-byte-length (core-buffer-text)) #f)))
+    (set-selections (list (list start start)))))
+
 ;; select the whole line under each cursor, including its newline when present,
 ;; so the ordinary operators act on complete lines
 (define (select-line)

@@ -210,6 +210,23 @@ it selects back to the word start, and from a word start it selects the
 previous word. Normal mode binds `j`/`k` to move, `J`/`K` to extend, `x` to
 select a line, and `b` to the previous word.
 
+### Stock editing commands by composition
+
+The newer stock commands are built from existing pieces rather than as new
+operations, so they inherit their behavior instead of reimplementing it.
+`change` (`c`) is `delete` composed with entering insert mode, so it yanks,
+commits one transaction, and handles multiple cursors exactly as `delete`
+already did. `append` (`a`) collapses each selection to its end before
+inserting, so it extends what is selected instead of replacing it. `open-below`
+(`o`) and `open-above` (`O`) are a line-boundary motion plus an insert — with
+the subtlety that opening above must step back over the newline it inserted, or
+the cursor lands on the text it just pushed down rather than the new line.
+
+`g` is a prefix mode, following the same pattern as the mark and extension
+leaders: `gg` goes to the first line, `ge` to the last, and `gh`/`gl` to the
+line bounds. Every goto target leaves the prefix mode as it resolves, so the
+prefix cannot be left hanging. `U` binds redo, which had a command but no key.
+
 ### Search as a selection producer
 
 Search is not a cursor motion here. Following the Kakoune model, every search

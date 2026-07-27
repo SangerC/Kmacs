@@ -708,6 +708,47 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+# Stock editing commands built by composition rather than as new operations:
+# change is delete plus insert, so it inherits yank/transaction/multicursor.
+assert_eq "c deletes the selection, yanks it, and enters insert" \
+    '("insert" " two" ("one"))' \
+    "$(run 'one two' '(begin (set-selections (list (list 0 3))) (handle-key "c")
+                              (list (mode) (core-buffer-text) (register "\"")))')"
+
+assert_eq "a inserts at the end of the selection rather than replacing it" '("aXb" "insert")' \
+    "$(run ab '(begin (set-selections (list (list 0 1))) (handle-key "a")
+                       (handle-key "X") (list (core-buffer-text) (mode)))')"
+
+assert_eq "o opens a line below and leaves the cursor on it" \
+    '"abc
+X
+zzz"' \
+    "$(run 'abc
+zzz' '(begin (set-selections (list (list 1 1))) (handle-key "o")
+              (handle-key "X") (core-buffer-text))')"
+
+# opening above must step back over the inserted newline, not land on the text
+# it pushed down
+assert_eq "O opens a line above and leaves the cursor on it" \
+    '"X
+abc"' \
+    "$(run abc '(begin (set-selections (list (list 1 1))) (handle-key "O")
+                        (handle-key "X") (core-buffer-text))')"
+
+assert_eq "g is a prefix whose targets leave goto mode" \
+    '("goto" ((0 0)) ((8 8)) "normal")' \
+    "$(run 'aaa
+bbb
+ccc' '(begin (set-selections (list (list 5 5))) (handle-key "g")
+              (let ((prefix (mode))) (handle-key "g")
+                (let ((first (selections))) (handle-key "g") (handle-key "e")
+                  (list prefix first (selections) (mode)))))')"
+
+assert_eq "U redoes what u undid" '("abc" "bc")' \
+    "$(run abc '(begin (set-selections (list (list 0 1))) (handle-key "d") (handle-key "u")
+                        (let ((undone (core-buffer-text))) (handle-key "U")
+                          (list undone (core-buffer-text))))')"
+
 # Vertical movement (scm/movement.scm). The invariant that makes j/k feel right
 # is the goal column: passing through a SHORTER line must not lose the column
 # you started in, so it is remembered rather than recomputed from the clamped
