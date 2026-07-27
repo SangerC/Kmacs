@@ -254,6 +254,21 @@ moving and deleting — the suite asserts the buffer is untouched.
 `/` binds the search prompt, which is what makes the search feature reachable:
 before it, a user could press `n` to repeat a pattern that nothing could set.
 
+### The command prompt
+
+`:` prompts for a command name and arguments, split on spaces, so `:edit
+/tmp/x` and `:search cat` work like any other call. This matters because the
+command registry is *open*: an extension or a user's init file adds commands
+that no keymap knows about, and without a way to name one they would be
+unreachable. A mistyped name reports through the message surface rather than
+raising into the key dispatcher. `space :` opens a picker over every registered
+command with its documentation, so what an extension added is discoverable
+without reading its source.
+
+`edit`, `write`, and `buffer` expose the existing file and buffer procedures as
+commands. With these plus the prompt and search, the editor is drivable from
+the keyboard alone: open a file, move, search, edit, and save.
+
 ### Search as a selection producer
 
 Search is not a cursor motion here. Following the Kakoune model, every search

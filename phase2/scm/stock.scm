@@ -111,3 +111,54 @@
 
 ;; insert mode consumes every key it has not bound as typed text
 (set-mode-default "insert" "self-insert")
+
+;; --- the command prompt -----------------------------------------------------
+;; `:` makes every command reachable without a binding, which matters because
+;; the command registry is open: an extension or a user's init file adds
+;; commands that no keymap knows about. Arguments are split on spaces, so
+;; `:edit /tmp/x` and `:search cat` work like any other command call.
+
+(define (split-on-spaces text)
+  (let ((limit (string-length text)))
+    (let loop ((at 0) (start 0) (fields '()))
+      (cond ((= at limit)
+             (reverse (if (> at start) (cons (substring text start at) fields) fields)))
+            ((char=? (string-ref text at) #\space)
+             (loop (+ at 1) (+ at 1)
+                   (if (> at start) (cons (substring text start at) fields) fields)))
+            (else (loop (+ at 1) start fields))))))
+
+;; A mistyped command must report, not raise into the key dispatcher; the
+;; prompt contains the error, and this turns it into a useful message.
+(define (run-command-line line)
+  (let ((fields (split-on-spaces line)))
+    (if (null? fields)
+        #f
+        (let ((name (car fields)))
+          (if (command? name)
+              (apply execute-command name (cdr fields))
+              (message (string-append "no such command: " name)))))))
+
+(define-command "command-prompt"
+  (lambda () (open-prompt ":" run-command-line))
+  "Prompt for a command name and arguments.")
+
+;; Discovery, not just execution: the picker lists every registered command, so
+;; what an extension added is findable without reading its source.
+(define-command "command-picker"
+  (lambda ()
+    (let ((client (or (core-current-client) "batch")))
+      (open-picker-for client
+        (map (lambda (name)
+               (list (string-append name "  " (or (command-documentation name) ""))
+                     (lambda () (execute-command name))))
+             (sort! (command-names) string<?)))))
+  "Choose from every registered command.")
+
+(map-key "normal" ":" "command-prompt")
+(map-key "extension-leader" ":" "command-picker")
+
+;; --- files ------------------------------------------------------------------
+(define-command "edit" (lambda (path) (open-file path)) "Open a file into a buffer.")
+(define-command "write" (lambda () (save-buffer)) "Save the current buffer.")
+(define-command "buffer" (lambda (name) (switch-buffer name)) "Switch to a named buffer.")

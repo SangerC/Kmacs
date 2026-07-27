@@ -708,6 +708,43 @@ assert_eq "word selection works across Unicode and punctuation" '((4 7) "β2")' 
                 (select-next-word)
                 (list (car (selection-ranges)) (car (selected-texts))))')"
 
+# The command prompt makes every command reachable without a binding, which
+# matters because the registry is open: extensions and a user's init file add
+# commands no keymap knows about. Arguments split on spaces.
+command_tmp=$(mktemp -d)
+printf 'hello world\n' > "$command_tmp/f.txt"
+assert_eq "the command prompt opens a file by name" \
+    "(\"$command_tmp/f.txt\" \"hello world
+\")" \
+    "$(run '' "(begin (handle-key \":\")
+                 (for-each handle-key (list \"e\" \"d\" \"i\" \"t\" \" \" \"$command_tmp/f.txt\"))
+                 (handle-key \"\\r\")
+                 (list (core-buffer-name) (core-buffer-text)))")"
+
+assert_eq "the command prompt passes arguments to the command" '(((5 7)) ("at"))' \
+    "$(run 'the cat sat' \
+        '(begin (set-selections (list (list 0 0))) (handle-key ":")
+                (for-each handle-key (list "s" "e" "a" "r" "c" "h" " " "a" "t"))
+                (handle-key "\r") (list (selections) (selected-texts)))')"
+
+assert_eq "a mistyped command reports instead of raising" '("normal" ("no such command: nope"))' \
+    "$(run x '(begin (handle-key ":") (for-each handle-key (list "n" "o" "p" "e"))
+                      (handle-key "\r") (list (mode) (messages)))')"
+
+assert_eq "write saves the buffer to its file" '(#f "HELLO world
+")' \
+    "$(run '' "(begin (open-file \"$command_tmp/f.txt\")
+                      (set-selections (list (list 0 5))) (replace-selections \"HELLO\")
+                      (execute-command \"write\")
+                      (list (core-buffer-modified?) (core-buffer-text)))")"
+rm -rf "$command_tmp"
+
+# discovery, not just execution: every registered command is listable
+assert_eq "the command picker lists commands with their documentation" \
+    '("picker" "append  Insert at the end of each selection." #t)' \
+    "$(run abc '(begin (execute-command "command-picker")
+                        (list (mode) (car (picker-items)) (> (length (picker-items)) 20)))')"
+
 # The prompt (scm/prompt.scm) is the one primitive for entering TEXT, as the
 # picker is for choosing among known options. Without it a key can only run a
 # nullary command, so search could never be given a pattern from the keyboard.
