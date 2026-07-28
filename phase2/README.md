@@ -121,6 +121,8 @@ relocatable bootstrap for modules in `scm/`:
 - `indent.scm` owns indent and dedent over the lines the selections touch,
   each as a single multicursor transaction;
 - `comment.scm` owns line commenting from a per-filetype token registry;
+- `regex.scm` is a backtracking regular-expression engine over byte offsets,
+  with classes, anchors, alternation, capturing groups, and quantifiers;
 - `search.scm` owns literal text search as a selection producer: all matches,
   matches within the current selections, and stepping with per-identity recall;
 - `config.scm` resolves and loads the user init file, error-contained, after
@@ -282,6 +284,31 @@ Toggling is decided for the block as a whole: only if every affected non-blank
 line is already commented does the block uncomment. Deciding per line would
 leave a mixed block flip-flopping and never converging — a partly commented
 block instead becomes fully commented, and the next toggle clears it.
+
+### Regular expressions
+
+Search began literal, with the entry points written so a real matcher could
+replace the literal one underneath. `regex.scm` is that matcher: a backtracking
+engine supporting classes, `\d`/`\w`/`\s` and their negations, anchors,
+alternation, capturing groups, and `*` `+` `?` with lazy forms plus `{n,m}`
+counted repetition. It stays in Scheme by the boundary rule — pure data
+transformation, no resource authority, not on the per-keystroke path. It
+matches **bytes**, so offsets stay consistent with every other coordinate in
+the image and a multibyte character is matched by its byte sequence. A
+zero-width match still advances the scan, so an empty-matching pattern
+terminates rather than spinning.
+
+Regex is an explicit surface rather than a replacement for literal search: `/`
+stays literal because that is predictable and needs no escaping, while
+`select-regex-matches` selects every match and `s` narrows the current
+selections by a pattern, as in Kakoune. Because both produce selections,
+everything downstream is unchanged.
+
+`regex-replace-all` expands `\1`-style capture references, and does so **per
+match** — each match computes its own replacement text, which the multicursor
+replace already supported by accepting one string per selection. So
+`(\w+)@(\w+)` with `\2:\1` rewrites `bob@host` to `host:bob` across a whole
+buffer in one transaction.
 
 ### The command prompt
 

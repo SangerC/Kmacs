@@ -152,6 +152,82 @@
         count)
       0))
 
+;; --- regular expressions ----------------------------------------------------
+;; Literal search stays the default `/` because it is predictable and needs no
+;; escaping; regex is a separate, explicit surface. Both produce selections, so
+;; everything downstream — operators, replace, multicursor — is unchanged.
+
+(define (regex-buffer-matches pattern)
+  (regex-matches pattern (core-buffer-text)))
+
+(define (select-regex-matches pattern)
+  (let ((matches (regex-buffer-matches pattern)))
+    (if (null? matches)
+        (begin (message (string-append "no matches: " pattern)) #f)
+        (set-selections matches))))
+
+;; Kakoune's `s`: keep only the regex matches inside the current selections, so
+;; a selection bounds the pattern exactly as it bounds a literal search.
+(define (select-regex-within pattern)
+  (let* ((ranges (selection-ranges))
+         (matches (let loop ((remaining (regex-buffer-matches pattern)) (kept '()))
+                    (cond ((null? remaining) (reverse kept))
+                          ((any-range-contains? ranges (car remaining))
+                           (loop (cdr remaining) (cons (car remaining) kept)))
+                          (else (loop (cdr remaining) kept))))))
+    (if (null? matches)
+        (begin (message (string-append "no matches in selection: " pattern)) #f)
+        (set-selections matches))))
+
+;; \0..\9 in a replacement expand to that match's capture groups, \\ is a
+;; literal backslash. Each match therefore gets its OWN replacement text, which
+;; the multicursor replace already supports by taking one string per selection.
+(define (expand-replacement template captures)
+  (let ((limit (string-length template)))
+    (let loop ((at 0) (out ""))
+      (if (>= at limit)
+          out
+          (let ((c (string-ref template at)))
+            (if (and (char=? c #\\) (< (+ at 1) limit))
+                (let ((next (string-ref template (+ at 1))))
+                  (cond ((char=? next #\\) (loop (+ at 2) (string-append out "\\")))
+                        ((and (char>=? next #\0) (char<=? next #\9))
+                         (let* ((index (- (char->integer next) 48))
+                                (text (if (< index (length captures))
+                                          (or (list-ref captures index) "") "")))
+                           (loop (+ at 2) (string-append out text))))
+                        (else (loop (+ at 2) (string-append out (string next))))))
+                (loop (+ at 1) (string-append out (string c)))))))))
+
+(define (regex-replace-all pattern template)
+  (unless (string? template)
+    (error 'wrong-type-arg "the replacement must be a string"))
+  (let ((matches (regex-match-all pattern (core-buffer-text))))
+    (if (null? matches)
+        (begin (message (string-append "no matches: " pattern)) 0)
+        (begin
+          (set-selections (map (lambda (match) (list (car match) (cadr match))) matches))
+          (replace-selections
+            (map (lambda (match) (expand-replacement template (caddr match))) matches))
+          (length matches)))))
+
+(define-command "select-regex" (lambda (pattern) (select-regex-matches pattern))
+  "Select every regular-expression match in the buffer.")
+(define-command "select-regex-within" (lambda (pattern) (select-regex-within pattern))
+  "Keep only the regular-expression matches inside the current selections.")
+(define-command "regex-replace" (lambda (pattern template) (regex-replace-all pattern template))
+  "Replace every regular-expression match, expanding \\1 capture references.")
+
+;; `s` narrows the current selections by a pattern, as in Kakoune
+(define-command "select-regex-prompt"
+  (lambda ()
+    (open-prompt "select"
+      (lambda (pattern)
+        (unless (string=? pattern "") (select-regex-within pattern)))))
+  "Prompt for a pattern and keep its matches inside the selections.")
+
+(map-key "normal" "s" "select-regex-prompt")
+
 ;; --- signed, fixed-arity surface --------------------------------------------
 ;; The interactive entry points above are variadic (an omitted pattern means
 ;; "this client's last one"), which the exact-arity contract system cannot

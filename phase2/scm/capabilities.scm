@@ -73,6 +73,7 @@
     clients client-profile author-stats client-activity
     selections selection-ranges selected-texts
     search-buffer prompt-open? prompt-text prompt-label
+    regex-matches regex-captures
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
     mode option register register-typed-entries mark mark-entries messages command-names command-documentation
     shared-register-get
@@ -110,6 +111,7 @@
     move-lines select-line
     search-buffer select-matches select-all-matches select-matches-within
     replace-all replace-within indent-selections dedent-selections toggle-comment
+    regex-matches regex-captures select-regex-matches select-regex-within regex-replace-all
     prompt-open? prompt-text prompt-label
     search-next search-previous
     workspace-id set-workspace-id workspace-roots add-workspace-root

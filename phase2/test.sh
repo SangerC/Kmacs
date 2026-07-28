@@ -977,6 +977,58 @@ assert_eq "b selects the previous word" '(((6 10)) ("beta"))' \
 assert_eq "b at the buffer start is a no-op" '((0 0))' \
     "$(run abc '(begin (set-selections (list (list 0 0))) (select-previous-word) (selections))')"
 
+# The regular-expression engine (scm/regex.scm) is pure data transformation, so
+# it lives in Scheme rather than the core. It matches BYTES, keeping offsets
+# consistent with every other coordinate in the image.
+assert_eq "regex matches literals, any, and classes" '(((0 3) (4 7)) ((1 3) (5 8)))' \
+    "$(run x '(list (regex-matches "a.c" "abc axc") (regex-matches "[0-9]+" "a12 b345"))')"
+
+assert_eq "regex handles alternation, groups, and anchors" '(((0 4) (5 8)) ((4 7)))' \
+    "$(run x '(list (regex-matches "(cat|dog)s?" "cats dog bird")
+                     (regex-matches "^b.*" "abc\nbcd"))')"
+
+# the classic distinction a backtracking engine must get right
+assert_eq "greedy and lazy quantifiers differ" '(((0 6)) ((0 3) (3 6)))' \
+    "$(run x '(list (regex-matches "<.*>" "<a><b>") (regex-matches "<.*?>" "<a><b>"))')"
+
+assert_eq "counted repetition honours its bounds" '(((2 4) (5 7)) ((2 4) (5 8)) ((0 2) (2 3)))' \
+    "$(run x '(list (regex-matches "a{2}" "a aa aaa")
+                     (regex-matches "a{2,}" "a aa aaa")
+                     (regex-matches "a{1,2}" "aaa"))')"
+
+assert_eq "an escaped metacharacter is literal" '((4 7))' \
+    "$(run x '(regex-matches "a\\.c" "abc a.c")')"
+
+assert_eq "captures report the whole match and each group" '("bob@host" "bob" "host")' \
+    "$(run x '(regex-captures "(\\w+)@(\\w+)" "mail bob@host x" 0)')"
+
+# a zero-width match must still advance, or the scan would never terminate
+assert_eq "an empty-matching pattern terminates" '4' \
+    "$(run x '(length (regex-matches "x*" "abc"))')"
+
+# regex produces selections like literal search, so operators compose unchanged
+assert_eq "regex selection drives multiple cursors" '(((1 2) (4 6) (8 11)) ("1" "22" "333"))' \
+    "$(run 'a1 b22 c333' '(begin (select-regex-matches "[0-9]+")
+                                  (list (selections) (selected-texts)))')"
+
+assert_eq "s narrows the current selections by a pattern" '("foo1" "bar2")' \
+    "$(run 'foo1 bar2 | foo3' \
+        '(begin (set-selections (list (list 0 9))) (select-regex-within "[a-z]+[0-9]") (selected-texts))')"
+
+# each match gets its OWN replacement, which the multicursor replace already
+# supports by taking one string per selection
+assert_eq "regex replacement expands per-match capture references" '(2 "host:bob site:ann")' \
+    "$(run 'bob@host ann@site' \
+        '(list (regex-replace-all "(\\w+)@(\\w+)" "\\2:\\1") (core-buffer-text))')"
+
+assert_eq "a regex rewrite is one transaction" '(1 "aN bN cN")' \
+    "$(run 'a1 b2 c3' '(begin (regex-replace-all "[0-9]" "N")
+                               (list (core-buffer-version) (core-buffer-text)))')"
+
+# adding regex must not change what the literal path does
+assert_eq "literal search stays literal" '("a.c")' \
+    "$(run 'abc a.c' '(begin (select-all-matches "a.c") (selected-texts))')"
+
 # Search (scm/search.scm). In the Kakoune model search CREATES SELECTIONS, so
 # these assert the selection-centric contract, not a cursor motion.
 assert_eq "search finds every non-overlapping match" '((0 2) (2 4))' \

@@ -11,6 +11,7 @@
 (kmacs-load "editing")
 (kmacs-load "activity")
 (kmacs-load "movement")
+(kmacs-load "regex")
 (kmacs-load "search")
 (kmacs-load "indent")
 (kmacs-load "merge")

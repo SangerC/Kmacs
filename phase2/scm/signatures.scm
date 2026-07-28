@@ -275,6 +275,16 @@
 (define-signature "indent-selections" "Indent every line the selections touch; returns the line count." 'integer #f 'edit)
 (define-signature "dedent-selections" "Remove one indent level from every line the selections touch; returns the line count." 'integer #f 'edit)
 (define-signature "toggle-comment" "Comment or uncomment every line the selections touch; returns the line count." 'integer #f 'edit)
+(define-signature "regex-matches" "Return every non-overlapping regex match in a text as (start end) ranges." 'list #f 'read
+  '(pattern string "Regular expression.") '(text string "Text to search."))
+(define-signature "regex-captures" "Return the whole match and each capture group of the first match, or false." 'any #f 'read
+  '(pattern string "Regular expression.") '(text string "Text to search.") '(from integer "Byte offset to search from."))
+(define-signature "select-regex-matches" "Select every regular-expression match in the buffer." 'any #f 'edit
+  '(pattern string "Regular expression."))
+(define-signature "select-regex-within" "Keep only the regular-expression matches inside the current selections." 'any #f 'edit
+  '(pattern string "Regular expression."))
+(define-signature "regex-replace-all" "Replace every regular-expression match, expanding capture references; returns the count." 'integer #f 'edit
+  '(pattern string "Regular expression.") '(template string "Replacement, with \\1 style capture references."))
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit
