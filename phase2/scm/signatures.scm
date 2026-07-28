@@ -308,6 +308,11 @@
 (define-signature "open-fuzzy-picker-for" "Open a filter-first menu for a named client; each item is (label thunk)." 'integer #t 'trusted
   '(client string "Client whose picker opens.") '(items list "List of (label thunk) menu entries."))
 (define-signature "list-workspace-files" "List the workspace's files through the first working external source." 'list-of-string #t 'trusted)
+(define-signature "grep-project" "Search the project and return (path line column text) results." 'list #t 'trusted
+  '(pattern string "Search pattern."))
+(define-signature "visit-location" "Open a file and place a client's cursor at a 1-based line and column." 'any #t 'trusted
+  '(client string "Client to move.") '(path string "File path.")
+  '(line integer "1-based line.") '(column integer "1-based column."))
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

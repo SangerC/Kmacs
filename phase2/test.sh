@@ -924,6 +924,52 @@ assert_eq "open buffers are fuzzy-findable too" '(("notes") "no")' \
                       (handle-key "n") (handle-key "o")
                       (list (picker-items) (picker-query)))')"
 
+# Project-wide search (scm/grep.scm). The searcher is external and
+# interchangeable like the fuzzy ranker and the file lister, and the parser
+# accepts either output shape rather than assuming one tool is installed.
+assert_eq "result lines parse from both searcher formats" \
+    '(("src/a.c" 12 1 "some text") ("od:d/x.c" 3 9 "hit") ("src/b.c" 2 1 "alpha again") #f)' \
+    "$(run x '(list (grep--parse-line "src/a.c:12:some text")
+                     (grep--parse-line "od:d/x.c:3:9:hit")
+                     (grep--parse-line "./src/b.c:2:1:alpha again")
+                     (grep--parse-line "not a result line"))')"
+
+# a path may contain a colon, so the boundary is the first field that is a LINE
+# NUMBER rather than simply the first colon
+assert_eq "a colon inside a path does not break the split" '("od:d/x.c" 3 9 "hit")' \
+    "$(run x '(grep--parse-line "od:d/x.c:3:9:hit")')"
+
+grep_tmp=$(mktemp -d)
+mkdir -p "$grep_tmp/src"
+printf 'int alpha;\nint beta;\n' > "$grep_tmp/src/a.c"
+printf 'no match here\nalpha again\n' > "$grep_tmp/src/b.c"
+assert_eq "searching the project reports path, line, column and text" \
+    '(("src/b.c" 2 1 "alpha again") ("src/a.c" 1 5 "int alpha;"))' \
+    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
+        /home/user/Kmacs/phase2/kmacs.scm '' '(grep-project "alpha")')"
+
+# choosing a result must land the cursor ON the match, not merely in the file
+assert_eq "choosing a result jumps to the matching text" '("src/b.c" "alpha")' \
+    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
+        /home/user/Kmacs/phase2/kmacs.scm '' \
+        '(begin (grep-picker "alpha") (handle-key "\r")
+                (let ((at (car (car (selection-ranges)))))
+                  (list (core-buffer-name) (core-buffer-slice at (+ at 5)))))')"
+
+# results land in the ordinary picker, so they narrow fuzzily for free
+assert_eq "results are fuzzy-narrowable like any other picker" '("src/a.c:1  int alpha;")' \
+    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
+        /home/user/Kmacs/phase2/kmacs.scm '' \
+        '(begin (grep-picker "alpha") (handle-key "a") (handle-key "c") (picker-items))')"
+# run in the temp tree: searching from the suite's own directory would find the
+# pattern in this very file
+assert_eq "a pattern with no matches reports and opens nothing" \
+    '(0 ("no matches: nothing-here-at-all"))' \
+    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
+        /home/user/Kmacs/phase2/kmacs.scm '' \
+        '(list (grep-picker "nothing-here-at-all") (messages))')"
+rm -rf "$grep_tmp"
+
 # Discoverability (scm/help.scm) is derived from the live registries, so an
 # extension's or a user init file's bindings appear without registering
 # anything and documentation cannot drift from behaviour.

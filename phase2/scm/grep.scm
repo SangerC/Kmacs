@@ -1,0 +1,157 @@
+;;; Project-wide search, presented as a results picker.
+;;;
+;;; The searcher is external and interchangeable, exactly like the fuzzy
+;;; ranker and the file lister: ripgrep if it is installed, plain grep
+;;; otherwise, and the parser accepts either output shape. Results land in the
+;;; ordinary picker, so they are fuzzy-narrowable for free and choosing one
+;;; jumps there through the same machinery a definition jump uses.
+;;;
+;;; Searching runs through core-capture, which blocks the event loop, so the
+;;; result count is capped rather than letting a broad pattern stall a session.
+
+(define *grep-command-templates*
+  ;; each is a prefix; the shell-quoted pattern is appended
+  (list "rg --vimgrep --no-heading --color never --"
+        "grep -rnI --"))
+
+(define-option "grep-result-limit" 2000
+  (lambda (value) (and (integer? value) (> value 0))))
+
+(define (register-grep-command template)
+  (set! *grep-command-templates* (cons template *grep-command-templates*))
+  template)
+
+;; Both `rg --vimgrep` (path:line:column:text) and `grep -rn`
+;; (path:line:text) are accepted. A path may itself contain a colon, so the
+;; fields are taken from the LEFT and validated: the shape is decided by
+;; whether the third field is numeric, not by counting separators.
+(define (grep--parse-line line)
+  (let ((limit (string-length line)))
+    (define (colon-at from)
+      (let loop ((at from))
+        (cond ((>= at limit) #f)
+              ((char=? (string-ref line at) #\:) at)
+              (else (loop (+ at 1))))))
+    ;; Try each colon as the path/line boundary and take the first that yields
+    ;; a line NUMBER, so a path that itself contains a colon still parses
+    ;; ("od:d/x.c:3:9:hit" is path "od:d/x.c", not path "od").
+    (let try ((first (colon-at 0)))
+      (and first
+           (let ((second (colon-at (+ first 1))))
+             (and second
+                  (let ((line-number (string->number (substring line (+ first 1) second))))
+                    (if (and line-number (> line-number 0))
+                        (let* ((path (grep--strip-prefix (substring line 0 first)))
+                               (third (colon-at (+ second 1)))
+                               (column (and third
+                                            (string->number
+                                              (substring line (+ second 1) third)))))
+                          (if (and column (> column 0))
+                              (list path line-number column
+                                    (substring line (+ third 1) limit))
+                              (list path line-number 1
+                                    (substring line (+ second 1) limit))))
+                        (try second)))))))))
+
+;; searchers invoked with an explicit "." report "./path"; carry the path the
+;; user would recognise
+(define (grep--strip-prefix path)
+  (if (and (> (string-length path) 2) (string=? (substring path 0 2) "./"))
+      (substring path 2)
+      path))
+
+(define (grep--trim text)
+  (let ((limit (string-length text)))
+    (let loop ((at 0))
+      (cond ((>= at limit) "")
+            ((member (string (string-ref text at)) '(" " "\t")) (loop (+ at 1)))
+            (else (substring text at limit))))))
+
+;; Try each searcher until one runs. Exit 1 from rg or grep means "no matches",
+;; which is an answer; 127 means the tool is absent, so move on to the next.
+(define (grep-project pattern)
+  (unless (and (string? pattern) (not (string=? pattern "")))
+    (error 'empty-pattern "the search pattern must not be empty"))
+  (let loop ((templates *grep-command-templates*))
+    (if (null? templates)
+        '()
+        (let* ((result (core-capture
+                         ;; the explicit "." makes the searcher walk the tree
+                         ;; rather than depending on how it treats stdin
+                         (string-append (car templates) " "
+                                        (fuzzy--shell-quote pattern) " .")))
+               (status (car result)))
+          (if (= status 127)
+              (loop (cdr templates))
+              (let ((limit (option "grep-result-limit")))
+                (let parse ((lines (fuzzy--split-lines (cadr result)))
+                            (count 0) (out '()))
+                  (if (or (null? lines) (>= count limit))
+                      (reverse out)
+                      (let ((entry (grep--parse-line (car lines))))
+                        (parse (cdr lines)
+                               (if entry (+ count 1) count)
+                               (if entry (cons entry out) out)))))))))))
+
+;; Open `path` and put the cursor at a 1-based line and column, the coordinate
+;; system every command-line searcher reports. Generic on purpose: it is not
+;; LSP-specific, so any producer of file positions can reuse it.
+(define (visit-location client path line column)
+  (let ((name (open-file path)))
+    (let ((offset (lsp-byte-of-position (core-buffer-text)
+                                        (max 0 (- line 1))
+                                        (max 0 (- column 1))
+                                        "utf-8")))
+      ;; Steering a client from inside its own request would have its seeded
+      ;; cursor overwritten by the request's context save, so move the live
+      ;; selection in that case and the stored one otherwise. Self-visits need
+      ;; no steering at all — open-file already moved this connection — which
+      ;; is also why this works in the batch host, where there is no session
+      ;; event loop for core-steer-client to reach.
+      (if (equal? client (core-current-client))
+          (set-selections (list (list offset offset)))
+          (begin
+            (set-client-selection client name (list (list offset offset)))
+            (core-steer-client client name)))
+      name)))
+
+(define (grep--label entry)
+  (string-append (car entry) ":" (number->string (cadr entry))
+                 "  " (grep--trim (cadddr entry))))
+
+(define (grep-picker pattern)
+  (let* ((client (or (core-current-client) "batch"))
+         (results (grep-project pattern)))
+    (if (null? results)
+        (begin (message (string-append "no matches: " pattern)) 0)
+        (begin
+          (open-fuzzy-picker-for client
+            (map (lambda (entry)
+                   (list (grep--label entry)
+                         (lambda ()
+                           (visit-location client (car entry) (cadr entry) (caddr entry)))))
+                 results))
+          (length results)))))
+
+(define-command "grep" (lambda (pattern) (grep-picker pattern))
+  "Search the project and show the results in a picker.")
+
+(define-command "grep-prompt"
+  (lambda ()
+    (set-mode "normal")
+    (open-prompt "grep"
+      (lambda (pattern) (unless (string=? pattern "") (grep-picker pattern)))))
+  "Prompt for a pattern and search the project.")
+
+;; search the word under the cursor without typing it again
+(define-command "grep-selection"
+  (lambda ()
+    (set-mode "normal")
+    (let ((texts (selected-texts)))
+      (if (or (null? texts) (string=? (car texts) ""))
+          (message "nothing selected to search for")
+          (grep-picker (car texts)))))
+  "Search the project for the current selection.")
+
+(map-key "extension-leader" "/" "grep-prompt")
+(map-key "extension-leader" "*" "grep-selection")

@@ -140,6 +140,7 @@ relocatable bootstrap for modules in `scm/`:
   steering a client to a rostered location over `core-steer-client`;
 - `fuzzy.scm` owns fuzzy matching and dispatch to an external finder;
 - `find-file.scm` finds workspace files and buffers through that machinery;
+- `grep.scm` searches the project through an external searcher into a picker;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -429,6 +430,28 @@ Registering a finder names a program to run, so it is trusted; *using* the
 configured one is not, because the command is fixed by that registration and
 the query and candidates are shell-quoted — the same reasoning that lets the
 git surface be edit authority while `pipe-selections` is trusted-only.
+
+### Project-wide search
+
+`space /` prompts for a pattern and `space *` searches for the current
+selection. The searcher is external and interchangeable, exactly like the fuzzy
+ranker and the file lister: ripgrep when installed, plain `grep` otherwise, and
+the parser accepts either output shape rather than assuming a tool. Results
+land in the **ordinary picker**, so they narrow fuzzily for free and choosing
+one jumps through the same machinery a definition jump uses — the cursor lands
+on the match, not merely in the file.
+
+Two parsing details earn their keep. A path may contain a colon, so the
+path/line boundary is the first field that is a *line number* rather than
+simply the first colon: `od:d/x.c:3:9:hit` is the path `od:d/x.c`. And a
+searcher invoked with an explicit path reports `./src/a.c`, so the prefix is
+stripped to the path a user would recognise.
+
+`visit-location` is deliberately generic — not LSP-specific — so any producer
+of file positions can reuse it. It skips steering when a client visits a
+location itself, since opening the file already moved that connection; that
+also makes it work in the batch host, where there is no session event loop for
+`core-steer-client` to reach.
 
 ### The command prompt
 

@@ -41,6 +41,7 @@
 (kmacs-load "ibuffer")
 (kmacs-load "config")
 (kmacs-load "find-file")
+(kmacs-load "grep")
 (kmacs-load "help")
 (kmacs-load "capabilities")
 (kmacs-load "signatures")

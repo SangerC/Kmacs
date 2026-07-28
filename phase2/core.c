@@ -2992,6 +2992,17 @@ static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
         dup2(descriptors[1], STDOUT_FILENO);
         dup2(descriptors[1], STDERR_FILENO);
         close(descriptors[1]);
+        /* A captured command is non-interactive by definition, and this
+           call blocks the event loop until it exits. Inheriting stdin lets
+           a tool that reads it when not on a terminal — ripgrep searches
+           stdin rather than the tree — block the whole session forever, so
+           give the child an immediately-empty stdin. A pipeline inside the
+           command still supplies its own stdin. */
+        int null_fd = open("/dev/null", O_RDONLY);
+        if (null_fd >= 0) {
+            dup2(null_fd, STDIN_FILENO);
+            close(null_fd);
+        }
         execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
         _exit(127);
     }
