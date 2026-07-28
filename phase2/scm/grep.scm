@@ -87,11 +87,21 @@
                 (let parse ((lines (fuzzy--split-lines (cadr result)))
                             (count 0) (out '()))
                   (if (or (null? lines) (>= count limit))
-                      (reverse out)
+                      ;; ripgrep walks files in parallel, so its output order
+                      ;; varies between runs; order by path then line so the
+                      ;; list reads like a file listing and is reproducible
+                      (sort! (reverse out) grep--before?)
                       (let ((entry (grep--parse-line (car lines))))
                         (parse (cdr lines)
                                (if entry (+ count 1) count)
                                (if entry (cons entry out) out)))))))))))
+
+(define (grep--before? a b)
+  (cond ((string<? (car a) (car b)) #t)
+        ((string<? (car b) (car a)) #f)
+        ((< (cadr a) (cadr b)) #t)
+        ((> (cadr a) (cadr b)) #f)
+        (else (< (caddr a) (caddr b)))))
 
 ;; Open `path` and put the cursor at a 1-based line and column, the coordinate
 ;; system every command-line searcher reports. Generic on purpose: it is not

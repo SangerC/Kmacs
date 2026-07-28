@@ -2972,11 +2972,33 @@ static s7_pointer core_job_kill(s7_scheme *sc, s7_pointer args)
     return s7_t(sc);
 }
 
+/* Milliseconds a captured command may run before it is killed. This call
+   blocks the event loop, so an unbounded one lets a slow or wedged tool freeze
+   every client of a session; the cap turns that into a reportable status. */
+#define CAPTURE_DEFAULT_TIMEOUT_MS 10000
+#define CAPTURE_TIMEOUT_STATUS 124      /* the convention timeout(1) uses */
+
+static long monotonic_millis(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long)now.tv_sec * 1000L + now.tv_nsec / 1000000L;
+}
+
 static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
 {
     s7_pointer command = s7_car(args);
     if (!s7_is_string(command))
         return s7_wrong_type_arg_error(sc, "core-capture", 1, command, "a string");
+    long timeout_ms = CAPTURE_DEFAULT_TIMEOUT_MS;
+    if (s7_is_pair(s7_cdr(args))) {
+        s7_pointer given = s7_cadr(args);
+        if (!s7_is_integer(given))
+            return s7_wrong_type_arg_error(sc, "core-capture", 2, given, "an integer");
+        timeout_ms = (long)s7_integer(given);
+        if (timeout_ms <= 0)
+            timeout_ms = CAPTURE_DEFAULT_TIMEOUT_MS;
+    }
     int descriptors[2];
     if (pipe(descriptors) < 0)
         return core_error(sc, "process-error", strerror(errno));
@@ -3003,15 +3025,38 @@ static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
             dup2(null_fd, STDIN_FILENO);
             close(null_fd);
         }
+        /* Lead a new process group. The shell may fork its own children, and
+           killing only the shell would orphan them, leaving the work we timed
+           out on still running. */
+        setpgid(0, 0);
         execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
         _exit(127);
     }
     close(descriptors[1]);
+    setpgid(pid, pid);                  /* also set here; the child races us */
     char *output = NULL;
     size_t length = 0;
     size_t capacity = 0;
     char chunk[4096];
+    long deadline = monotonic_millis() + timeout_ms;
+    bool timed_out = false;
     for (;;) {
+        long remaining = deadline - monotonic_millis();
+        if (remaining <= 0) {
+            timed_out = true;
+            break;
+        }
+        struct pollfd waiting = {.fd = descriptors[0], .events = POLLIN};
+        int ready = poll(&waiting, 1, (int)remaining);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (ready == 0) {
+            timed_out = true;
+            break;
+        }
         ssize_t got = read(descriptors[0], chunk, sizeof(chunk));
         if (got < 0) {
             if (errno == EINTR)
@@ -3027,12 +3072,19 @@ static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
         memcpy(output + length, chunk, (size_t)got);
         length += (size_t)got;
     }
+    /* A timed-out child is killed rather than left behind holding the pipe;
+       whatever it produced before the deadline is still returned. */
+    if (timed_out) {
+        kill(-pid, SIGKILL);            /* the whole group */
+        kill(pid, SIGKILL);             /* and the shell, if setpgid lost the race */
+    }
     close(descriptors[0]);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
         ;
-    int code = WIFEXITED(status) ? WEXITSTATUS(status)
-                                 : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
+    int code = timed_out ? CAPTURE_TIMEOUT_STATUS
+                         : (WIFEXITED(status) ? WEXITSTATUS(status)
+                            : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1));
     s7_pointer text =
         s7_make_string_with_length(sc, output ? output : "", (s7_int)length);
     free(output);
@@ -3180,8 +3232,8 @@ static void define_primitives(s7_scheme *sc)
                        "Write bytes to a spawned process's stdin; return the byte count.");
     s7_define_function(sc, "core-job-kill", core_job_kill, 1, 0, false,
                        "Terminate a spawned job; #f if the id is not live.");
-    s7_define_function(sc, "core-capture", core_capture, 1, 0, false,
-                       "Run a shell command to completion; return (exit-code merged-output).");
+    s7_define_function(sc, "core-capture", core_capture, 1, 1, false,
+                       "Run a shell command under a timeout; return (exit-code merged-output).");
     s7_define_function(sc, "core-steer-client", core_steer_client, 2, 0, false,
                        "Move another client's view to a buffer and notify it; #f if not connected.");
 }

@@ -683,8 +683,14 @@ second client still evaluates immediately.
 
 ### Synchronous capture and the git extension
 
-`core-capture` runs a shell command to completion and returns
-`(exit-code merged-output)`. Unlike `spawn-job` it blocks the event loop for
+`core-capture` runs a shell command under a deadline and returns
+`(exit-code merged-output)`. Because it blocks the event loop, an unbounded
+command would freeze every client of a session, so it is capped (ten seconds by
+default, overridable per call) and an overrun is reported as status 124 — the
+convention `timeout(1)` uses — with whatever output arrived first. The child
+leads its own **process group** and the group is killed, since a shell forks
+its own children and killing only the shell would leave the timed-out work
+running. Unlike `spawn-job` it blocks the event loop for
 the duration, so it is a user-action-band mechanism for short commands, not a
 substitute for the async pipe. Process authority stays native and trusted: the
 allowlist-complement sweep denies `core-capture` to every confined profile, so

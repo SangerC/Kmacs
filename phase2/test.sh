@@ -924,6 +924,27 @@ assert_eq "open buffers are fuzzy-findable too" '(("notes") "no")' \
                       (handle-key "n") (handle-key "o")
                       (list (picker-items) (picker-query)))')"
 
+# core-capture blocks the event loop, so an unbounded command would freeze
+# every client of a session. A deadline turns that into a reportable status.
+assert_eq "a captured command that overruns is killed and reported" '(124 "early")' \
+    "$(run x '(core-capture "printf early; sleep 30" 300)')"
+
+assert_eq "commands finishing inside the deadline are unaffected" '((3 "hi") (0 "ok"))' \
+    "$(run x '(list (core-capture "printf hi; exit 3" 5000) (core-capture "printf ok" 5000))')"
+
+# the shell may fork its own children, so killing only the shell would leave
+# the timed-out work running; the whole process group has to go
+capture_tmp=$(mktemp -d)
+printf '#!/bin/sh\nsleep 47\n' > "$capture_tmp/kmacs_orphan_probe.sh"
+chmod +x "$capture_tmp/kmacs_orphan_probe.sh"
+run x "(core-capture \"printf early; $capture_tmp/kmacs_orphan_probe.sh\" 300)" >/dev/null
+sleep 0.4
+if ps -eo args 2>/dev/null | grep -v grep | grep -q kmacs_orphan_probe; then
+    printf 'FAIL: a timed-out command left a grandchild running\n' >&2
+    exit 1
+fi
+rm -rf "$capture_tmp"
+
 # The jump list (scm/jumps.scm). Browser semantics: going back from a position
 # records it so forward returns there, and a NEW jump discards forward history.
 assert_eq "back and forward move between recorded places" '(("other" 4) ("*scratch*" 2) ("other" 4))' \
@@ -993,12 +1014,12 @@ mkdir -p "$grep_tmp/src"
 printf 'int alpha;\nint beta;\n' > "$grep_tmp/src/a.c"
 printf 'no match here\nalpha again\n' > "$grep_tmp/src/b.c"
 assert_eq "searching the project reports path, line, column and text" \
-    '(("src/b.c" 2 1 "alpha again") ("src/a.c" 1 5 "int alpha;"))' \
+    '(("src/a.c" 1 5 "int alpha;") ("src/b.c" 2 1 "alpha again"))' \
     "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
         /home/user/Kmacs/phase2/kmacs.scm '' '(grep-project "alpha")')"
 
 # choosing a result must land the cursor ON the match, not merely in the file
-assert_eq "choosing a result jumps to the matching text" '("src/b.c" "alpha")' \
+assert_eq "choosing a result jumps to the matching text" '("src/a.c" "alpha")' \
     "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
         /home/user/Kmacs/phase2/kmacs.scm '' \
         '(begin (grep-picker "alpha") (handle-key "\r")
@@ -1013,7 +1034,7 @@ assert_eq "results are fuzzy-narrowable like any other picker" '("src/a.c:1  int
 # the payoff: a long-distance jump is undoable. Recording happens when the
 # search is REQUESTED, so the departure point is the one the user was at.
 assert_eq "ctrl-o returns from a grep jump and ctrl-i goes back to it" \
-    '(("src/b.c" 14) ("*scratch*" 6) ("src/b.c" 14))' \
+    '(("src/a.c" 4) ("*scratch*" 6) ("src/a.c" 4))' \
     "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
         /home/user/Kmacs/phase2/kmacs.scm 'start buffer' \
         '(begin (set-selections (list (list 6 6)))
