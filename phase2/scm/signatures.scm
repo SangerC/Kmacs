@@ -291,6 +291,8 @@
   '(pattern string "Regular expression."))
 (define-signature "remove-selections" "Drop the selections containing a match." 'any #f 'edit
   '(pattern string "Regular expression."))
+(define-signature "pipe-selections" "Filter each selection through a shell command; returns the count." 'integer #t 'trusted
+  '(command string "Shell command receiving each selection on stdin."))
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

@@ -125,6 +125,7 @@ relocatable bootstrap for modules in `scm/`:
   with classes, anchors, alternation, capturing groups, and quantifiers;
 - `selection-ops.scm` refines the selection list itself: splitting one
   selection into many and filtering which survive;
+- `pipe.scm` filters selections through external commands, trusted-only;
 - `search.scm` owns literal text search as a selection producer: all matches,
   matches within the current selections, and stepping with per-identity recall;
 - `config.scm` resolves and loads the user init file, error-contained, after
@@ -332,6 +333,29 @@ not a representable state.
 
 Keep and remove live under the extension leader rather than on `K`, which
 normal mode already uses to extend a selection upward.
+
+### Piping selections through commands
+
+`|` feeds each selection to a shell command on stdin and replaces it with that
+command's stdout, so `sort`, `tr`, `jq`, or any script becomes an editor
+operation without the editor knowing anything about it. Every selection is
+filtered and the results commit as one transaction, so a multicursor pipe is
+undone by a single `u` — split a line on commas, pipe through `tr`, and each
+field is rewritten independently in one step.
+
+Two details make it behave: selection text is arbitrary buffer content, so the
+POSIX single-quoting has to be exact (an apostrophe closes, escapes, and
+reopens the quote), and a trailing newline the input did not have is dropped,
+because filters like `sort` terminate their output with one whether or not the
+input had it — adding it back would silently grow the buffer on every pipe.
+
+Authority is the interesting part. The git surface is edit authority because it
+only ever runs *specific* git subcommands; this runs an **arbitrary** command,
+so granting it to a confined profile would hand that profile a shell. It is
+therefore trusted-only — the allowlist-complement sweep keeps it out of both
+confined worlds, and being Tier A it never projects to an agent tool schema
+either. The tests assert both, including that the denied side effect really
+does not occur.
 
 ### The command prompt
 

@@ -1070,6 +1070,55 @@ assert_eq "splitting then editing drives every cursor" '"X,X,X"' \
     "$(run 'a,b,c' '(begin (set-selections (list (list 0 5))) (split-selections ",")
                             (replace-selections "X") (core-buffer-text))')"
 
+# Piping selections through external commands (scm/pipe.scm): any filter
+# becomes an editor operation without the editor knowing about it.
+assert_eq "a selection is replaced by the command's output" '"HELLO world"' \
+    "$(run 'hello world' '(begin (set-selections (list (list 0 5)))
+                                  (pipe-selections "tr a-z A-Z") (core-buffer-text))')"
+
+assert_eq "every selection is filtered in one transaction" '(1 "A,B,C")' \
+    "$(run 'a,b,c' '(begin (set-selections (list (list 0 5))) (split-selections ",")
+                            (pipe-selections "tr a-z A-Z")
+                            (list (core-buffer-version) (core-buffer-text)))')"
+
+# filters like sort terminate output with a newline whether or not the input
+# had one; adding it back would grow the buffer on every pipe
+assert_eq "a trailing newline the input lacked is not introduced" '("a
+b
+c" 5)' \
+    "$(run 'c
+a
+b' '(begin (set-selections (list (list 0 5))) (pipe-selections "sort")
+            (list (core-buffer-text) (core-byte-length (core-buffer-text))))')"
+
+# selection text is arbitrary buffer content, so the shell quoting must be
+# exact; the apostrophe is built in Scheme to keep it out of the shell here
+assert_eq "an apostrophe in the selection survives the round trip" '#t' \
+    "$(run '' '(let ((quote-char (string (integer->char 39))))
+                 (insert-text (string-append "it" quote-char "s here"))
+                 (set-selections (list (list 0 6)))
+                 (pipe-selections "cat")
+                 (string=? (core-buffer-text) (string-append "it" quote-char "s here")))')"
+
+# unlike git, which only runs specific subcommands, this runs ARBITRARY shell,
+# so no confined profile may reach it
+assert_eq "piping is denied to both confined profiles" '("denied" "denied")' \
+    "$(run abc \
+        '(list (catch #t (lambda ()
+                           (eval-string "(pipe-selections \"tr a-z A-Z\")" (capability-environment "editor"))
+                           "allowed")
+                         (lambda error "denied"))
+               (catch #t (lambda ()
+                           (eval-string "(pipe-selections \"tr a-z A-Z\")" (capability-environment "readonly"))
+                           "allowed")
+                         (lambda error "denied")))')"
+
+# Tier A, so it never projects to an agent tool schema either
+assert_eq "piping is absent from the projected tool schemas" '(#f #t)' \
+    "$(run '' '(let ((schemas (tool-schemas)))
+                 (list (pair? (regex-matches "pipe_selections" schemas))
+                       (pair? (regex-matches "core_buffer_text" schemas))))')"
+
 # Search (scm/search.scm). In the Kakoune model search CREATES SELECTIONS, so
 # these assert the selection-centric contract, not a cursor motion.
 assert_eq "search finds every non-overlapping match" '((0 2) (2 4))' \
