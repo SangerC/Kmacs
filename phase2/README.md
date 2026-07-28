@@ -142,6 +142,8 @@ relocatable bootstrap for modules in `scm/`:
 - `find-file.scm` finds workspace files and buffers through that machinery;
 - `grep.scm` searches the project through an external searcher into a picker;
 - `jumps.scm` records long-distance moves so they can be walked back;
+- `macros.scm` records and replays the key stream into ordinary registers;
+- `text-ops.scm` owns case conversion, surrounding, and whitespace trimming;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -431,6 +433,44 @@ Registering a finder names a program to run, so it is trusted; *using* the
 configured one is not, because the command is fixed by that registration and
 the query and candidates are shell-quoted — the same reasoning that lets the
 git surface be edit authority while `pipe-selections` is trusted-only.
+
+### Keyboard macros
+
+`q` starts recording into a register and `q` again stops it; `@` replays. What
+is recorded is the **key stream**, not a list of commands. That sounds like the
+less structured choice for a Scheme editor, but it is the more faithful one:
+keys are what `handle-key` dispatches, so a recording captures mode changes,
+text typed in insert mode, and characters entered into a prompt or picker
+filter — none of which are commands. A test pins that `i H i escape` replays as
+literal typing. Replaying feeds the keys back through the same dispatcher, so a
+macro can do exactly what a person could and nothing more.
+
+A macro lives in an ordinary **register**, because a register already holds a
+list of strings and a key sequence is exactly that; macros therefore inherit
+the register picker and the typed register lanes with nothing macro-specific.
+
+Two details keep it honest. The key that *stops* recording is dispatched before
+the stop runs, so it is dropped — otherwise every macro would end by stopping
+itself. And replaying inside a recording stores the invocation rather than the
+expansion, so a macro that calls another stays compact instead of inlining it.
+
+Key dispatch is the hot path, so recording hangs off a single `*key-observer*`
+variable that is installed only while some client is recording; when nobody is,
+the cost is one test per keystroke.
+
+### Small text operators
+
+`~` swaps case, `space u` / `space l` change it, `space s` wraps the selections
+in a delimiter and `space S` unwraps them, and `space w` strips trailing
+whitespace. Each has the same shape — read the selections, compute one
+replacement each, commit once — so multicursor support and single-transaction
+undo come for free rather than being implemented per operator.
+
+Case conversion is ASCII-only, deliberately: s7 strings are byte strings, and a
+byte-wise upcase of UTF-8 would corrupt multibyte characters, so bytes above
+ASCII are left alone (`café` becomes `CAFé`). Unwrapping removes a delimiter
+only when both ends actually match, and trimming a clean buffer commits nothing
+rather than manufacturing a version.
 
 ### The jump list
 

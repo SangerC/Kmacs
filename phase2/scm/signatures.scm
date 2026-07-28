@@ -317,6 +317,16 @@
 (define-signature "jump-back" "Return to the previous jump location." 'any #f 'edit)
 (define-signature "jump-forward" "Go forward to the next jump location." 'any #f 'edit)
 (define-signature "jump-list" "Return the recorded jump locations as (buffer offset), oldest first." 'list #f 'read)
+(define-signature "macro-keys" "Return the keys recorded in a macro register." 'list-of-string #f 'read
+  '(name string "Register holding the macro."))
+(define-signature "macro-recording?" "Report whether the requesting client is recording a macro." 'boolean #f 'read)
+(define-signature "upcase-selections" "Upper-case every selection." 'integer #f 'edit)
+(define-signature "downcase-selections" "Lower-case every selection." 'integer #f 'edit)
+(define-signature "swap-case-selections" "Swap the case of every selection." 'integer #f 'edit)
+(define-signature "surround-selections" "Wrap every selection in a delimiter pair." 'integer #f 'edit
+  '(opening string "Opening delimiter."))
+(define-signature "unsurround-selections" "Remove one matching delimiter from each end of every selection." 'integer #f 'edit)
+(define-signature "trim-trailing-whitespace" "Strip trailing spaces and tabs from every line." 'integer #f 'edit)
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

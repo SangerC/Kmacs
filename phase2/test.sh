@@ -945,6 +945,101 @@ if ps -eo args 2>/dev/null | grep -v grep | grep -q kmacs_orphan_probe; then
 fi
 rm -rf "$capture_tmp"
 
+# Text operators (scm/text-ops.scm) are all the same shape: read the
+# selections, compute one replacement each, commit once. Multicursor support
+# and single-transaction undo therefore come for free.
+assert_eq "case conversion applies to every cursor in one transaction" '(1 "AA BB CC")' \
+    "$(run 'aa bb cc' '(begin (select-regex-matches "\\w+") (upcase-selections)
+                               (list (core-buffer-version) (core-buffer-text)))')"
+
+assert_eq "swapping case inverts each letter" '"hELLO wORLD"' \
+    "$(run 'Hello World' '(begin (set-selections (list (list 0 11))) (swap-case-selections)
+                                  (core-buffer-text))')"
+
+# s7 strings are bytes, so a byte-wise upcase would corrupt UTF-8; anything
+# above ASCII is left alone rather than mangled
+assert_eq "multibyte characters survive case conversion" '"CAFé"' \
+    "$(run 'café' '(begin (set-selections (list (list 0 5))) (upcase-selections)
+                           (core-buffer-text))')"
+
+assert_eq "surround and unsurround round-trip" '("(abc)" "abc")' \
+    "$(run abc '(begin (set-selections (list (list 0 3))) (surround-selections "(")
+                        (let ((wrapped (core-buffer-text)))
+                          (set-selections (list (list 0 5))) (unsurround-selections)
+                          (list wrapped (core-buffer-text))))')"
+
+# stripping ends blindly would eat unrelated characters
+assert_eq "unsurround leaves unmatched delimiters alone" '"(abc]"' \
+    "$(run '(abc]' '(begin (set-selections (list (list 0 5))) (unsurround-selections)
+                            (core-buffer-text))')"
+
+assert_eq "trailing spaces and tabs are stripped from every line" '(2 "a
+b
+c")' \
+    "$(run 'a   
+b	
+c' '(list (trim-trailing-whitespace) (core-buffer-text))')"
+
+# a clean buffer must not gain a version from a no-op
+assert_eq "trimming a clean buffer commits nothing" '(0 0)' \
+    "$(run clean '(list (trim-trailing-whitespace) (core-buffer-version))')"
+
+# Keyboard macros (scm/macros.scm) record the KEY STREAM rather than commands.
+# That is the more faithful choice: keys are what handle-key dispatches, so a
+# recording captures mode changes and typed text, which are not commands.
+assert_eq "a recorded macro replays its edits" '(("w" "d") " bb cc dd" "   dd")' \
+    "$(run 'aa bb cc dd' '(begin (set-selections (list (list 0 0)))
+                                  (handle-key "q") (handle-key "a")
+                                  (handle-key "w") (handle-key "d")
+                                  (handle-key "q")
+                                  (let ((keys (macro-keys "a")) (once (core-buffer-text)))
+                                    (replay-macro "a" 2)
+                                    (list keys once (core-buffer-text))))')"
+
+# the key that stops recording is dispatched first, so it must be dropped or
+# every macro would end by stopping itself
+assert_eq "the stopping key is not part of the macro" '("w" "d")' \
+    "$(run 'aa bb' '(begin (handle-key "q") (handle-key "a")
+                            (handle-key "w") (handle-key "d") (handle-key "q")
+                            (macro-keys "a"))')"
+
+# text typed in insert mode is not a command, which is exactly why keys are
+# what gets recorded
+assert_eq "insert-mode typing is captured verbatim" '(("i" "H" "i" "escape") "Hix")' \
+    "$(run x '(begin (set-selections (list (list 0 0)))
+                      (handle-key "q") (handle-key "c")
+                      (handle-key "i") (handle-key "H") (handle-key "i") (handle-key "escape")
+                      (handle-key "q")
+                      (list (macro-keys "c") (core-buffer-text)))')"
+
+assert_eq "the at key replays a macro" '("normal" "  cc")' \
+    "$(run 'aa bb cc' '(begin (set-selections (list (list 0 0)))
+                               (handle-key "q") (handle-key "b")
+                               (handle-key "w") (handle-key "d") (handle-key "q")
+                               (handle-key "@") (handle-key "b")
+                               (list (mode) (core-buffer-text)))')"
+
+# replaying inside a recording stores the invocation, not the expansion, so a
+# macro stays compact instead of inlining whatever it called
+assert_eq "replayed keys are not re-recorded" '(("w" "d") ("@" "a"))' \
+    "$(run 'aa bb cc dd ee' '(begin (set-selections (list (list 0 0)))
+                                     (handle-key "q") (handle-key "a")
+                                     (handle-key "w") (handle-key "d") (handle-key "q")
+                                     (handle-key "q") (handle-key "b")
+                                     (handle-key "@") (handle-key "a") (handle-key "q")
+                                     (list (macro-keys "a") (macro-keys "b")))')"
+
+# key dispatch is the hot path, so the observer exists only while recording
+assert_eq "the key observer is installed only while recording" '(#f #t #f)' \
+    "$(run x '(let ((idle *key-observer*))
+                (handle-key "q") (handle-key "a")
+                (let ((during *key-observer*))
+                  (handle-key "q")
+                  (list idle (if during #t #f) *key-observer*)))')"
+
+assert_eq "replaying an empty register reports rather than failing" '(0 ("no macro in @z"))' \
+    "$(run x '(list (replay-macro "z") (messages))')"
+
 # The jump list (scm/jumps.scm). Browser semantics: going back from a position
 # records it so forward returns there, and a NEW jump discards forward history.
 assert_eq "back and forward move between recorded places" '(("other" 4) ("*scratch*" 2) ("other" 4))' \

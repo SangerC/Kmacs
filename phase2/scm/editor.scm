@@ -216,7 +216,15 @@
 
 (define (mode-default mode) (get-entry (canonical-name mode) *mode-defaults*))
 
+;; A procedure called with every dispatched key, or #f. This is the hook macro
+;; recording hangs off; it is a bare variable rather than a hook list because
+;; key dispatch is the hot path and the common case must cost one test.
+(define *key-observer* #f)
+
+(define (set-key-observer procedure) (set! *key-observer* procedure))
+
 (define (handle-key key)
+  (when *key-observer* (*key-observer* key))
   (let* ((current-mode (mode))
          (command (key-binding current-mode key)))
     (cond (command (execute-command command))
