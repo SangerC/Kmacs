@@ -61,7 +61,8 @@
         "{\"items\":[" (join (map (lambda (label)
                                     (string-append "\"" (json-escape label) "\""))
                                   (picker-items)) ",")
-        "],\"index\":" (number->string (picker-index)) "}")
+        "],\"index\":" (number->string (picker-index))
+        ",\"query\":\"" (json-escape (picker-query)) "\"}")
       "null"))
 
 ;; a prompt is null unless one is open for the requesting client, else its

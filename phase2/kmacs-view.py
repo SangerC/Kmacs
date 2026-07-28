@@ -131,6 +131,10 @@ def styled_rows(model):
     return "".join(pieces).split("\n")
 
 
+# how many picker rows to paint; a fuzzy list can be thousands of entries
+PICKER_ROWS = 12
+
+
 def screen_rows(model):
     marker = " [+]" if model.get("modified") else ""
     diagnostics = model.get("diagnostics", [])
@@ -150,6 +154,17 @@ def screen_rows(model):
         for index, label in enumerate(completion["items"]):
             marker = "> " if index == completion["index"] else "  "
             style = "\x1b[7m" if index == completion["index"] else "\x1b[2m"
+            rows.append(f"{style}{marker}{label}\x1b[0m")
+    # the picker is a menu with an optional fuzzy query line; without painting
+    # it the terminal user cannot see what a picker is offering at all
+    picker = model.get("picker")
+    if picker:
+        query = picker.get("query", "")
+        rows.append(f"\x1b[1m>\x1b[0m {query}\x1b[7m \x1b[0m"
+                    f"  \x1b[2m({len(picker['items'])})\x1b[0m")
+        for index, label in enumerate(picker["items"][:PICKER_ROWS]):
+            marker = "> " if index == picker["index"] else "  "
+            style = "\x1b[7m" if index == picker["index"] else ""
             rows.append(f"{style}{marker}{label}\x1b[0m")
     # the prompt is an input line with a visible caret, painted last so it sits
     # closest to where the user is typing

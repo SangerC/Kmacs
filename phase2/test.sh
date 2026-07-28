@@ -802,6 +802,128 @@ assert_eq "a filetype with no comment token reports and edits nothing" \
                           (list (toggle-comment) (core-buffer-text) (core-buffer-version) (messages)))')"
 rm -rf "$comment_tmp"
 
+# Fuzzy matching (scm/fuzzy.scm). External finders are interactive terminal
+# programs, but this editor is a headless server with separate viewer clients,
+# so the integration point is their non-interactive filter mode: the tool RANKS
+# and the editor's own picker renders. A built-in matcher is the default so
+# fuzzy finding works with no external dependency at all.
+assert_eq "fuzzy matching is subsequence based" '(#t #t #f)' \
+    "$(run x '(list (fuzzy-match? "fb" "foo/bar.c") (fuzzy-match? "fb" "fooberry")
+                     (fuzzy-match? "xz" "foo"))')"
+
+# a match after a separator reads as a word start, which is what makes a path
+# rank above an incidental substring
+assert_eq "word starts rank above mid-word matches" '("foo/bar.c" "fooberry.c")' \
+    "$(run x '(fuzzy-rank "fb" (list "fooberry.c" "foo/bar.c"))')"
+
+assert_eq "consecutive matches outrank scattered ones" '("abc" "a-b-c")' \
+    "$(run x '(fuzzy-rank "abc" (list "a-b-c" "abc"))')"
+
+assert_eq "an empty query keeps the list intact and does not shell out" '("b" "a" "c")' \
+    "$(run x '(fuzzy-filter "" (list "b" "a" "c"))')"
+
+# grep speaks the provider contract exactly: query as argument, candidates on
+# stdin, matches on stdout
+assert_eq "a registered external finder does the filtering" '("foo/bar.c" "bartender")' \
+    "$(run x '(begin (register-fuzzy-provider "grep -i --")
+                      (fuzzy-filter "bar" (list "foo/bar.c" "baz.h" "bartender")))')"
+
+# the provider's ORDER is the ranking we asked for, so it must not be re-sorted;
+# the fixture deliberately reverses to prove the editor does not reorder
+assert_eq "the external finder's ranking is preserved" '("gamma" "beta" "alpha")' \
+    "$(run x "(begin (register-fuzzy-provider \"python3 $PWD/fake-finder.py\")
+                      (fuzzy-filter \"a\" (list \"alpha\" \"beta\" \"gamma\")))")"
+
+# an uninstalled tool must degrade, not break the picker
+assert_eq "a missing finder falls back to the built-in matcher" '("foo/bar.c")' \
+    "$(run x '(begin (register-fuzzy-provider "definitely-not-installed-xyz")
+                      (fuzzy-filter "fb" (list "foo/bar.c" "nope")))')"
+
+# exit 1 with no output means "no matches" (what fzf --filter does), which is a
+# real answer rather than a reason to fall back
+assert_eq "the finder reporting no matches is respected" '()' \
+    "$(run x '(begin (register-fuzzy-provider "grep -i --") (fuzzy-filter "zzzz" (list "foo" "bar")))')"
+
+assert_eq "a query cannot escape the shell into the finder command" '()' \
+    "$(run x '(begin (register-fuzzy-provider "grep -i --")
+                      (fuzzy-filter (string-append "a" (string (integer->char 39)) "; echo hi; #")
+                                    (list "x")))')"
+
+# Filtering lives in the picker itself, which is what makes it available
+# THROUGHOUT the editor: commands, references, symbols, marks and help all run
+# through this one path rather than a bespoke finder widget.
+assert_eq "existing navigate-first pickers are unchanged" '("B" "normal")' \
+    "$(run x '(begin (define got "none")
+                      (open-picker (list (list "alpha" (lambda () (set! got "A")))
+                                         (list "beta" (lambda () (set! got "B")))))
+                      (handle-key "j") (handle-key "\r") (list got (mode)))')"
+
+assert_eq "slash narrows a picker and enter runs the narrowed item" \
+    '("picker-filter" ("beta") "b" "B")' \
+    "$(run x '(begin (define got "none")
+                      (open-picker (list (list "alpha" (lambda () (set! got "A")))
+                                         (list "beta" (lambda () (set! got "B")))
+                                         (list "gamma" (lambda () (set! got "G")))))
+                      (handle-key "/") (handle-key "b")
+                      (list (mode) (picker-items) (picker-query)
+                            (begin (handle-key "\r") got)))')"
+
+# key BINDINGS are consulted before a mode default, so filtering needs its own
+# mode or typing "j" would move the highlight instead of narrowing
+assert_eq "typing in a filter-first picker narrows instead of moving" \
+    '("picker-filter" ("foo/bar.c") "fb")' \
+    "$(run x '(begin (open-fuzzy-picker (list (list "foo/bar.c" (lambda () 1))
+                                              (list "baz.h" (lambda () 2))
+                                              (list "readme" (lambda () 3))))
+                      (handle-key "f") (handle-key "b")
+                      (list (mode) (picker-items) (picker-query)))')"
+
+assert_eq "escape clears the filter without losing the picker" \
+    '(("beta") ("alpha" "beta") "picker" #t)' \
+    "$(run x '(begin (open-picker (list (list "alpha" (lambda () 1)) (list "beta" (lambda () 2))))
+                      (handle-key "/") (handle-key "b")
+                      (let ((narrowed (picker-items))) (handle-key "escape")
+                        (list narrowed (picker-items) (mode) (picker-open?))))')"
+
+assert_eq "the filter query reaches the render model" \
+    '(("beta") 0 "b")' \
+    "$(run x '(begin (open-picker (list (list "alpha" (lambda () 1)) (list "beta" (lambda () 2))))
+                      (handle-key "/") (handle-key "b")
+                      (list (picker-items) (picker-index) (picker-query)))')"
+
+# registering a finder names a program to run, so it is trusted; USING one is
+# not, because the command is fixed by that registration and inputs are quoted
+assert_eq "agents may filter but not choose the finder command" '(("foo/bar.c") "denied")' \
+    "$(run x \
+        '(list (eval-string "(fuzzy-filter \"fb\" (list \"foo/bar.c\" \"nope\"))"
+                            (capability-environment "readonly"))
+               (catch #t (lambda ()
+                           (eval-string "(register-fuzzy-provider \"evil\")"
+                                        (capability-environment "editor"))
+                           "allowed")
+                         (lambda error "denied")))')"
+
+# Fuzzy file finding: the candidate SOURCE and the RANKER are both external and
+# both optional. The source falls back through a list until one works, so this
+# finds files with no git repository and no fd/rg installed.
+find_tmp=$(mktemp -d)
+mkdir -p "$find_tmp/src"
+printf 'x\n' > "$find_tmp/src/main.c"
+printf 'y\n' > "$find_tmp/readme.md"
+assert_eq "fuzzy file finding narrows on a path abbreviation and opens it" \
+    '("src/main.c" "x
+")' \
+    "$(cd "$find_tmp" && bin=/home/user/Kmacs/phase2/bin/kmacs-core; \
+       "$bin" /home/user/Kmacs/phase2/kmacs.scm '' \
+        '(begin (find-file) (handle-key "s") (handle-key "m") (handle-key "c")
+                (handle-key "\r") (list (core-buffer-name) (core-buffer-text)))')"
+rm -rf "$find_tmp"
+
+assert_eq "open buffers are fuzzy-findable too" '(("notes") "no")' \
+    "$(run x '(begin (core-buffer-create "notes" "n") (find-buffer)
+                      (handle-key "n") (handle-key "o")
+                      (list (picker-items) (picker-query)))')"
+
 # Discoverability (scm/help.scm) is derived from the live registries, so an
 # extension's or a user init file's bindings appear without registering
 # anything and documentation cannot drift from behaviour.

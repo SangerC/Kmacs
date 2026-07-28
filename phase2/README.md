@@ -138,8 +138,10 @@ relocatable bootstrap for modules in `scm/`:
 - `roster.scm` owns self-reported per-identity presence joined with
   derived-from-transactions edit activity into one who-is-working view, plus
   steering a client to a rostered location over `core-steer-client`;
+- `fuzzy.scm` owns fuzzy matching and dispatch to an external finder;
+- `find-file.scm` finds workspace files and buffers through that machinery;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
-  navigation, and selection over the shared mode/keymap dispatch;
+  navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
   providers into workspace, agent, and advertised-buffer picker actions
   without teaching the editor about the host;
@@ -387,6 +389,46 @@ byte is not something a listing can show.
 The introspection is signed read authority, so an agent can query the key
 dispatch the same way it queries the callable surface — the API projection
 already describes the procedures, and this describes what the keyboard does.
+
+### Fuzzy finding, and external finders
+
+External finders are interactive terminal programs, but this editor is a
+headless server whose viewers are separate client processes: there is no
+terminal for `fzf` to take over, and a session may have several viewers at
+once. Every such tool also has a **non-interactive filter mode** (`fzf
+--filter`, `sk --filter`, `fzy -e`) that reads candidates on stdin and writes
+ranked matches to stdout. That is the integration point — the external tool
+*ranks*, and the editor's own picker renders and selects. One mechanism then
+serves every picker in the editor rather than a single bespoke file widget.
+
+`register-fuzzy-provider` names the filter command; `fuzzy-filter` is the one
+entry point every picker uses. Neither the finder nor the candidate source is
+required. A built-in matcher (subsequence, scoring consecutive runs and
+word-start matches so `fb` ranks `foo/bar.c` above `fooberry.c`) is the
+default, and if a registered tool turns out not to be installed the filter
+silently falls back rather than failing the picker. The provider's *ordering*
+is taken as the ranking and never re-sorted — the test fixture deliberately
+reverses to pin that. An exit status of 1 with no output means "no matches",
+which is a real answer, while 127 means the command does not exist, which is
+the fallback case.
+
+Filtering lives in the **picker itself**, which is what makes it available
+throughout: commands, references, symbols, marks, buffers and help all narrow
+through the same path. `/` starts filtering in any picker, and
+`open-fuzzy-picker-for` opens filter-first so typing narrows immediately with
+ctrl-n/ctrl-p to move, as an external finder behaves. The two live in separate
+modes because key bindings are consulted before a mode's default, so typing `j`
+had to mean "narrow" in one and "move" in the other.
+
+`space f` finds workspace files and `space ,` finds open buffers. The candidate
+source is external too and falls back through `git ls-files`, `rg --files`,
+`fd`, then `find`, so listing respects `.gitignore` in a repository and still
+works in a bare directory with none of those installed.
+
+Registering a finder names a program to run, so it is trusted; *using* the
+configured one is not, because the command is fixed by that registration and
+the query and candidates are shell-quoted — the same reasoning that lets the
+git surface be edit authority while `pipe-selections` is trusted-only.
 
 ### The command prompt
 

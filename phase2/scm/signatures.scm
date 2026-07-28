@@ -298,6 +298,16 @@
 (define-signature "all-key-bindings" "Return every binding in every mode as (mode key command documentation)." 'list #f 'read)
 (define-signature "describe-key" "Return the (command documentation) a key runs in the current mode, or false." 'any #f 'read
   '(key string "Key to describe."))
+(define-signature "fuzzy-score" "Score a candidate against a fuzzy query, or false when it does not match." 'any #f 'read
+  '(query string "Fuzzy query.") '(candidate string "Candidate text."))
+(define-signature "fuzzy-filter" "Rank candidates against a fuzzy query, using the registered external finder when one is set." 'list-of-string #f 'read
+  '(query string "Fuzzy query.") '(candidates list "Candidate strings."))
+(define-signature "register-fuzzy-provider" "Set the external finder command used to rank candidates, or false for the built-in matcher." 'any #t 'trusted
+  '(command any "Filter-mode command, or #f."))
+(define-signature "picker-query" "Return the requesting client's picker filter query." 'string #f 'read)
+(define-signature "open-fuzzy-picker-for" "Open a filter-first menu for a named client; each item is (label thunk)." 'integer #t 'trusted
+  '(client string "Client whose picker opens.") '(items list "List of (label thunk) menu entries."))
+(define-signature "list-workspace-files" "List the workspace's files through the first working external source." 'list-of-string #t 'trusted)
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit
