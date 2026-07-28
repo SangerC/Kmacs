@@ -802,6 +802,42 @@ assert_eq "a filetype with no comment token reports and edits nothing" \
                           (list (toggle-comment) (core-buffer-text) (core-buffer-version) (messages)))')"
 rm -rf "$comment_tmp"
 
+# Discoverability (scm/help.scm) is derived from the live registries, so an
+# extension's or a user init file's bindings appear without registering
+# anything and documentation cannot drift from behaviour.
+assert_eq "a key reports the command it runs and its documentation" \
+    '(("delete" "Delete selections and save them.") ("next-line" "Move one line down.") #f)' \
+    "$(run x '(list (describe-key "d") (describe-key "j") (describe-key "Q"))')"
+
+assert_eq "control characters get readable labels" '("<space>" "<ret>" "<del>" "d")' \
+    "$(run x '(list (key-label " ") (key-label "\r")
+                     (key-label (string (integer->char 127))) (key-label "d"))')"
+
+# reached through the extension leader, so these must leave the leader mode
+# first or they would describe the leader's own bindings rather than the ones
+# the user was just using
+assert_eq "the help picker lists normal mode, not the leader" '#t' \
+    "$(run x '(begin (handle-key " ") (handle-key "?")
+                      (> (length (picker-items)) 20))')"
+
+assert_eq "describing a key reports the normal-mode binding" \
+    '("j -> next-line: Move one line down.")' \
+    "$(run x '(begin (handle-key " ") (handle-key "h") (handle-key "j") (handle-key "\r")
+                      (messages))')"
+
+assert_eq "an unbound key is reported honestly" '("Q is unbound in normal")' \
+    "$(run x '(begin (handle-key " ") (handle-key "h") (handle-key "Q") (handle-key "\r")
+                      (messages))')"
+
+# the listing is live data, so a user-defined binding shows up in it
+assert_eq "a newly bound key appears in the listing" '("zz" "custom" "a custom action")' \
+    "$(run x '(begin (define-command "custom" (lambda () 1) "a custom action")
+                      (map-key "normal" "zz" "custom")
+                      (let loop ((bindings (key-bindings "normal")))
+                        (cond ((null? bindings) #f)
+                              ((string=? (car (car bindings)) "zz") (car bindings))
+                              (else (loop (cdr bindings))))))')"
+
 # The command prompt makes every command reachable without a binding, which
 # matters because the registry is open: extensions and a user's init file add
 # commands no keymap knows about. Arguments split on spaces.

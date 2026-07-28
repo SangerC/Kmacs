@@ -130,6 +130,7 @@ relocatable bootstrap for modules in `scm/`:
   matches within the current selections, and stepping with per-identity recall;
 - `config.scm` resolves and loads the user init file, error-contained, after
   every stock module, so customization never requires editing the image;
+- `help.scm` derives key-binding documentation from the live registries;
 - `merge.scm` owns saved/current/disk diff3 policy and conflict presentation;
 - `workspace.scm` owns identity, ordered roots, opaque metadata,
   boundary-correct longest-prefix root resolution, and a priority-ordered
@@ -366,6 +367,26 @@ therefore trusted-only — the allowlist-complement sweep keeps it out of both
 confined worlds, and being Tier A it never projects to an agent tool schema
 either. The tests assert both, including that the denied side effect really
 does not occur.
+
+### Discoverability
+
+With two hundred commands and thirty-odd modes, "what does this key do" needed
+an answer. Everything in `help.scm` is *derived from the live registries*
+rather than written down, so an extension's or a user init file's bindings
+appear without registering anything and the documentation cannot drift from
+behaviour — a test binds a key at runtime and finds it in the listing.
+
+`space ?` opens a picker over the current mode's bindings, showing key, command
+and documentation, and choosing one runs it. `space h` prompts for a key and
+reports what it does. Both leave the leader mode before reading `(mode)`: they
+are *reached through* the extension leader, so without that they would describe
+the leader's own bindings rather than the ones the user was just using. Control
+characters get readable labels (`<space>`, `<ret>`, `<ctrl-n>`) since a raw
+byte is not something a listing can show.
+
+The introspection is signed read authority, so an agent can query the key
+dispatch the same way it queries the callable surface — the API projection
+already describes the procedures, and this describes what the keyboard does.
 
 ### The command prompt
 

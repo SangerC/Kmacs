@@ -293,6 +293,11 @@
   '(pattern string "Regular expression."))
 (define-signature "pipe-selections" "Filter each selection through a shell command; returns the count." 'integer #t 'trusted
   '(command string "Shell command receiving each selection on stdin."))
+(define-signature "key-bindings" "Return a mode's (key command documentation) bindings, ordered by key." 'list #f 'read
+  '(mode string "Mode name."))
+(define-signature "all-key-bindings" "Return every binding in every mode as (mode key command documentation)." 'list #f 'read)
+(define-signature "describe-key" "Return the (command documentation) a key runs in the current mode, or false." 'any #f 'read
+  '(key string "Key to describe."))
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

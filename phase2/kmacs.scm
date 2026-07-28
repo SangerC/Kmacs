@@ -39,6 +39,7 @@
 (kmacs-load "investigation")
 (kmacs-load "ibuffer")
 (kmacs-load "config")
+(kmacs-load "help")
 (kmacs-load "capabilities")
 (kmacs-load "signatures")
 (kmacs-load "view")
