@@ -122,7 +122,7 @@
     record-jump jump-back jump-forward jump-list
     macro-keys macro-recording?
     window-count active-window-index window-buffers render-windows
-    split-window close-window only-window next-window previous-window
+    split-window split-window-beside close-window only-window next-window previous-window
     upcase-selections downcase-selections swap-case-selections
     surround-selections unsurround-selections trim-trailing-whitespace
     search-next search-previous

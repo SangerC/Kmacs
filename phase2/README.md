@@ -144,7 +144,8 @@ relocatable bootstrap for modules in `scm/`:
 - `jumps.scm` records long-distance moves so they can be walked back;
 - `macros.scm` records and replays the key stream into ordinary registers;
 - `text-ops.scm` owns case conversion, surrounding, and whitespace trimming;
-- `windows.scm` owns window splits as policy over the single buffer pointer;
+- `windows.scm` owns window splits — stacked and side by side, as a layout tree
+  — as policy over the single buffer pointer;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -438,37 +439,70 @@ git surface be edit authority while `pipe-selections` is trusted-only.
 ### Window splits
 
 The core gives each connection **one** current-buffer pointer. Rather than
-widening that, windows are Scheme policy: a client holds a list of windows and
-an active index, and the native pointer simply follows whichever window is
-active. Nothing in the core learns that splits exist — which is the boundary
-rule working as intended, since nothing about splitting needs native
-correctness, latency, or resource authority.
+widening that, windows are Scheme policy: a client holds a layout and an active
+window, and the native pointer simply follows whichever window is active.
+Nothing in the core learns that splits exist — which is the boundary rule
+working as intended, since nothing about splitting needs native correctness,
+latency, or resource authority. Splits in both directions cost **zero** native
+lines.
+
+The layout is a **tree**, not a list, because that is what mixing the two split
+directions requires: splitting a window that already sits beside another has to
+subdivide *that window's* space, not the whole screen. A node is either
+
+```
+(leaf buffer selections)
+(split axis child child)      axis is 'rows (stacked) or 'columns (beside)
+```
+
+Leaves in left-to-right, top-to-bottom order are the windows, and the active
+window is an index into that order — so navigation stays a flat sequence even
+though the layout nests. Closing a window collapses the split that held it,
+since a split with one child is just that child.
 
 A window carries **its own selections** rather than deferring to the per-buffer
 selection store, so two windows on the same buffer have independent cursors —
 the whole point of splitting one file to compare two places in it. State is
-created lazily, so a client that never splits has no window list at all and
-behaves exactly as before.
+created lazily, so a client that never splits has no layout at all and behaves
+exactly as before.
 
-`ctrl-w` is the window leader: `s` splits, `c` closes, `o` keeps only the
-active window, and `w`/`p` move between them. Closing the last window is
-refused, since a client with nothing to look at is not a representable state.
+`ctrl-w` is the window leader: `s` splits **stacked** and `v` splits **side by
+side** (as `:split` and `:vsplit` do), `c` closes, `o` keeps only the active
+window, and `w`/`p` move between them. Closing the last window is refused,
+since a client with nothing to look at is not a representable state.
+
+Geometry is emitted as **fractions** of the client area rather than rows and
+columns, because the render model is viewer-neutral: the editor does not know
+how large a terminal is, and a viewer that does maps fractions onto whatever it
+has. A split divides its own space evenly, so nesting subdivides correctly — a
+window split beside another and then split again gets a quarter of the width,
+not half the screen. s7 keeps exact rationals and `1/2` is not JSON, so the
+fractions are emitted as decimals.
 
 Rendering is the interesting part. The core can only present one buffer at a
 time, so `render-windows` makes each window active in turn, captures its slice,
 and puts the client back exactly where it was — a test asserts the buffer,
 selections and active index are unchanged afterwards. `render-view-window`
 carries a `windowCount`, so only a split client pays for the second round trip.
-The viewer stacks the windows under their own headers, dimming the inactive
-ones, and each window paints through the same styling path as a single view so
-selections and syntax colour behave identically inside a split.
+The viewer composites the windows onto a 2D cell grid under their own headers,
+dimming the inactive ones, and each window paints through the same styling path
+as a single view so selections and syntax colour behave identically inside a
+split. Clipping a window to its column is ANSI-aware: escapes are copied
+without being counted toward the width and a reset is appended, so truncation
+never cuts through a sequence or leaves a colour switched on.
 
 Two ordering hazards are worth naming. Selecting a window must *not* fold live
-state back first when the caller has just rearranged the list, or closing a
+state back first when the caller has just rearranged the tree, or closing a
 window writes the departing buffer into the slot that index now refers to. And
 `window-buffers` folds live state in before reading, because switching buffers
 does not go through the window layer and the stored record for the active
 window is stale until something syncs it.
+
+Splitting is covered at both layers deliberately. `test.sh` checks the layout
+tree and the fractional geometry for stacked, beside and nested cases;
+`viewer-test.sh` drives `ctrl-w v` then `ctrl-w s` through a **real profiled
+client** and checks the composited screen, because batch code runs trusted and
+therefore cannot catch a missing capability grant.
 
 ### Keyboard macros
 

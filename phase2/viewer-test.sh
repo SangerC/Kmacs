@@ -23,7 +23,8 @@ cleanup() {
     fi
     for path in "$socket_path" "$capability_map" "$server_log" \
                 "$test_tmp/editor.json" "$test_tmp/observer.json" \
-                "$test_tmp/watcher.out" "$test_tmp/ghost-watcher.out"; do
+                "$test_tmp/watcher.out" "$test_tmp/ghost-watcher.out" \
+                "$test_tmp/split.json"; do
         [ ! -e "$path" ] || rm "$path"
     done
     rmdir "$test_tmp" 2>/dev/null || true
@@ -32,7 +33,7 @@ trap cleanup EXIT HUP INT TERM
 
 printf '%s\n' 'viewer editor' 'observer readonly' 'watcher readonly' \
     'ghost-watcher readonly' 'external editor' 'stop editor' \
-    'session-editor editor' >"$capability_map"
+    'session-editor editor' 'splitter editor' >"$capability_map"
 bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
 server_pid=$!
@@ -190,18 +191,55 @@ assert rows == ["\x1b[36mint\x1b[0m \x1b[7mmain\x1b[0m"]
 
 # Split layout: each window gets its own header, the active one highlighted and
 # the others dimmed, and every window paints through the same styling path so
-# selections and syntax behave identically inside a split.
-split = {"active": 1, "windows": [
-    {"buffer": "a.c", "version": 2, "modified": True,
-     "text": "int a;", "selections": [], "highlights": []},
-    {"buffer": "b.c", "version": 1, "modified": False,
-     "text": "int b;", "selections": [[0, 3]], "highlights": []}]}
-rows = viewer.screen_rows(base, split)
-assert rows[0].startswith("\x1b[2m") and "a.c [+]" in rows[0], rows[0]
-assert rows[1] == "int a;", rows[1]
-assert rows[2].startswith("\x1b[7m") and "b.c" in rows[2], rows[2]
-assert rows[3] == "\x1b[7mint\x1b[0m b;", rows[3]
+# selections and syntax behave identically inside a split. Windows arrive with
+# FRACTIONAL rectangles, which the viewer maps onto its own cell grid, so the
+# size is pinned here rather than read from whatever terminal runs the suite.
+SIZE = (20, 7)          # 20 columns, 6 body rows above the status line
+
+
+def windows(*rectangles):
+    fields = [{"buffer": "a.c", "version": 2, "modified": True,
+               "text": "int a;", "selections": [], "highlights": []},
+              {"buffer": "b.c", "version": 1, "modified": False,
+               "text": "int b;", "selections": [[0, 3]], "highlights": []}]
+    return {"active": 1, "windows": [dict(window, **rectangle)
+                                     for window, rectangle in zip(fields, rectangles)]}
+
+
+# stacked: b.c starts halfway down, both windows full width
+stacked = windows({"x": 0, "y": 0, "width": 1, "height": 0.5},
+                  {"x": 0, "y": 0.5, "width": 1, "height": 0.5})
+rows = viewer.screen_rows(base, stacked, SIZE)
+assert len(rows) == 7, rows
+assert rows[0].startswith("\x1b[2m") and "a.c [+] v2" in rows[0], rows[0]
+assert rows[1].startswith("int a;"), rows[1]
+assert rows[3].startswith("\x1b[7m") and "b.c v1" in rows[3], rows[3]
+assert rows[4].startswith("\x1b[7mint\x1b[0m b;"), rows[4]
 assert "2 windows" in rows[-1], rows[-1]
+# every body row is exactly as wide as the terminal, so nothing bleeds sideways
+for row in rows[:-1]:
+    assert viewer.visible_length(row) == 20, (row, viewer.visible_length(row))
+
+# beside: the same two windows share every row, each taking half the width
+beside = windows({"x": 0, "y": 0, "width": 0.5, "height": 1},
+                 {"x": 0.5, "y": 0, "width": 0.5, "height": 1})
+rows = viewer.screen_rows(base, beside, SIZE)
+assert len(rows) == 7, rows
+assert "a.c [+]" in rows[0] and "b.c" in rows[0], rows[0]
+assert rows[1].startswith("int a;"), rows[1]
+assert "\x1b[7mint\x1b[0m b;" in rows[1], rows[1]
+# the second column starts at column 10, not wherever the first text ended
+assert viewer.visible_length(rows[1].split("\x1b[7mint")[0]) == 10, rows[1]
+for row in rows[:-1]:
+    assert viewer.visible_length(row) == 20, (row, viewer.visible_length(row))
+
+# styles must never be cut mid-sequence when a window is clipped to its column
+narrow = windows({"x": 0, "y": 0, "width": 0.5, "height": 1},
+                 {"x": 0.5, "y": 0, "width": 0.5, "height": 1})
+rows = viewer.screen_rows(base, narrow, (8, 4))
+for row in rows:
+    assert "\x1b[" not in row.replace("\x1b[0m", "").replace("\x1b[7m", "") \
+        .replace("\x1b[2m", ""), row
 
 # a client with one window must render exactly as before splits existed
 assert viewer.screen_rows(base) == viewer.screen_rows(base, None)
@@ -236,6 +274,42 @@ delta' ]; then
     cat "$session_file" >&2
     exit 1
 fi
+
+# Splitting end to end, through the real stack rather than a fixture. A batch
+# test cannot catch a missing capability grant, because batch code runs trusted;
+# only a real profiled client proves the split commands are reachable. Both axes
+# are exercised: ctrl-w v beside, then ctrl-w s stacking the right-hand window.
+./kmacs-view.py --client splitter \
+    --keys-json '["\u0017","v","\u0017","s"]' "$socket_path" >"$test_tmp/split.json"
+
+python3 - "$test_tmp/split.json" ./kmacs-view.py <<'PY'
+import importlib.util
+import json
+import sys
+
+model = json.load(open(sys.argv[1]))
+assert model["windowCount"] == 3, model
+layout = model["_windows"]
+rectangles = [(w["x"], w["y"], w["width"], w["height"]) for w in layout["windows"]]
+# left half full height, right half split in two
+assert rectangles == [(0.0, 0.0, 0.5, 1.0),
+                      (0.5, 0.0, 0.5, 0.5),
+                      (0.5, 0.5, 0.5, 0.5)], rectangles
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[2])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+rows = viewer.screen_rows(model, layout, (40, 9))
+assert "3 windows" in rows[-1], rows[-1]
+visible = [viewer.ANSI.sub("", row) for row in rows]
+# the third window's header sits halfway down and in the right-hand column, so
+# the left 20 cells of that row belong to the (blank) tail of the first window
+assert visible[0].index("*scratch*") == 0, visible[0]
+assert visible[4].index("*scratch*") == 20, visible[4]
+for row in visible[:-1]:
+    assert len(row) == 40, (row, len(row))
+PY
 
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"

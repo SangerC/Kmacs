@@ -5,6 +5,7 @@ import argparse
 import ast
 import json
 import os
+import re
 import select
 import socket
 import sys
@@ -140,37 +141,107 @@ def styled_rows(model):
 PICKER_ROWS = 12
 
 
-SPLIT_ROWS = 8          # content rows given to each window when split
+# Terminal size when there is no tty (headless runs); a real viewer overrides
+# this from the terminal itself.
+FALLBACK_SIZE = (80, 24)
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def split_rows(model, windows):
-    """Stack the windows, each under its own header, active one highlighted.
+def terminal_size():
+    try:
+        size = os.get_terminal_size()
+        return size.columns, size.lines
+    except OSError:
+        return FALLBACK_SIZE
 
-    Only the active window's overlays (picker, prompt, diagnostics) are painted,
-    because those belong to the client rather than to a particular window."""
-    rows = []
+
+def visible_length(text):
+    """Width on screen: styling sequences occupy no columns."""
+    return len(ANSI.sub("", text))
+
+
+def clip_pad(text, width):
+    """Trim to `width` visible columns and pad out, keeping styles intact.
+
+    Truncating a styled string naively can cut through an escape sequence or
+    leave a colour switched on, so escapes are copied without being counted and
+    a reset is appended.
+    """
+    out = []
+    shown = 0
+    index = 0
+    while index < len(text) and shown < width:
+        match = ANSI.match(text, index)
+        if match:
+            out.append(match.group())
+            index = match.end()
+            continue
+        out.append(text[index])
+        shown += 1
+        index += 1
+    out.append("\x1b[0m")
+    if shown < width:
+        out.append(" " * (width - shown))
+    return "".join(out)
+
+
+def window_cells(window, columns, rows):
+    """Map a window's fractional rectangle onto character cells."""
+    x = int(round(window.get("x", 0) * columns))
+    y = int(round(window.get("y", 0) * rows))
+    width = max(1, int(round(window.get("width", 1) * columns)))
+    height = max(2, int(round(window.get("height", 1) * rows)))
+    width = min(width, columns - x)
+    height = min(height, rows - y)
+    return x, y, width, height
+
+
+def split_rows(model, windows, size=None):
+    """Composite the windows into a grid.
+
+    Each window paints through the same styling path as a single view, so
+    selections and syntax behave identically inside a split. Only the client's
+    own status line is global; window headers carry the per-window state.
+    """
+    columns, lines = size or terminal_size()
+    body_rows = max(2, lines - 1)          # last line is the client status
+    grid = [[] for _ in range(body_rows)]
     for index, window in enumerate(windows["windows"]):
+        x, y, width, height = window_cells(window, columns, body_rows)
         active = index == windows["active"]
         marker = " [+]" if window.get("modified") else ""
         header = f"{window['buffer']}{marker} v{window['version']}"
         style = "\x1b[7m" if active else "\x1b[2m"
-        rows.append(f"{style}{header}\x1b[0m")
-        # each window paints through the same styling path as a single view, so
-        # selections and syntax colour behave identically in a split
-        body = styled_rows({"text": window["text"],
-                            "selections": window.get("selections", []),
-                            "highlights": window.get("highlights", []),
-                            "proposals": [], "inlayHints": []})
-        rows.extend(body[:SPLIT_ROWS])
+        painted = [style + clip_pad(header, width) + "\x1b[0m"]
+        painted += styled_rows({"text": window["text"],
+                                "selections": window.get("selections", []),
+                                "highlights": window.get("highlights", []),
+                                "proposals": [], "inlayHints": []})
+        for offset in range(height):
+            row = y + offset
+            if row >= body_rows:
+                break
+            piece = painted[offset] if offset < len(painted) else ""
+            grid[row].append((x, clip_pad(piece, width)))
+    rows = []
+    for cells in grid:
+        cells.sort(key=lambda cell: cell[0])
+        line = ""
+        for x, piece in cells:
+            if visible_length(line) < x:
+                line += " " * (x - visible_length(line))
+            line += piece
+        rows.append(line)
     status = (f"[{model['mode']}] {model['client']} ({model['profile']})"
               f"  {len(windows['windows'])} windows")
     rows.append("\x1b[7m" + status + "\x1b[0m")
     return rows
 
 
-def screen_rows(model, windows=None):
+def screen_rows(model, windows=None, size=None):
     if windows and len(windows.get("windows", [])) > 1:
-        return split_rows(model, windows)
+        return split_rows(model, windows, size)
     marker = " [+]" if model.get("modified") else ""
     diagnostics = model.get("diagnostics", [])
     status = (f"[{model['mode']}] {model['buffer']}{marker} v{model['version']} "

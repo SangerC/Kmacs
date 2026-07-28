@@ -1041,6 +1041,33 @@ assert_eq "ctrl-w s splits through the keymap" '(2 "window")' \
                         (let ((prefix (mode))) (handle-key "s")
                           (list (window-count) prefix)))')"
 
+assert_eq "ctrl-w v splits side by side through the keymap" '(2 "window")' \
+    "$(run abc '(begin (handle-key "\x17;")
+                        (let ((prefix (mode))) (handle-key "v")
+                          (list (window-count) prefix)))')"
+
+# Geometry is emitted as FRACTIONS of the client area, because the editor does
+# not know how large a terminal is; a viewer that does maps them onto cells.
+assert_eq "stacked windows divide the height" '((0 0 1 1/2) (0 1/2 1 1/2))' \
+    "$(run abc '(begin (split-window)
+                        (layout-rectangles (window-layout) 0 0 1 1))')"
+
+assert_eq "side by side windows divide the width" '((0 0 1/2 1) (1/2 0 1/2 1))' \
+    "$(run abc '(begin (split-window-beside)
+                        (layout-rectangles (window-layout) 0 0 1 1))')"
+
+# a split subdivides ITS OWN space, not the screen: splitting the right half
+# stacked has to leave the left half full height
+assert_eq "a nested split subdivides its own window" \
+    '((0 0 1/2 1) (1/2 0 1/2 1/2) (1/2 1/2 1/2 1/2))' \
+    "$(run abc '(begin (split-window-beside) (split-window)
+                        (layout-rectangles (window-layout) 0 0 1 1))')"
+
+# JSON has no rationals, so fractions must reach the viewer as decimals
+assert_eq "rendered geometry is JSON-safe" '#t' \
+    "$(run abc '(begin (split-window-beside)
+                        (and (string-position "\"width\":0.5" (render-windows 64)) #t))')"
+
 # Keyboard macros (scm/macros.scm) record the KEY STREAM rather than commands.
 # That is the more faithful choice: keys are what handle-key dispatches, so a
 # recording captures mode changes and typed text, which are not commands.
