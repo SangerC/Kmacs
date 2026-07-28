@@ -120,6 +120,7 @@
                  "  " (grep--trim (cadddr entry))))
 
 (define (grep-picker pattern)
+  (record-jump)
   (let* ((client (or (core-current-client) "batch"))
          (results (grep-project pattern)))
     (if (null? results)

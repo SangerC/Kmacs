@@ -141,6 +141,7 @@ relocatable bootstrap for modules in `scm/`:
 - `fuzzy.scm` owns fuzzy matching and dispatch to an external finder;
 - `find-file.scm` finds workspace files and buffers through that machinery;
 - `grep.scm` searches the project through an external searcher into a picker;
+- `jumps.scm` records long-distance moves so they can be walked back;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -430,6 +431,28 @@ Registering a finder names a program to run, so it is trusted; *using* the
 configured one is not, because the command is fixed by that registration and
 the query and candidates are shell-quoted — the same reasoning that lets the
 git surface be edit authority while `pipe-selections` is trusted-only.
+
+### The jump list
+
+Three things now move you a long way — a grep result, a definition, a
+fuzzy-found file — and none of them left a way home. `ctrl-o` goes back and
+`ctrl-i` forward, with browser semantics: going back from a position records it
+so forward returns there, and jumping somewhere *new* discards the forward
+history. `space o` lists the recorded places in a picker.
+
+The design decision worth stating is **what counts as a jump**. If ordinary
+motion filled the list, going back would mean going back one character, so
+nothing here hooks the movement layer; the handful of long-distance entry
+points call `record-jump` themselves. That makes "these are the moves you can
+undo" an explicit, readable list rather than an emergent property, and a test
+pins that `j`, `l` and `w` record nothing.
+
+Recording happens when a jump is **requested**, not when the cursor finally
+moves. Some jumps resolve asynchronously — a definition arrives from a language
+server with no current client — and the position being left is only unambiguous
+in the requesting client's own turn. A recorded position can also outlive what
+it pointed at, so a vanished buffer is reported rather than jumped into and an
+offset past a shrunken buffer is clamped.
 
 ### Project-wide search
 

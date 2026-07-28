@@ -924,6 +924,55 @@ assert_eq "open buffers are fuzzy-findable too" '(("notes") "no")' \
                       (handle-key "n") (handle-key "o")
                       (list (picker-items) (picker-query)))')"
 
+# The jump list (scm/jumps.scm). Browser semantics: going back from a position
+# records it so forward returns there, and a NEW jump discards forward history.
+assert_eq "back and forward move between recorded places" '(("other" 4) ("*scratch*" 2) ("other" 4))' \
+    "$(run aaaa '(begin (core-buffer-create "other" "bbbbbb")
+                         (set-selections (list (list 2 2))) (record-jump)
+                         (switch-buffer "other") (set-selections (list (list 4 4)))
+                         (let ((away (list (core-buffer-name) (car (car (selections))))))
+                           (jump-back)
+                           (let ((home (list (core-buffer-name) (car (car (selections))))))
+                             (jump-forward)
+                             (list away home (list (core-buffer-name) (car (car (selections))))))))')"
+
+assert_eq "repeated back walks the whole chain" '(5 1 5)' \
+    "$(run abcdefghij '(begin (set-selections (list (list 1 1))) (record-jump)
+                               (set-selections (list (list 5 5))) (record-jump)
+                               (set-selections (list (list 9 9)))
+                               (let ((a (begin (jump-back) (car (car (selections))))))
+                                 (let ((b (begin (jump-back) (car (car (selections))))))
+                                   (list a b (begin (jump-forward) (car (car (selections))))))))')"
+
+assert_eq "a new jump discards the forward history" '(#f ("no later jump"))' \
+    "$(run abcdefghij '(begin (set-selections (list (list 1 1))) (record-jump)
+                               (set-selections (list (list 5 5))) (jump-back)
+                               (set-selections (list (list 7 7))) (record-jump)
+                               (set-selections (list (list 9 9)))
+                               (list (jump-forward) (messages)))')"
+
+assert_eq "an empty jump list reports rather than moving" '(#f ("no jump to go back to"))' \
+    "$(run abc '(list (jump-back) (messages))')"
+
+# a recorded position can outlive the text it pointed at
+assert_eq "an offset past a shrunken buffer is clamped" '((1 1))' \
+    "$(run abcdefghij '(begin (set-selections (list (list 9 9))) (record-jump)
+                               (set-selections (list (list 0 10))) (replace-selections "x")
+                               (set-selections (list (list 0 0)))
+                               (jump-back) (selections))')"
+
+assert_eq "a vanished buffer is reported, not jumped into" '(#f ("buffer is gone: temp"))' \
+    "$(run a '(begin (core-buffer-create "temp" "zz") (switch-buffer "temp")
+                      (set-selections (list (list 1 1))) (record-jump)
+                      (switch-buffer "*scratch*") (core-buffer-delete "temp")
+                      (list (jump-back) (messages)))')"
+
+# ordinary motion must not fill the list, or going back means going back one
+# character; only long-distance entry points record
+assert_eq "ordinary motion records no jump" '(#f)' \
+    "$(run 'abc
+def' '(begin (handle-key "j") (handle-key "l") (handle-key "w") (list (jump-back)))')"
+
 # Project-wide search (scm/grep.scm). The searcher is external and
 # interchangeable like the fuzzy ranker and the file lister, and the parser
 # accepts either output shape rather than assuming one tool is installed.
@@ -961,6 +1010,21 @@ assert_eq "results are fuzzy-narrowable like any other picker" '("src/a.c:1  int
     "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
         /home/user/Kmacs/phase2/kmacs.scm '' \
         '(begin (grep-picker "alpha") (handle-key "a") (handle-key "c") (picker-items))')"
+# the payoff: a long-distance jump is undoable. Recording happens when the
+# search is REQUESTED, so the departure point is the one the user was at.
+assert_eq "ctrl-o returns from a grep jump and ctrl-i goes back to it" \
+    '(("src/b.c" 14) ("*scratch*" 6) ("src/b.c" 14))' \
+    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
+        /home/user/Kmacs/phase2/kmacs.scm 'start buffer' \
+        '(begin (set-selections (list (list 6 6)))
+                (grep-picker "alpha") (handle-key "\r")
+                (let ((landed (list (core-buffer-name) (car (car (selections))))))
+                  (handle-key "\x0f;")
+                  (let ((home (list (core-buffer-name) (car (car (selections))))))
+                    (handle-key "\x09;")
+                    (list landed home
+                          (list (core-buffer-name) (car (car (selections))))))))')"
+
 # run in the temp tree: searching from the suite's own directory would find the
 # pattern in this very file
 assert_eq "a pattern with no matches reports and opens nothing" \

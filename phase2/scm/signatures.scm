@@ -313,6 +313,10 @@
 (define-signature "visit-location" "Open a file and place a client's cursor at a 1-based line and column." 'any #t 'trusted
   '(client string "Client to move.") '(path string "File path.")
   '(line integer "1-based line.") '(column integer "1-based column."))
+(define-signature "record-jump" "Record the current location as a place to return to." 'any #f 'edit)
+(define-signature "jump-back" "Return to the previous jump location." 'any #f 'edit)
+(define-signature "jump-forward" "Go forward to the next jump location." 'any #f 'edit)
+(define-signature "jump-list" "Return the recorded jump locations as (buffer offset), oldest first." 'list #f 'read)
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

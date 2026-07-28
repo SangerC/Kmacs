@@ -13,6 +13,7 @@
 (kmacs-load "movement")
 (kmacs-load "regex")
 (kmacs-load "fuzzy")
+(kmacs-load "jumps")
 (kmacs-load "search")
 (kmacs-load "selection-ops")
 (kmacs-load "pipe")

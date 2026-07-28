@@ -413,6 +413,7 @@
            #t))))
 
 (define (lsp-definition-jump ft)
+  (record-jump)
   (let ((client (or (core-current-client) "batch"))
         (version (core-buffer-version))
         (text (core-buffer-text))
@@ -749,6 +750,7 @@
                  (number->string (+ 1 (caddr location)))))
 
 (define (lsp-reference-picker ft)
+  (record-jump)
   (let ((client (or (core-current-client) "batch"))
         (version (core-buffer-version))
         (text (core-buffer-text))
@@ -802,6 +804,7 @@
            #t))))
 
 (define (lsp-symbol-picker ft query)
+  (record-jump)
   (let ((client (or (core-current-client) "batch"))
         (version (core-buffer-version))
         (text (core-buffer-text))
@@ -859,6 +862,7 @@
            #t))))
 
 (define (lsp-document-symbol-picker ft)
+  (record-jump)
   (let ((client (or (core-current-client) "batch"))
         (version (core-buffer-version))
         (text (core-buffer-text))
@@ -966,6 +970,7 @@
 ;; the current URI, so every action targets the captured path and converts the
 ;; published protocol coordinate only when it is chosen.
 (define (lsp-diagnostic-picker ft)
+  (record-jump)
   (let ((client (or (core-current-client) "batch"))
         (path (or (core-buffer-path) (core-buffer-name)))
         (diagnostics (lsp-diagnostics ft)))

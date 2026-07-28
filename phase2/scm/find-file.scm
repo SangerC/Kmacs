@@ -52,6 +52,7 @@
 ;; Open the workspace's files in a filter-first picker, so typing narrows
 ;; immediately the way an external finder would.
 (define (find-file)
+  (record-jump)
   (let ((client (or (core-current-client) "batch"))
         (paths (list-workspace-files)))
     (if (null? paths)
@@ -64,6 +65,7 @@
 ;; The open buffers, same widget — switching buffers is the other listing a
 ;; fuzzy finder is constantly used for.
 (define (find-buffer)
+  (record-jump)
   (let ((client (or (core-current-client) "batch"))
         (names (core-buffer-names)))
     (open-fuzzy-picker-for client

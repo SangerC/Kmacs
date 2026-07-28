@@ -73,7 +73,7 @@
     clients client-profile author-stats client-activity
     selections selection-ranges selected-texts
     search-buffer prompt-open? prompt-text prompt-label
-    fuzzy-score fuzzy-match? fuzzy-filter picker-query
+    fuzzy-score fuzzy-match? fuzzy-filter picker-query jump-list
     key-bindings all-key-bindings describe-key
     regex-matches regex-captures
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
@@ -117,6 +117,7 @@
     split-selections keep-selections remove-selections
     prompt-open? prompt-text prompt-label key-bindings all-key-bindings describe-key
     fuzzy-score fuzzy-match? fuzzy-filter picker-query
+    record-jump jump-back jump-forward jump-list
     search-next search-previous
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of
