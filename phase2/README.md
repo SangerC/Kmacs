@@ -144,6 +144,7 @@ relocatable bootstrap for modules in `scm/`:
 - `jumps.scm` records long-distance moves so they can be walked back;
 - `macros.scm` records and replays the key stream into ordinary registers;
 - `text-ops.scm` owns case conversion, surrounding, and whitespace trimming;
+- `windows.scm` owns window splits as policy over the single buffer pointer;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -433,6 +434,41 @@ Registering a finder names a program to run, so it is trusted; *using* the
 configured one is not, because the command is fixed by that registration and
 the query and candidates are shell-quoted — the same reasoning that lets the
 git surface be edit authority while `pipe-selections` is trusted-only.
+
+### Window splits
+
+The core gives each connection **one** current-buffer pointer. Rather than
+widening that, windows are Scheme policy: a client holds a list of windows and
+an active index, and the native pointer simply follows whichever window is
+active. Nothing in the core learns that splits exist — which is the boundary
+rule working as intended, since nothing about splitting needs native
+correctness, latency, or resource authority.
+
+A window carries **its own selections** rather than deferring to the per-buffer
+selection store, so two windows on the same buffer have independent cursors —
+the whole point of splitting one file to compare two places in it. State is
+created lazily, so a client that never splits has no window list at all and
+behaves exactly as before.
+
+`ctrl-w` is the window leader: `s` splits, `c` closes, `o` keeps only the
+active window, and `w`/`p` move between them. Closing the last window is
+refused, since a client with nothing to look at is not a representable state.
+
+Rendering is the interesting part. The core can only present one buffer at a
+time, so `render-windows` makes each window active in turn, captures its slice,
+and puts the client back exactly where it was — a test asserts the buffer,
+selections and active index are unchanged afterwards. `render-view-window`
+carries a `windowCount`, so only a split client pays for the second round trip.
+The viewer stacks the windows under their own headers, dimming the inactive
+ones, and each window paints through the same styling path as a single view so
+selections and syntax colour behave identically inside a split.
+
+Two ordering hazards are worth naming. Selecting a window must *not* fold live
+state back first when the caller has just rearranged the list, or closing a
+window writes the departing buffer into the slot that index now refers to. And
+`window-buffers` folds live state in before reading, because switching buffers
+does not go through the window layer and the stored record for the active
+window is stale until something syncs it.
 
 ### Keyboard macros
 

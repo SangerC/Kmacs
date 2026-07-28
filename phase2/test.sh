@@ -984,6 +984,63 @@ c' '(list (trim-trailing-whitespace) (core-buffer-text))')"
 assert_eq "trimming a clean buffer commits nothing" '(0 0)' \
     "$(run clean '(list (trim-trailing-whitespace) (core-buffer-version))')"
 
+# Window splits (scm/windows.scm) are Scheme policy over the core's single
+# current-buffer pointer: the native pointer follows whichever window is
+# active, and nothing in the core learns that splits exist.
+assert_eq "a client without splits has one window and no stored state" \
+    '(1 0 ("*scratch*"))' \
+    "$(run abc '(list (window-count) (active-window-index) (window-buffers))')"
+
+# the point of splitting one file is comparing two places in it, so a window
+# carries its own cursor rather than sharing the per-buffer one
+assert_eq "two windows on one buffer keep independent cursors" '(7 1 7)' \
+    "$(run abcdefghij '(begin (set-selections (list (list 1 1))) (split-window)
+                               (set-selections (list (list 7 7)))
+                               (let ((here (car (car (selections)))))
+                                 (next-window)
+                                 (let ((there (car (car (selections)))))
+                                   (next-window)
+                                   (list here there (car (car (selections)))))))')"
+
+assert_eq "windows can show different buffers" \
+    '(("*scratch*" "other") "*scratch*")' \
+    "$(run aaa '(begin (core-buffer-create "other" "bbbbb")
+                        (split-window) (switch-buffer "other")
+                        (let ((buffers (window-buffers)))
+                          (next-window) (list buffers (core-buffer-name))))')"
+
+# closing re-indexes the list, so the surviving window must not inherit the
+# departing buffer
+assert_eq "closing a window lands on the surviving one" '(1 1 "*scratch*" ("*scratch*"))' \
+    "$(run aaa '(begin (core-buffer-create "other" "bbbbb")
+                        (split-window) (switch-buffer "other")
+                        (list (close-window) (window-count) (core-buffer-name) (window-buffers)))')"
+
+assert_eq "the only window cannot be closed" '(#f 1 ("cannot close the only window"))' \
+    "$(run abc '(list (close-window) (window-count) (messages))')"
+
+assert_eq "only-window collapses to the active window" '(3 1 ("other"))' \
+    "$(run aaa '(begin (core-buffer-create "other" "bbbbb")
+                        (split-window) (switch-buffer "other") (split-window)
+                        (list (window-count) (only-window) (window-buffers)))')"
+
+# rendering makes each window active in turn, so it must put the client back
+# exactly where it was
+assert_eq "rendering every window leaves the client untouched" \
+    '(("other" ((5 5)) 1) ("other" ((5 5)) 1))' \
+    "$(run scratchtext '(begin (core-buffer-create "other" "othertext")
+                                (set-selections (list (list 2 2))) (split-window)
+                                (switch-buffer "other") (set-selections (list (list 5 5)))
+                                (let ((before (list (core-buffer-name) (selections) (active-window-index))))
+                                  (render-windows 4096)
+                                  (list before (list (core-buffer-name) (selections)
+                                                     (active-window-index)))))')"
+
+assert_eq "ctrl-w s splits through the keymap" '(2 "window")' \
+    "$(run abc '(begin (handle-key "\x17;")
+                        (let ((prefix (mode))) (handle-key "s")
+                          (list (window-count) prefix)))')"
+
 # Keyboard macros (scm/macros.scm) record the KEY STREAM rather than commands.
 # That is the more faithful choice: keys are what handle-key dispatches, so a
 # recording captures mode changes and typed text, which are not commands.

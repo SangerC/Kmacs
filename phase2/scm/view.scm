@@ -203,6 +203,7 @@
                                     (view-window-inlay-hints start end)) ",") "],"
       "\"highlights\":[" (join (map highlight-json
                                     (view-window-highlights start end)) ",") "],"
+      "\"windowCount\":" (number->string (window-count)) ","
       "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
       "\"messages\":["
       (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))

@@ -75,6 +75,7 @@
     search-buffer prompt-open? prompt-text prompt-label
     fuzzy-score fuzzy-match? fuzzy-filter picker-query jump-list
     macro-keys macro-recording?
+    window-count active-window-index window-buffers render-windows
     key-bindings all-key-bindings describe-key
     regex-matches regex-captures
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
@@ -120,6 +121,8 @@
     fuzzy-score fuzzy-match? fuzzy-filter picker-query
     record-jump jump-back jump-forward jump-list
     macro-keys macro-recording?
+    window-count active-window-index window-buffers render-windows
+    split-window close-window only-window next-window previous-window
     upcase-selections downcase-selections swap-case-selections
     surround-selections unsurround-selections trim-trailing-whitespace
     search-next search-previous

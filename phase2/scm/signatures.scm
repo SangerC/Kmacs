@@ -327,6 +327,16 @@
   '(opening string "Opening delimiter."))
 (define-signature "unsurround-selections" "Remove one matching delimiter from each end of every selection." 'integer #f 'edit)
 (define-signature "trim-trailing-whitespace" "Strip trailing spaces and tabs from every line." 'integer #f 'edit)
+(define-signature "window-count" "Return how many windows the requesting client has." 'integer #f 'read)
+(define-signature "active-window-index" "Return the requesting client's active window index." 'integer #f 'read)
+(define-signature "window-buffers" "Return the buffer shown in each of the client's windows." 'list-of-string #f 'read)
+(define-signature "render-windows" "Return every window's rendered slice as JSON." 'string #f 'read
+  '(radius integer "Bytes of buffer to include around each window's cursor."))
+(define-signature "split-window" "Split the active window in two." 'integer #f 'edit)
+(define-signature "close-window" "Close the active window." 'any #f 'edit)
+(define-signature "only-window" "Close every window but the active one." 'integer #f 'edit)
+(define-signature "next-window" "Move to the next window." 'any #f 'edit)
+(define-signature "previous-window" "Move to the previous window." 'any #f 'edit)
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

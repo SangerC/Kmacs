@@ -187,6 +187,24 @@ assert rows == ["\x1b[36mint\x1b[0m \x1b[1;34mmain\x1b[0m"]
 selected_syntax = dict(syntax, selections=[[4, 8]])
 rows = viewer.styled_rows(selected_syntax)
 assert rows == ["\x1b[36mint\x1b[0m \x1b[7mmain\x1b[0m"]
+
+# Split layout: each window gets its own header, the active one highlighted and
+# the others dimmed, and every window paints through the same styling path so
+# selections and syntax behave identically inside a split.
+split = {"active": 1, "windows": [
+    {"buffer": "a.c", "version": 2, "modified": True,
+     "text": "int a;", "selections": [], "highlights": []},
+    {"buffer": "b.c", "version": 1, "modified": False,
+     "text": "int b;", "selections": [[0, 3]], "highlights": []}]}
+rows = viewer.screen_rows(base, split)
+assert rows[0].startswith("\x1b[2m") and "a.c [+]" in rows[0], rows[0]
+assert rows[1] == "int a;", rows[1]
+assert rows[2].startswith("\x1b[7m") and "b.c" in rows[2], rows[2]
+assert rows[3] == "\x1b[7mint\x1b[0m b;", rows[3]
+assert "2 windows" in rows[-1], rows[-1]
+
+# a client with one window must render exactly as before splits existed
+assert viewer.screen_rows(base) == viewer.screen_rows(base, None)
 PY
 
 # A keyboard-only editing session through the real viewer, end to end: the

@@ -61,7 +61,12 @@ class Session:
 
 
 def state(session):
-    return json.loads(ast.literal_eval(session.evaluate("(render-view-window 32768)")))
+    model = json.loads(ast.literal_eval(session.evaluate("(render-view-window 32768)")))
+    # only a split client pays for the second round trip
+    if model.get("windowCount", 1) > 1:
+        model["_windows"] = json.loads(
+            ast.literal_eval(session.evaluate("(render-windows 32768)")))
+    return model
 
 
 def content_state(model):
@@ -135,7 +140,37 @@ def styled_rows(model):
 PICKER_ROWS = 12
 
 
-def screen_rows(model):
+SPLIT_ROWS = 8          # content rows given to each window when split
+
+
+def split_rows(model, windows):
+    """Stack the windows, each under its own header, active one highlighted.
+
+    Only the active window's overlays (picker, prompt, diagnostics) are painted,
+    because those belong to the client rather than to a particular window."""
+    rows = []
+    for index, window in enumerate(windows["windows"]):
+        active = index == windows["active"]
+        marker = " [+]" if window.get("modified") else ""
+        header = f"{window['buffer']}{marker} v{window['version']}"
+        style = "\x1b[7m" if active else "\x1b[2m"
+        rows.append(f"{style}{header}\x1b[0m")
+        # each window paints through the same styling path as a single view, so
+        # selections and syntax colour behave identically in a split
+        body = styled_rows({"text": window["text"],
+                            "selections": window.get("selections", []),
+                            "highlights": window.get("highlights", []),
+                            "proposals": [], "inlayHints": []})
+        rows.extend(body[:SPLIT_ROWS])
+    status = (f"[{model['mode']}] {model['client']} ({model['profile']})"
+              f"  {len(windows['windows'])} windows")
+    rows.append("\x1b[7m" + status + "\x1b[0m")
+    return rows
+
+
+def screen_rows(model, windows=None):
+    if windows and len(windows.get("windows", [])) > 1:
+        return split_rows(model, windows)
     marker = " [+]" if model.get("modified") else ""
     diagnostics = model.get("diagnostics", [])
     status = (f"[{model['mode']}] {model['buffer']}{marker} v{model['version']} "
@@ -175,8 +210,9 @@ def screen_rows(model):
 
 
 def paint(model, previous=None):
-    rows = screen_rows(model)
-    old_rows = screen_rows(previous) if previous is not None else []
+    rows = screen_rows(model, model.get("_windows"))
+    old_rows = (screen_rows(previous, previous.get("_windows"))
+                if previous is not None else [])
     output = ["\x1b[2J"] if previous is None else []
     for index in range(max(len(rows), len(old_rows))):
         row = rows[index] if index < len(rows) else ""
