@@ -1006,6 +1006,17 @@ assert_eq "captures report the whole match and each group" '("bob@host" "bob" "h
 assert_eq "an empty-matching pattern terminates" '4' \
     "$(run x '(length (regex-matches "x*" "abc"))')"
 
+# Backtracking has an exponential worst case. Matching runs on the request
+# path, so an unbounded search would freeze the event loop for every client of
+# a session; the step budget turns the hang into a reportable error.
+assert_eq "a pathological pattern is bounded rather than hanging" 'regex-too-complex' \
+    "$(run x '(catch #t (lambda () (regex-matches "(a+)+b" "aaaaaaaaaaaaaaaaaaaaaaaac"))
+                        (lambda error (car error)))')"
+
+# the budget must not fire on ordinary work: a 20k-character run matches fine
+assert_eq "a legitimately long match stays within budget" '((0 20000))' \
+    "$(run x '(regex-matches "a+" (make-string 20000 #\a))')"
+
 # regex produces selections like literal search, so operators compose unchanged
 assert_eq "regex selection drives multiple cursors" '(((1 2) (4 6) (8 11)) ("1" "22" "333"))' \
     "$(run 'a1 b22 c333' '(begin (select-regex-matches "[0-9]+")

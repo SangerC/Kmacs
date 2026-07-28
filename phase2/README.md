@@ -301,6 +301,16 @@ the image and a multibyte character is matched by its byte sequence. A
 zero-width match still advances the scan, so an empty-matching pattern
 terminates rather than spinning.
 
+Backtracking has an exponential worst case — `(a+)+b` against a long run of
+`a` is the classic example — and matching runs on the request path, so an
+unbounded search would freeze the event loop for *every* client of a session,
+and an editor-profile agent could trigger that through the signed surface. A
+step budget bounds it: the attempt raises `regex-too-complex` instead of
+hanging, and because the error propagates out of the scan one pathological
+position ends the call rather than repeating at every position. Ordinary
+patterns use orders of magnitude fewer steps, and a 20,000-character match
+still succeeds well inside the budget.
+
 Regex is an explicit surface rather than a replacement for literal search: `/`
 stays literal because that is predictable and needs no escaping, while
 `select-regex-matches` selects every match and `s` narrows the current

@@ -181,8 +181,26 @@
         (not (rx--class-member? items c))
         (rx--class-member? items c))))
 
+;; Backtracking has an exponential worst case — `(a+)+b` against a long run of
+;; `a` never finishing is the classic example. Matching runs on the request
+;; path, so an unbounded search would freeze the event loop for EVERY client of
+;; a session, and an editor-profile agent could trigger it through the signed
+;; surface. A step budget makes the worst case bounded: the attempt raises
+;; instead of hanging, and because the error propagates out of the scan, one
+;; pathological position ends the whole call rather than repeating per position.
+;; Ordinary patterns use orders of magnitude fewer steps than this.
+(define *regex-step-limit* 200000)
+(define *regex-steps* 0)
+
+(define (rx--step!)
+  (set! *regex-steps* (+ *regex-steps* 1))
+  (when (> *regex-steps* *regex-step-limit*)
+    (error 'regex-too-complex
+           "regular expression exceeded its matching budget")))
+
 ;; k receives the position after this node; returning #f from k backtracks
 (define (rx--match node text position captures k)
+  (rx--step!)
   (let ((limit (string-length text)))
     (case (car node)
       ((char)
@@ -254,6 +272,7 @@
 
 ;; Match `compiled` anchored at `position`; returns (end capture-vector) or #f.
 (define (regex-match-at compiled text position)
+  (set! *regex-steps* 0)                  ; budget is per anchored attempt
   (let* ((ast (car compiled))
          (groups (cadr compiled))
          (captures (make-vector (* 2 (+ groups 1)) #f))
