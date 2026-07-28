@@ -285,6 +285,12 @@
   '(pattern string "Regular expression."))
 (define-signature "regex-replace-all" "Replace every regular-expression match, expanding capture references; returns the count." 'integer #f 'edit
   '(pattern string "Regular expression.") '(template string "Replacement, with \\1 style capture references."))
+(define-signature "split-selections" "Split every selection on a separator pattern." 'any #f 'edit
+  '(pattern string "Separator regular expression."))
+(define-signature "keep-selections" "Keep only the selections containing a match." 'any #f 'edit
+  '(pattern string "Regular expression."))
+(define-signature "remove-selections" "Drop the selections containing a match." 'any #f 'edit
+  '(pattern string "Regular expression."))
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

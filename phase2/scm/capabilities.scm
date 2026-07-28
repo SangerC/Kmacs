@@ -112,6 +112,7 @@
     search-buffer select-matches select-all-matches select-matches-within
     replace-all replace-within indent-selections dedent-selections toggle-comment
     regex-matches regex-captures select-regex-matches select-regex-within regex-replace-all
+    split-selections keep-selections remove-selections
     prompt-open? prompt-text prompt-label
     search-next search-previous
     workspace-id set-workspace-id workspace-roots add-workspace-root

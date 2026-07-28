@@ -1029,6 +1029,47 @@ assert_eq "a regex rewrite is one transaction" '(1 "aN bN cN")' \
 assert_eq "literal search stays literal" '("a.c")' \
     "$(run 'abc a.c' '(begin (select-all-matches "a.c") (selected-texts))')"
 
+# Refining the selection list (scm/selection-ops.scm) is what makes multiple
+# cursors a way of working: split one selection into many, then filter which
+# survive. All are pure selection policy — no transaction — so they compose
+# with whatever operator follows.
+assert_eq "splitting a selection yields one per field" \
+    '(((0 1) (2 4) (5 8)) ("a" "bb" "ccc"))' \
+    "$(run 'a,bb,ccc' '(begin (set-selections (list (list 0 8))) (split-selections ",")
+                               (list (selections) (selected-texts)))')"
+
+assert_eq "splitting drops empty pieces" '("a" "b")' \
+    "$(run 'a,,b' '(begin (set-selections (list (list 0 4))) (split-selections ",")
+                           (selected-texts))')"
+
+assert_eq "splitting accepts a regular-expression separator" '("one" "two" "three")' \
+    "$(run 'one  two   three' '(begin (set-selections (list (list 0 16)))
+                                       (split-selections "\\s+") (selected-texts))')"
+
+assert_eq "a separator that never matches leaves the selection whole" '("abc")' \
+    "$(run abc '(begin (set-selections (list (list 0 3))) (split-selections ";") (selected-texts))')"
+
+assert_eq "keep and remove are inverses over the same set" \
+    '(("a1" "b2" "cc") ("a1" "b2") ("cc"))' \
+    "$(run 'a1 b2 cc' \
+        '(begin (select-regex-matches "\\w+")
+                (let ((all (selected-texts)))
+                  (keep-selections "[0-9]")
+                  (let ((kept (selected-texts)))
+                    (select-regex-matches "\\w+") (remove-selections "[0-9]")
+                    (list all kept (selected-texts)))))')"
+
+# an empty selection list is not representable, so a filter that would empty it
+# reports and changes nothing
+assert_eq "a filter refuses to leave zero selections" \
+    '(#f ((0 3)) ("no selection would remain: [0-9]"))' \
+    "$(run abc '(begin (set-selections (list (list 0 3)))
+                        (list (keep-selections "[0-9]") (selections) (messages)))')"
+
+assert_eq "splitting then editing drives every cursor" '"X,X,X"' \
+    "$(run 'a,b,c' '(begin (set-selections (list (list 0 5))) (split-selections ",")
+                            (replace-selections "X") (core-buffer-text))')"
+
 # Search (scm/search.scm). In the Kakoune model search CREATES SELECTIONS, so
 # these assert the selection-centric contract, not a cursor motion.
 assert_eq "search finds every non-overlapping match" '((0 2) (2 4))' \

@@ -13,6 +13,7 @@
 (kmacs-load "movement")
 (kmacs-load "regex")
 (kmacs-load "search")
+(kmacs-load "selection-ops")
 (kmacs-load "indent")
 (kmacs-load "merge")
 (kmacs-load "workspace")
