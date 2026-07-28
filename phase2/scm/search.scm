@@ -64,7 +64,7 @@
          (matches (buffer-search-matches pattern)))
     (if (null? matches)
         (begin (message (string-append "no matches: " pattern)) #f)
-        (set-selections matches))))
+        (set-raw-selections matches))))
 
 ;; keep only the matches that fall inside the current selections (Kakoune's
 ;; `s`): search is thereby scoped, and composes with any prior selection
@@ -79,7 +79,7 @@
                    (else (loop (cdr remaining) kept))))))
     (if (null? matches)
         (begin (message (string-append "no matches in selection: " pattern)) #f)
-        (set-selections matches))))
+        (set-raw-selections matches))))
 
 (define (any-range-contains? ranges match)
   (cond ((null? ranges) #f)
@@ -137,7 +137,7 @@
     (if (= count 0)
         (begin (message (string-append "no matches: " pattern)) 0)
         (begin
-          (set-selections matches)
+          (set-raw-selections matches)
           (replace-selections replacement)
           count))))
 
@@ -164,7 +164,7 @@
   (let ((matches (regex-buffer-matches pattern)))
     (if (null? matches)
         (begin (message (string-append "no matches: " pattern)) #f)
-        (set-selections matches))))
+        (set-raw-selections matches))))
 
 ;; Kakoune's `s`: keep only the regex matches inside the current selections, so
 ;; a selection bounds the pattern exactly as it bounds a literal search.
@@ -177,7 +177,7 @@
                           (else (loop (cdr remaining) kept))))))
     (if (null? matches)
         (begin (message (string-append "no matches in selection: " pattern)) #f)
-        (set-selections matches))))
+        (set-raw-selections matches))))
 
 ;; \0..\9 in a replacement expand to that match's capture groups, \\ is a
 ;; literal backslash. Each match therefore gets its OWN replacement text, which
@@ -206,7 +206,7 @@
     (if (null? matches)
         (begin (message (string-append "no matches: " pattern)) 0)
         (begin
-          (set-selections (map (lambda (match) (list (car match) (cadr match))) matches))
+          (set-raw-selections (map (lambda (match) (list (car match) (cadr match))) matches))
           (replace-selections
             (map (lambda (match) (expand-replacement template (caddr match))) matches))
           (length matches)))))

@@ -1070,6 +1070,19 @@ assert_eq "splitting then editing drives every cursor" '"X,X,X"' \
     "$(run 'a,b,c' '(begin (set-selections (list (list 0 5))) (split-selections ",")
                             (replace-selections "X") (core-buffer-text))')"
 
+# Adjacent matches must stay DISTINCT cursors. set-selections merges touching
+# ranges (correct for user-supplied selections), which would silently collapse
+# every-character matches into one, so match producers use the raw setter.
+assert_eq "adjacent matches remain separate selections" \
+    '((0 1) (1 2) (2 3) (3 4))' \
+    "$(run aaaa '(begin (select-all-matches "a") (selections))')"
+
+assert_eq "replacing adjacent matches rewrites each one" '(4 "bbbb")' \
+    "$(run aaaa '(list (replace-all "a" "b") (core-buffer-text))')"
+
+assert_eq "adjacent regex matches each get their own replacement" '(3 "<a><b><c>")' \
+    "$(run abc '(list (regex-replace-all "([a-c])" "<\\1>") (core-buffer-text))')"
+
 # Piping selections through external commands (scm/pipe.scm): any filter
 # becomes an editor operation without the editor knowing about it.
 assert_eq "a selection is replaced by the command's output" '"HELLO world"' \

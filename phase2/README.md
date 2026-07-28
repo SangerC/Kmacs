@@ -392,7 +392,10 @@ and two clients never clobber each other's.
 
 Matching is over byte offsets like every other coordinate in the image, so a
 multibyte pattern matches its exact bytes, and matches never overlap (each scan
-resumes at the previous hit's end). This first form matches literal text; a
+resumes at the previous hit's end). Match producers set selections through the
+*raw* setter: `set-selections` merges touching ranges, which is right for
+user-supplied selections but would silently collapse adjacent matches — every
+character of `aaaa` matching `a` is four cursors, not one. This first form matches literal text; a
 regular-expression engine is a subsystem of its own, and the entry points would
 keep their shapes if it replaced the matcher underneath. The projected agent
 Replacement follows from the same composition: `replace-all` selects every

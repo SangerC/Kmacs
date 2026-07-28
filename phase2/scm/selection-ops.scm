@@ -34,7 +34,7 @@
       (if (null? ranges)
           (if (null? out)
               (begin (message "nothing to split") #f)
-              (set-selections (reverse out)))
+              (set-raw-selections (reverse out)))
           (loop (cdr ranges)
                 (let inner ((pieces (split-range-by-pattern
                                       text pattern (caar ranges) (cadar ranges)))
@@ -56,7 +56,7 @@
                        (else (loop (cdr ranges) out))))))
     (if (null? kept)
         (begin (message (string-append "no selection would remain: " pattern)) #f)
-        (set-selections kept))))
+        (set-raw-selections kept))))
 
 (define (keep-selections pattern) (filter-selections pattern #t))
 (define (remove-selections pattern) (filter-selections pattern #f))
