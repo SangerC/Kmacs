@@ -98,6 +98,13 @@ def send_key(session, key):
     session.evaluate(f"(handle-key {scheme_string(key)})")
 
 
+def send_mouse(session, event, offset, window=None):
+    """Report a resolved pointer event; the editor decides what it means."""
+    if window is not None:
+        session.evaluate(f"(activate-window {window})")
+    session.evaluate(f"(handle-mouse {scheme_string(event)} {offset})")
+
+
 # What a terminal sends for the keys that are not characters. Both the CSI
 # (\x1b[) and SS3 (\x1bO) forms appear in the wild for arrows and Home/End,
 # depending on whether the terminal is in application cursor mode.
@@ -132,13 +139,19 @@ def decode_keys(pending):
             if rest[:1] in (b"[", b"O"):
                 # parameters and intermediates, then one final byte
                 cursor = 1
-                while cursor < len(rest) and rest[cursor:cursor + 1] in b"0123456789;?":
+                while cursor < len(rest) and rest[cursor:cursor + 1] in b"0123456789;?<>":
                     cursor += 1
                 if cursor >= len(rest):
                     break                   # sequence still arriving
                 body = rest[1:cursor + 1].decode("ascii", "replace")
-                name = CSI_KEYS.get(body) or CSI_KEYS.get(body.lstrip("0123456789;?"))
-                if name:
+                # a mouse report is a tuple, not a key name; the caller tells
+                # them apart by type rather than by parsing again
+                pointer = mouse_event(body) if body.startswith("<") else None
+                name = (CSI_KEYS.get(body)
+                        or CSI_KEYS.get(body.lstrip("0123456789;?")))
+                if pointer:
+                    keys.append(pointer)
+                elif name:
                     keys.append(name)
                 # an unrecognised sequence is dropped rather than typed
                 index += 1 + cursor + 1
@@ -156,6 +169,78 @@ def decode_keys(pending):
         keys.append(pending[index:index + length].decode("utf-8", "replace"))
         index += length
     return keys, pending[index:]
+
+
+# SGR mouse reporting (\x1b[<b;col;rowM). Requested rather than the older
+# fixed-width encoding because that one cannot express a column past 223, which
+# any ordinary terminal exceeds.
+MOUSE_ON = "\x1b[?1002h\x1b[?1006h"     # button events, including drag
+MOUSE_OFF = "\x1b[?1006l\x1b[?1002l"
+MOUSE_PATTERN = re.compile(r"<(\d+);(\d+);(\d+)([Mm])")
+
+
+def mouse_event(body):
+    """Name the event in an SGR mouse report, or None to ignore it."""
+    match = MOUSE_PATTERN.fullmatch(body)
+    if not match:
+        return None
+    button, column, row, final = match.groups()
+    button = int(button)
+    if button & 64:                     # wheel
+        return ("wheel-down" if button & 1 else "wheel-up",
+                int(column) - 1, int(row) - 1)
+    if final == "m":
+        return ("release", int(column) - 1, int(row) - 1)
+    if button & 32:                     # motion with a button held
+        return ("drag", int(column) - 1, int(row) - 1)
+    if button & 3 == 0:                 # left button only
+        return ("press", int(column) - 1, int(row) - 1)
+    return None
+
+
+def offset_at_cell(text, target_row, target_column, width, wrap):
+    """Byte offset of a screen cell within a rendered slice.
+
+    The inverse of how the slice was laid out, walked a character at a time:
+    only the viewer knows the wrap width and the gutter, so only the viewer can
+    do this. Clicking past the end of a line lands at the line's end.
+    """
+    encoded = text.encode()
+    row = column = index = 0
+    while index < len(encoded):
+        if row == target_row and column >= target_column:
+            return index
+        if encoded[index] == 0x0A:
+            if row == target_row:
+                return index
+            row += 1
+            column = 0
+            index += 1
+            continue
+        index += utf8_length(encoded[index])
+        column += 1
+        if wrap and column >= width:
+            if row == target_row:
+                return index
+            row += 1
+            column = 0
+    return len(encoded)
+
+
+def resolve_cell(frame, row, column):
+    """Which window a screen cell is in, and the buffer offset under it."""
+    for window in frame:
+        top = window["y"] + window["header"]
+        if not (top <= row < window["y"] + window["height"]):
+            continue
+        if not (window["x"] <= column < window["x"] + window["width"]):
+            continue
+        visual = window["top"] + (row - top)
+        inside = column - window["x"] - window["gutter"]
+        offset = offset_at_cell(window["text"], visual, max(0, inside),
+                                window["content"], window["wrap"])
+        return window["window"], window["start"] + offset
+    return None
 
 
 def utf8_length(lead):
@@ -240,11 +325,20 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def terminal_size():
+    """The terminal's size, or a usable default.
+
+    A terminal whose window size was never set reports 0x0 rather than raising
+    -- a fresh pty does exactly this -- and a zero size is worse than no size:
+    the body gets clipped to a single row and every cell below it resolves to
+    nothing. A degenerate answer is therefore treated as no answer.
+    """
     try:
         size = os.get_terminal_size()
-        return size.columns, size.lines
+        if size.columns > 0 and size.lines > 0:
+            return size.columns, size.lines
     except OSError:
-        return FALLBACK_SIZE
+        pass
+    return FALLBACK_SIZE
 
 
 def visible_length(text):
@@ -374,6 +468,8 @@ class Viewports:
         self.cursor = None
         # last recentre serial acted on, per window
         self.recentered = {}
+        # geometry of the frame just painted, so a click can be resolved
+        self.frame = []
 
     def recenter_requested(self, key, serial):
         """True once per new serial from the editor.
@@ -464,7 +560,7 @@ class Viewports:
         painted = [piece for _line, piece in shown]
         if first_line is not None:
             painted = number_rows(shown, first_line, gutter - 1)
-        return painted, gutter, max(0, here - top), caret
+        return painted, gutter, max(0, here - top), caret, top, content
 
 
 VIEWPORTS = Viewports()
@@ -504,6 +600,7 @@ def split_rows(model, windows, size=None, viewports=None):
     own status line is global; window headers carry the per-window state.
     """
     viewports = VIEWPORTS if viewports is None else viewports
+    viewports.frame = []
     columns, lines = size or terminal_size()
     body_rows = max(2, lines - 1)          # last line is the client status
     grid = [[] for _ in range(body_rows)]
@@ -524,12 +621,17 @@ def split_rows(model, windows, size=None, viewports=None):
         # each window scrolls on its own, so two views of one file can sit at
         # different places in it
         key = (index, window["buffer"])
-        body, gutter, caret_row, caret_column = viewports.clip(
+        body, gutter, caret_row, caret_column, top, content = viewports.clip(
             key, body, window["text"], window.get("textStart", 0),
             cursor_offset(window), max(1, height - 1), width,
             viewports.recenter_requested(key, windows.get("recenterSerial")),
             windows.get("wrap", True),
             window.get("textLine", 0) if windows.get("lineNumbers") else None)
+        viewports.frame.append(
+            {"window": index, "x": x, "y": y, "width": width, "height": height,
+             "header": 1, "gutter": gutter, "top": top, "content": content,
+             "text": window["text"], "start": window.get("textStart", 0),
+             "wrap": windows.get("wrap", True)})
         painted += body
         if active:
             viewports.cursor = (y + 1 + caret_row,
@@ -600,12 +702,17 @@ def screen_rows(model, windows=None, size=None, viewports=None):
     columns, lines = size or terminal_size()
     budget = max(1, lines - 1 - len(trailer))
     key = (0, model["buffer"])
-    body, gutter, caret_row, caret_column = viewports.clip(
+    body, gutter, caret_row, caret_column, top, content = viewports.clip(
         key, styled_rows(model), model["text"], model.get("textStart", 0),
         cursor_offset(model), budget, columns,
         viewports.recenter_requested(key, model.get("recenterSerial")),
         model.get("wrap", True),
         model.get("textLine", 0) if model.get("lineNumbers") else None)
+    viewports.frame = [
+        {"window": 0, "x": 0, "y": 0, "width": columns, "height": len(body),
+         "header": 0, "gutter": gutter, "top": top, "content": content,
+         "text": model["text"], "start": model.get("textStart", 0),
+         "wrap": model.get("wrap", True)}]
     viewports.cursor = (caret_row, gutter + caret_column)
     return body + ["\x1b[7m" + status + "\x1b[0m"] + trailer
 
@@ -660,6 +767,8 @@ def interactive(session):
     signal.signal(signal.SIGWINCH, lambda *_ignored: resized.append(True))
     try:
         tty.setraw(descriptor)
+        sys.stdout.write(MOUSE_ON)
+        sys.stdout.flush()
         session.watch_versions()
         model = state(session)
         rows = screen_rows(model, model.get("_windows"))
@@ -705,13 +814,25 @@ def interactive(session):
             if "\x03" in keys:
                 return
             for key in keys:
-                send_key(session, key)
+                if isinstance(key, tuple):
+                    event, column, row = key
+                    resolved = resolve_cell(VIEWPORTS.frame, row, column)
+                    if resolved is None:
+                        continue        # the status line, or outside any window
+                    window, offset = resolved
+                    # only a click changes window; a drag must not jump away
+                    send_mouse(session, event, offset,
+                               window if event == "press" and window else None)
+                else:
+                    send_key(session, key)
             model = state(session)
             rows, previous_rows = screen_rows(model, model.get("_windows")), rows
             paint_rows(rows, previous_rows, VIEWPORTS.cursor)
     finally:
         termios.tcsetattr(descriptor, termios.TCSADRAIN, previous)
-        sys.stdout.write("\x1b[0m\n")
+        # mouse reporting must be switched off, or the shell inherits a
+        # terminal that emits escape sequences whenever the pointer moves
+        sys.stdout.write(MOUSE_OFF + "\x1b[0m\n")
 
 
 def main():

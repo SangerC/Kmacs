@@ -13,9 +13,31 @@
 (define-option "indent-width" 4
   (lambda (value) (and (integer? value) (> value 0))))
 
+;; Spaces by default, which is the majority convention and what the existing
+;; `>` operator already did; a tab character when asked for.
+(define-option "indent-with-tabs" #f boolean?)
+
 (define (indent-string)
-  (let loop ((remaining (option "indent-width")) (text ""))
-    (if (<= remaining 0) text (loop (- remaining 1) (string-append text " ")))))
+  (if (option "indent-with-tabs")
+      "\t"
+      (let loop ((remaining (option "indent-width")) (text ""))
+        (if (<= remaining 0) text (loop (- remaining 1) (string-append text " "))))))
+
+;; Typing tab moves to the next TAB STOP rather than inserting a fixed run, so
+;; a partly-indented line lines up instead of drifting by a whole width.
+(define (tab-string)
+  (if (option "indent-with-tabs")
+      "\t"
+      (let* ((width (option "indent-width"))
+             (column (column-of (cadr (car *selections*))))
+             (needed (- width (modulo column width))))
+        (let loop ((remaining needed) (text ""))
+          (if (<= remaining 0) text (loop (- remaining 1) (string-append text " ")))))))
+
+(define (insert-indent)
+  (let ((text (tab-string)))
+    (insert-text text)
+    (core-byte-length text)))
 
 ;; the start offsets of every line the byte range [start end] touches
 (define (line-starts-in-range start end)

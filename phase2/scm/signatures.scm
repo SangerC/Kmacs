@@ -363,6 +363,11 @@
   '(name string "Provider name selectable through the clipboard option.")
   '(copy-command string "Shell command reading the clipboard text on stdin.")
   '(paste-command string "Shell command writing the clipboard text to stdout."))
+(define-signature "handle-mouse" "Dispatch a pointer event resolved to a byte offset." 'any #f 'edit
+  '(event string "Pointer event name: press, drag, release, wheel-up, wheel-down.")
+  '(offset integer "Buffer byte offset the pointer resolved to."))
+(define-signature "activate-window" "Make a window active by index." 'any #f 'edit
+  '(index integer "Window index in display order."))
 (define-signature "recenter" "Ask the viewer to put the cursor back in the middle of the window." 'integer #f 'read)
 (define-signature "recenter-serial" "Return the requesting client's recentre serial." 'integer #f 'read)
 (define-signature "split-window" "Split the active window in two, stacked." 'integer #f 'edit)

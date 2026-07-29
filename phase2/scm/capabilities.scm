@@ -126,6 +126,7 @@
     window-count active-window-index window-buffers render-windows
     recenter recenter-serial line-index-at
     clipboard-copy clipboard-paste clipboard-text clipboard-providers
+    handle-mouse activate-window
     split-window split-window-beside close-window only-window next-window previous-window
     upcase-selections downcase-selections swap-case-selections
     surround-selections unsurround-selections trim-trailing-whitespace

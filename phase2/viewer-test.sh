@@ -360,9 +360,94 @@ assert keys == [] and held == b"\x1b", (keys, held)
 flushed, _tail = viewer.decode_keys(held + b"\0")
 assert flushed[0] == "escape", flushed
 
+# Mouse reports. SGR encoding is requested because the older fixed-width one
+# cannot express a column past 223, which any ordinary terminal exceeds.
+for data, expected in [
+        (b"\x1b[<0;11;6M", [("press", 10, 5)]),
+        (b"\x1b[<0;11;6m", [("release", 10, 5)]),
+        (b"\x1b[<32;15;6M", [("drag", 14, 5)]),
+        (b"\x1b[<64;11;6M", [("wheel-up", 10, 5)]),
+        (b"\x1b[<65;11;6M", [("wheel-down", 10, 5)]),
+        (b"\x1b[<2;11;6M", []),                      # right button: ignored
+        (b"\x1b[<0;11;6Mab", [("press", 10, 5), "a", "b"]),
+]:
+    keys, rest = viewer.decode_keys(data)
+    assert keys == expected, (data, keys, expected)
+    assert rest == b"", (data, rest)
+
+# Turning a screen cell into a buffer offset needs the wrap width, the gutter
+# and where the viewport scrolled to -- all of which only the viewer knows. The
+# property that has to hold is that it inverts the layout exactly: clicking
+# where the caret is drawn must resolve to the offset the caret is at, in every
+# layout mode.
+pointer_text = "alpha\nbeta\ngamma delta\nlast"
+pointer_base = dict(base, text=pointer_text, textStart=0, textLine=0,
+                    buffer="pointer.txt")
+for numbers in (False, True):
+    for wrap in (True, False):
+        for offset in range(len(pointer_text.encode()) + 1):
+            pointers = viewer.Viewports()
+            viewer.screen_rows(dict(pointer_base, selections=[[offset, offset]],
+                                    lineNumbers=numbers, wrap=wrap),
+                               None, (24, 10), pointers)
+            row, column = pointers.cursor
+            resolved = viewer.resolve_cell(pointers.frame, row, column)
+            assert resolved == (0, offset), (numbers, wrap, offset, resolved)
+
+# clicking past the end of a line lands at the line's end, not the next line
+pointers = viewer.Viewports()
+viewer.screen_rows(dict(pointer_base, wrap=True), None, (24, 10), pointers)
+assert viewer.resolve_cell(pointers.frame, 0, 20) == (0, 5), \
+    viewer.resolve_cell(pointers.frame, 0, 20)
+
+# the same holds once the viewport has scrolled, and across a wrapped line
+tall_lines = [f"line {n}" for n in range(1, 60)]
+tall_lines[30] = "L" + "o" * 200 + "ng"
+tall_text = "\n".join(tall_lines)
+tall_starts, running = [], 0
+for line in tall_lines:
+    tall_starts.append(running)
+    running += len(line) + 1
+scrolled = viewer.Viewports()
+for target in (0, 5, 20, 30, 31, 40, 58):
+    offset = tall_starts[target] + min(3, len(tall_lines[target]))
+    viewer.screen_rows(dict(base, text=tall_text, buffer="tall.txt", textStart=0,
+                            textLine=0, lineNumbers=True, wrap=True,
+                            selections=[[offset, offset]]),
+                       None, (30, 12), scrolled)
+    row, column = scrolled.cursor
+    assert viewer.resolve_cell(scrolled.frame, row, column) == (0, offset), \
+        (target, offset, viewer.resolve_cell(scrolled.frame, row, column))
+
+# in a split a click names the window it landed in, and window headers and the
+# status line resolve to nothing rather than to a stray offset
+split_pair = {"active": 0, "wrap": True, "windows": [
+    {"buffer": "a", "version": 1, "modified": False, "textStart": 0,
+     "textLine": 0, "text": "one\ntwo\nthree", "selections": [[0, 0]],
+     "highlights": [], "x": 0, "y": 0, "width": 1, "height": 0.5},
+    {"buffer": "b", "version": 1, "modified": False, "textStart": 100,
+     "textLine": 0, "text": "four\nfive\nsix", "selections": [[0, 0]],
+     "highlights": [], "x": 0, "y": 0.5, "width": 1, "height": 0.5}]}
+clicks = viewer.Viewports()
+rows = viewer.screen_rows(base, split_pair, (20, 13), clicks)
+assert viewer.resolve_cell(clicks.frame, 0, 1) is None      # a window header
+assert viewer.resolve_cell(clicks.frame, 6, 1) is None      # the other header
+assert viewer.resolve_cell(clicks.frame, 12, 1) is None     # the status line
+assert viewer.resolve_cell(clicks.frame, 1, 1) == (0, 1), "upper window"
+# the lower window's offsets carry its own textStart
+assert viewer.resolve_cell(clicks.frame, 7, 1) == (1, 101), "lower window"
+assert viewer.resolve_cell(clicks.frame, 9, 1) == (1, 111), "lower window"
+
 # the render radius is sized from the terminal rather than fixed, since a frame
 # costs what it carries
 assert viewer.render_radius((80, 24)) == 7680, viewer.render_radius((80, 24))
+# A terminal whose window size was never set reports 0x0 WITHOUT raising, which
+# is worse than not answering: the body clips to one row and every cell below
+# it resolves to nothing, so clicks stop working. A fresh pty does exactly this.
+saved_size = viewer.os.get_terminal_size
+viewer.os.get_terminal_size = lambda *a: type("s", (), {"columns": 0, "lines": 0})()
+assert viewer.terminal_size() == viewer.FALLBACK_SIZE, viewer.terminal_size()
+viewer.os.get_terminal_size = saved_size
 assert viewer.render_radius((20, 5)) == viewer.MINIMUM_RADIUS
 assert viewer.render_radius((400, 200)) == viewer.MAXIMUM_RADIUS
 

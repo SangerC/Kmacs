@@ -106,7 +106,13 @@
   "Highlight the previous completion candidate.")
 (define-command "completion-choose" completion-choose
   "Apply the highlighted completion if its source version is current.")
-(map-key "insert" "tab" "completion-choose")
+(define-command "indent-or-complete"
+  (lambda () (if (completion-open?) (completion-choose) (insert-indent)))
+  "Choose the highlighted completion, or indent when no menu is open.")
+
+;; Tab only ever meant "take this completion", so there was no way to type
+;; indentation at all. It now does that only when a menu is actually open.
+(map-key "insert" "tab" "indent-or-complete")
 (map-key "insert" "\x0e" "completion-next")
 (map-key "insert" "\x10" "completion-prev")
 

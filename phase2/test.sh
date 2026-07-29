@@ -1511,6 +1511,65 @@ there" 8)' \
         (for-each handle-key (list "h" "i" "\r" "t" "h" "e" "r" "e"))
         (list (core-buffer-text) (core-buffer-length)))')"
 
+# Tab meant only "take this completion", so there was no way to type
+# indentation at all. It now completes only when a menu is actually open, and
+# indents to the next TAB STOP otherwise, so a partly-indented line lines up
+# rather than drifting by a whole width.
+assert_eq "tab indents to the next tab stop" '("    " "    x   ")' \
+    "$(run '' '(begin (handle-key "i") (handle-key "tab")
+        (let ((first (core-buffer-text)))
+          (handle-key "x") (handle-key "tab")
+          (list first (core-buffer-text))))')"
+
+assert_eq "tab can insert a tab character instead" '"\t"' \
+    "$(run '' '(begin (set-option "indent-with-tabs" #t)
+                       (handle-key "i") (handle-key "tab") (core-buffer-text))')"
+
+assert_eq "tab still takes an open completion" '(#t "apple" #f)' \
+    "$(run 'app' '(begin (set-selections (list (list 3 3)))
+        (open-completion (list (list "apple" "apple") (list "apply" "apply")) 0 3 "app")
+        (handle-key "i")
+        (let ((open (completion-open?)))
+          (handle-key "tab")
+          (list open (core-buffer-text) (completion-open?))))')"
+
+# The mouse (scm/mouse.scm) splits the same way recentring does: the viewer
+# resolves a screen CELL into a byte offset, because only it knows the gutter,
+# the wrap width and where the viewport scrolled to; what the click then MEANS
+# is an ordinary binding here.
+assert_eq "a click places the cursor and a drag extends from it" \
+    '(7 ((7 7)) 10 ((7 10)))' \
+    "$(run 'alpha
+beta
+gamma' '(list (handle-mouse "press" 7) (selections)
+               (handle-mouse "drag" 10) (selections))')"
+
+assert_eq "the wheel moves by a configurable number of lines" '(15 0)' \
+    "$(run 'aaaa
+bbbb
+cccc
+dddd
+eeee' '(begin (set-selections (list (list 0 0)))
+               (let ((down (handle-mouse "wheel-down" 0)))
+                 (handle-mouse "wheel-up" 0)
+                 (list down (car (car (selections))))))')"
+
+# offsets come from a viewer that may be painting a stale frame
+assert_eq "a click past the end of the buffer is clamped" '((3 3))' \
+    "$(run abc '(begin (handle-mouse "press" 9999) (selections))')"
+
+assert_eq "an unbound pointer event does nothing" '#f' \
+    "$(run abc '(handle-mouse "middle-click" 1)')"
+
+assert_eq "pointer bindings can be changed like any other" '((0 0) (1 1))' \
+    "$(run abc '(begin (map-mouse "press" "mouse-extend")
+                        (set-selections (list (list 0 0)))
+                        (handle-mouse "press" 1)
+                        (let ((extended (car (selections))))
+                          (map-mouse "press" "mouse-place")
+                          (handle-mouse "press" 1)
+                          (list (list 0 0) (car (selections))))))')"
+
 # Movement (scm/movement.scm) works on small slices around the cursor rather
 # than a decode of the whole buffer, so it has to get UTF-8 boundaries right by
 # scanning bytes. A continuation byte is 10xxxxxx and never starts a character.

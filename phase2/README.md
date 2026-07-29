@@ -148,6 +148,8 @@ relocatable bootstrap for modules in `scm/`:
   — as policy over the single buffer pointer;
 - `clipboard.scm` reaches the system clipboard as a pipe to a registered
   external command, granting copy and paste without granting a shell;
+- `mouse.scm` turns a pointer offset resolved by the viewer into an ordinary
+  rebindable action;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -419,6 +421,52 @@ a resize needs a full repaint rather than a diff against the old geometry.
 then types a **multi-line file** end to end through the real stack and compares
 the bytes on disk — asserting in particular that no `\r` and no `\x7f` reach
 it. That is the test whose absence let this survive.
+
+### Tab
+
+Tab was bound to "take this completion" and nothing else, so there was no way
+to type indentation at all. It now completes only when a menu is actually open,
+and otherwise indents to the next **tab stop** rather than inserting a fixed
+run — a partly-indented line lines up instead of drifting by a whole width.
+`indent-with-tabs` switches both this and the `>` operator to a tab character.
+
+### The mouse
+
+A click arrives as a screen **cell**, and turning a cell into a buffer offset
+needs the layout: which window was clicked, how wide its gutter is, where its
+viewport had scrolled to, and how long lines wrapped. All of that lives in the
+viewer, which is the only side that knows how large it is. So the viewer
+resolves the cell and reports a byte **offset**, and `mouse.scm` decides what
+happens to it — the same division as recentring: geometry to the viewer, policy
+to the editor. What a click *does* is an ordinary binding, so `map-mouse` can
+rebind it from an init file rather than it being wired into the terminal
+client.
+
+Press places the cursor, drag extends from the anchor, and the wheel moves by
+`mouse-wheel-lines`. The wheel moves the **cursor**, not the view, because a
+viewport here follows the cursor and cannot be scrolled away from it: the frame
+is a slice centred on the cursor, so a view detached from it is not a
+representable state. Offsets from the viewer are clamped rather than trusted,
+since a stale frame can name a byte the buffer no longer has. In a split, a
+click activates the window it landed in; a drag deliberately does not, or
+sweeping past a window edge would jump.
+
+Reporting is SGR (`\x1b[<b;col;rowM`) because the older fixed-width encoding
+cannot express a column past 223, which any ordinary terminal exceeds. It is
+switched off on exit, or the shell inherits a terminal that emits escape
+sequences whenever the pointer moves.
+
+The property worth testing is that resolution **inverts the layout exactly**:
+for every offset the caret can occupy, in every combination of wrapping and
+line numbers, clicking where the caret is drawn resolves back to that offset.
+The suite checks that exhaustively, plus a scrolled viewport, a line wrapping
+past the window height, and a split where headers and the status line resolve
+to nothing rather than to a stray offset.
+
+Building this surfaced an unrelated bug. A terminal whose window size was never
+set reports **0x0 without raising** — a fresh pty does exactly this — so the
+fallback never triggered, the body clipped to a single row, and every cell
+below it resolved to nothing. A degenerate answer is now treated as no answer.
 
 ### The prompt, and mode defaults
 

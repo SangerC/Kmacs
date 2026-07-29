@@ -46,6 +46,7 @@
 (kmacs-load "find-file")
 (kmacs-load "grep")
 (kmacs-load "clipboard")
+(kmacs-load "mouse")
 (kmacs-load "windows")
 (kmacs-load "help")
 (kmacs-load "capabilities")
