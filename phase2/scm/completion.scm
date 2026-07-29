@@ -40,7 +40,7 @@
 (define (open-completion items start end query)
   (open-completion-for (completion-owner) (core-buffer-name)
                        (core-buffer-version) items start end query
-                       (core-byte-length (core-buffer-text))))
+                       (core-buffer-length)))
 
 ;; Async producers capture identity and source context before their response
 ;; callback runs. `limit` is the byte length of that captured source snapshot.

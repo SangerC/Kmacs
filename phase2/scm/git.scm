@@ -69,7 +69,7 @@
 
 ;; replace the whole current buffer with text through one atomic transaction
 (define (git--set-buffer-text text)
-  (replace-selection 0 (core-byte-length (core-buffer-text)) text "git"))
+  (replace-selection 0 (core-buffer-length) text "git"))
 
 ;; render the status buffer, remember its entries, and enter git-status mode.
 ;; content flows through a normal transaction, so it participates in history,

@@ -1,7 +1,7 @@
 ;;; Stock editor behavior, defined entirely through the live Scheme substrate.
 
 (define-command "select-all"
-  (lambda () (set-selections (list (list 0 (core-byte-length (core-buffer-text))))))
+  (lambda () (set-selections (list (list 0 (core-buffer-length)))))
   "Select the whole buffer.")
 (define-command "yank" yank-selections "Copy selections to the unnamed register.")
 (define-command "delete" delete-selections "Delete selections and save them.")

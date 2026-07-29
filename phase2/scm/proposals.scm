@@ -84,7 +84,7 @@
 
 (define (validate-proposal-edits edits)
   (unless (list? edits) (error 'invalid-edit "proposal edits must be a list"))
-  (let ((limit (core-byte-length (core-buffer-text))))
+  (let ((limit (core-buffer-length)))
     (for-each
       (lambda (edit)
         (unless (and (list? edit) (= (length edit) 3)

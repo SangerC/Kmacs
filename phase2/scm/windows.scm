@@ -113,7 +113,7 @@
         (let ((target (list-ref leaves index)))
           (put-window-state layout index)
           (switch-buffer (leaf-buffer target))
-          (let ((limit (core-byte-length (core-buffer-text))))
+          (let ((limit (core-buffer-length)))
             (set-raw-selections
               (map (lambda (range)
                      (list (min (car range) limit) (min (cadr range) limit)))

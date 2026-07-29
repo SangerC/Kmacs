@@ -1452,6 +1452,62 @@ assert_eq "U redoes what u undid" '("abc" "bc")' \
                         (let ((undone (core-buffer-text))) (handle-key "U")
                           (list undone (core-buffer-text))))')"
 
+# Movement (scm/movement.scm) works on small slices around the cursor rather
+# than a decode of the whole buffer, so it has to get UTF-8 boundaries right by
+# scanning bytes. A continuation byte is 10xxxxxx and never starts a character.
+# Here 'a' is 1 byte, 'é' is 2 and '世' is 3.
+assert_eq "character motion steps over whole characters" '(0 1 3 6 7)' \
+    "$(run 'aé世b' '(begin (set-selections (list (list 0 0)))
+        (let loop ((k 0) (out (list 0)))
+          (if (= k 4) (reverse out)
+              (begin (move-characters 1)
+                     (loop (+ k 1) (cons (car (car (selections))) out))))))')"
+
+assert_eq "backward motion retraces the same boundaries" '(7 6 3 1 0)' \
+    "$(run 'aé世b' '(begin (set-selections (list (list 7 7)))
+        (let loop ((k 0) (out (list 7)))
+          (if (= k 4) (reverse out)
+              (begin (move-characters -1)
+                     (loop (+ k 1) (cons (car (car (selections))) out))))))')"
+
+assert_eq "columns count characters, not bytes" '(4 1)' \
+    "$(run 'aé世b
+xy' '(list (column-of 7) (column-of 9))')"
+
+# Word membership is decided per byte, which is exact rather than an
+# approximation: every byte of a multibyte character is >= 128, and every byte
+# >= 128 already counted as part of a word.
+assert_eq "word motion spans a multibyte word" '((4 10) (4 10))' \
+    "$(run 'foo 世界 bar' '(begin (set-selections (list (list 4 4))) (select-next-word)
+        (let ((forward (car (selections))))
+          (set-selections (list (list 11 11))) (select-previous-word)
+          (list forward (car (selections)))))')"
+
+# Scanning for two DIFFERENT things in one expression is the shape that used to
+# crash: passing the test as a procedure let the s7 optimizer specialise the
+# call site for whichever procedure it saw first, and the second call jumped
+# through a null pointer and took the session with it. One scan alone never
+# showed it, which is why this test does two.
+assert_eq "scanning for different byte classes in turn is safe" '(3 (4 7))' \
+    "$(run 'abc
+def' '(list (line-end 0) (next-word-range 4))')"
+
+# Cursor movement must not depend on the size of the buffer. The old version
+# decoded every character in the buffer three times per keystroke, which cost
+# 340ms per move on a 100 KB file; this loop would have taken about ten minutes
+# there. The bound is deliberately loose -- it is catching an algorithmic
+# regression, not measuring anything.
+movement_buffer=$(awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "int name_%d = %d;\n", i, i }')
+movement_start=$(date +%s)
+assert_eq "movement does not scale with the buffer" '#t' \
+    "$(run "$movement_buffer" '(begin (set-selections (list (list 50000 50000)))
+        (let loop ((k 0)) (if (= k 2000) #t (begin (move-characters 1) (loop (+ k 1))))))')"
+movement_elapsed=$(( $(date +%s) - movement_start ))
+if [ "$movement_elapsed" -gt 20 ]; then
+    printf 'FAIL: 2000 cursor moves on a 100 KB buffer took %ss\n' "$movement_elapsed" >&2
+    exit 1
+fi
+
 # Vertical movement (scm/movement.scm). The invariant that makes j/k feel right
 # is the goal column: passing through a SHORTER line must not lose the column
 # you started in, so it is remembered rather than recomputed from the clamped

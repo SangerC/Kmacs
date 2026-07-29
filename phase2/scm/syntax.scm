@@ -102,7 +102,7 @@
          (changes (core-changes-since old-version))
          ;; Updating the syntax tree also stamps the exact structural damage.
          (changed (ts-changed-ranges language))
-         (limit (core-byte-length (core-buffer-text))))
+         (limit (core-buffer-length)))
     (and (list? changes) (list? changed)
          (= (car changed) old-version) (= (cadr changed) version)
          (let map-old ((rest (cadddr cached)) (kept '()) (damage '()))

@@ -75,7 +75,7 @@
 ;; how many bytes of leading indentation to remove from the line at `at`:
 ;; a single leading tab, else up to indent-width spaces
 (define (dedent-width-at at)
-  (let* ((limit (core-byte-length (core-buffer-text)))
+  (let* ((limit (core-buffer-length))
          (width (option "indent-width")))
     (if (>= at limit)
         0

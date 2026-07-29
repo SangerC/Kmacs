@@ -229,6 +229,59 @@ it selects back to the word start, and from a word start it selects the
 previous word. Normal mode binds `j`/`k` to move, `J`/`K` to extend, `x` to
 select a line, and `b` to the previous word.
 
+### Movement on slices, not on the whole buffer
+
+Movement used to ask the core to decode **every character in the buffer** —
+three times per keystroke, since `move-byte-offset`, `byte-offset->character-index`
+and `character-index->byte-offset` each rebuilt the list — and then walk it with
+`list-ref`. Measured cost of a single cursor move:
+
+| buffer | before | after |
+|---|---|---|
+| 20 KB | 26 ms | 3.2 µs |
+| 108 KB | 340 ms | 1.9 µs |
+| 458 KB | 1,285 ms | 1.9 µs |
+
+The point is not the ratio but the shape: it is now **flat**. One arrow key on
+a 458 KB file took 1.3 seconds, on the single-threaded session loop that every
+client and agent shares, so one user holding a key froze everyone.
+
+**No native code was added**, which is the part worth keeping. UTF-8 is
+self-synchronizing — a continuation byte is `10xxxxxx` and can never be
+mistaken for the start of a character — so the boundary either side of any
+offset is at most three bytes away, and `core-buffer-slice` was already enough
+to find it. Character motion became O(1); line motion costs the length of the
+line; scans that may travel far read a chunk at a time, so they cost the
+distance travelled rather than the size of the buffer. Byte offsets are the
+currency throughout, since selections are byte ranges and converting to
+character indices and back was pure overhead on top of being slow. The only
+place characters are genuinely the unit is the goal column, which has to count
+what the user sees.
+
+Word membership is now decided **per byte**, which is exact rather than an
+approximation: every byte of a multibyte character is `>= 128`, and every byte
+`>= 128` already counted as part of a word. So word motion needs no decoding at
+all.
+
+Two things found on the way, both worth knowing about:
+
+`normalize-range` — which validates **every selection change, on every edit**,
+not just movement — computed the buffer's length as
+`(core-byte-length (core-buffer-text))`, copying the entire buffer into a
+Scheme string to read its length. Twelve sites did this; all now call
+`core-buffer-length`, which is O(1). This was the *dominant* remaining cost
+after the movement rewrite: it alone accounted for the difference between
+500 µs and 2 µs per move on a 108 KB file.
+
+And a crash. Passing the byte test to the scanners as a **procedure** trips a
+bug in the s7 optimizer: the call site is specialised for the first procedure
+it sees, and a later call with a different one jumps through a null pointer,
+taking down the session and every client on it. The scanners therefore name
+what they are looking for with a symbol, keeping every call site monomorphic.
+It is a quiet trap, because scanning for one thing is always fine — the crash
+needs two different scans in a single expression, which is what the regression
+test does.
+
 ### Stock editing commands by composition
 
 The newer stock commands are built from existing pieces rather than as new

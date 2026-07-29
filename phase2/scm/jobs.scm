@@ -61,7 +61,7 @@
 (define (append-job-buffer-line name line)
   (let ((previous (core-buffer-name)))
     (core-buffer-switch name)
-    (let* ((end (core-byte-length (core-buffer-text)))
+    (let* ((end (core-buffer-length))
            (outcome
              (catch #t
                (lambda ()

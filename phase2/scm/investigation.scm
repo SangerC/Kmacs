@@ -243,7 +243,7 @@
          rows)))
 
 (define (investigation-set-buffer-text text)
-  (replace-selection 0 (core-byte-length (core-buffer-text)) text "investigation"))
+  (replace-selection 0 (core-buffer-length) text "investigation"))
 
 (define (investigation-open . rest)
   (let ((root (if (null? rest) (investigation-active-root) (car rest))))

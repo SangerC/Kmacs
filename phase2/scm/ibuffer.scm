@@ -187,7 +187,7 @@
                  (apply string-append (map ibuffer-entry-text entries))))
 
 (define (ibuffer-set-buffer-text text)
-  (replace-selection 0 (core-byte-length (core-buffer-text)) text "ibuffer"))
+  (replace-selection 0 (core-buffer-length) text "ibuffer"))
 
 (define (ibuffer-open)
   (let* ((owner (ibuffer-owner)) (origin (core-buffer-name))

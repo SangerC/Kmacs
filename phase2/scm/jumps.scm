@@ -71,7 +71,7 @@
         (begin (message (string-append "buffer is gone: " name)) #f)
         (begin
           (switch-buffer name)
-          (let ((at (min offset (core-byte-length (core-buffer-text)))))
+          (let ((at (min offset (core-buffer-length))))
             (set-selections (list (list at at))))
           name))))
 

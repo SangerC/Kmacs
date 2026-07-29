@@ -80,7 +80,7 @@
                (integer? (car range)) (integer? (cadr range))
                (>= (car range) 0) (>= (cadr range) 0))
     (error 'invalid-selection "a selection must be two non-negative byte offsets"))
-  (let ((limit (core-byte-length (core-buffer-text))))
+  (let ((limit (core-buffer-length)))
     (when (or (> (car range) limit) (> (cadr range) limit))
       (error 'invalid-selection "selection is outside the buffer")))
   (if (<= (car range) (cadr range)) range (list (cadr range) (car range))))
