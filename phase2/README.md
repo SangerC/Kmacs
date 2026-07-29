@@ -1543,6 +1543,21 @@ survived so long. The suite walks 60 freshly built codepoint lists over a
 4000-line buffer and counts non-pair elements, which finds 18 against the
 unprotected code and 0 against the fixed one.
 
+There is deliberately **no** equivalent test for the other primitives. Only
+`core-buffer-codepoints` reproduces at a realistic size, because it allocates
+roughly four cells per *byte* of buffer; the rest allocate per history entry or
+per match and never get there. Checked against the unprotected build: a
+1500-entry transaction log, the same history through `core-changes-since` with
+its nested change lists, and a `core-ts-query` returning 6000 captures all came
+back clean. A test for those would pass on the broken code, which is worse than
+no test — it would claim coverage it does not have. The protection is still
+right for them, since the bound is the size of a *result*, and results are not
+bounded by anything the core controls.
+
+The wider audit found nothing else: the core holds no Scheme value in a C
+struct or file-scope variable across calls, so accumulating loops were the
+whole exposure.
+
 Window serialization preserves non-ASCII source bytes verbatim while escaping
 JSON syntax and control bytes. The regression suite keeps an emoji inside a
 clipped window, parses the emitted JSON, and verifies both byte identity and
