@@ -1478,6 +1478,23 @@ prompt, a picker — is built *first*, and the body is given the space that
 remains. A file longer than the terminal must not push the prompt off the
 bottom.
 
+Long lines wrap, and that is on by default: a line wider than the terminal has
+to go somewhere, and truncating it hides text that is really there.
+`(set-option "wrap" #f)` truncates instead, which is the right choice for wide
+tabular data. Either way **no row is ever wider than the screen**, which is not
+cosmetic — the single-window path used to emit rows of any length, so the
+terminal wrapped them itself and shifted every row below, and a row-addressed
+damage repaint cannot survive that.
+
+Wrapping changes what a row *is*, so the viewport decides scrolling in
+**screen** rows rather than logical lines. Anchoring only to logical lines
+would make the bottom of a line taller than the window unreachable, and could
+leave the cursor off screen entirely. What is remembered is correspondingly a
+byte offset *plus* a wrap sub-row. Styling has to survive a break too: whatever
+style is still open at a break is reopened at the start of the next segment, so
+a selection or a syntax colour spanning a wrap does not stop halfway across the
+screen.
+
 Line numbers are an option, off by default as they are in the editors this one
 takes after, and a user turns them on from their init file:
 
@@ -1493,7 +1510,12 @@ viewport has scrolled into it. Counting costs one scan of the prefix per frame,
 comfortably inside what movement already spends walking the buffer's
 codepoints. The gutter is sized to the widest number actually shown, so a
 window near the top of a long file does not carry a gutter wide enough for its
-last line, and the caret is offset by the gutter it now sits behind.
+last line, and the caret is offset by the gutter it now sits behind. Only the
+row a line *starts* on is numbered; the rows it wrapped onto are blank in the
+gutter, which is what makes a wrapped line read as one line rather than
+several. The gutter is sized before wrapping, since it is what the text has to
+fit beside — to the largest number that could appear, a screenful on from
+wherever the viewport starts.
 
 Recentring — `ctrl-l` — is the interesting case, because it straddles the
 split. Where a window has scrolled to is the **viewer's** state: only the

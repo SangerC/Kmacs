@@ -1082,6 +1082,15 @@ assert_eq "the option rejects a non-boolean" '#t' \
     "$(run abc '(catch #t (lambda () (set-option "line-numbers" "yes") #f)
                           (lambda failure #t))')"
 
+# Wrapping is on by default: a line wider than the terminal has to go
+# somewhere, and truncating hides text that is really there.
+assert_eq "wrapping is on until turned off" '(#t #f #t)' \
+    "$(run abc '(let ((before (option "wrap")))
+                  (set-option "wrap" #f)
+                  (let ((json (render-view-window 64)))
+                    (list before (option "wrap")
+                          (and (string-position "\"wrap\":false" json) #t))))')"
+
 # Where a window has scrolled to is the viewer's state -- only it knows how
 # tall it is -- but which key means "recentre" is editor policy. The editor
 # therefore bumps a serial rather than commanding a scroll, and a serial rather

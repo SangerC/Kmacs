@@ -186,6 +186,47 @@ def clip_pad(text, width):
     return "".join(out)
 
 
+def clip_row(text, width):
+    """Trim to `width` visible columns, leaving a row that already fits alone.
+
+    Unlike clip_pad this does not pad: each row is written after an erase-line,
+    so trailing blanks would be wasted output, and leaving short rows untouched
+    keeps the damage diff comparing like with like.
+    """
+    return text if visible_length(text) <= width else clip_pad(text, width)
+
+
+def wrap_styled(text, width):
+    """Break a styled row into segments of at most `width` visible columns.
+
+    Styling has to survive the break: escapes are copied without being counted,
+    and whatever style is still open at a break is reopened at the start of the
+    next segment, so a selection or a syntax colour spanning a wrap does not
+    stop halfway across the screen.
+    """
+    if width <= 0 or visible_length(text) <= width:
+        return [text]
+    segments, current, shown, style = [], [], 0, ""
+    index = 0
+    while index < len(text):
+        match = ANSI.match(text, index)
+        if match:
+            code = match.group()
+            style = "" if code == "\x1b[0m" else style + code
+            current.append(code)
+            index = match.end()
+            continue
+        if shown == width:
+            segments.append("".join(current) + "\x1b[0m")
+            current = [style] if style else []
+            shown = 0
+        current.append(text[index])
+        shown += 1
+        index += 1
+    segments.append("".join(current))
+    return segments
+
+
 # How many rows to keep between the cursor and the edge of the viewport, so
 # that moving down a line shows what is coming rather than pinning the cursor
 # to the last row.
@@ -255,52 +296,102 @@ class Viewports:
         self.recentered[key] = serial
         return True
 
-    def clip(self, key, rows, text, text_start, cursor, height, recenter=False):
-        """Return the rows to paint, and the index of the first one."""
-        if height >= len(rows):
-            self.tops[key] = text_start
-            return rows, 0
+    def logical_top(self, key, starts, text_start, fallback):
+        """Which logical line the remembered position names, and how far in.
+
+        The position is remembered as an ABSOLUTE byte offset plus a wrap
+        sub-row, never a row index: the slice the editor sends is cursor-centred
+        and slides underneath us, so a row index would mean something different
+        on the next frame.
+        """
+        remembered = self.tops.get(key)
+        if remembered is None or remembered[0] < starts[0] + text_start:
+            return fallback, 0
+        offset, sub = remembered
+        line = 0
+        for index, start in enumerate(starts):
+            if start + text_start > offset:
+                break
+            line = index
+        return line, sub
+
+    def clip(self, key, rows, text, text_start, cursor, height, width,
+             recenter=False, wrap=True, first_line=None):
+        """Lay a slice out into at most `height` screen rows.
+
+        Returns the painted rows, the gutter width, and where the caret goes
+        within them. Wrapping means a logical line can occupy several screen
+        rows, so scrolling is decided in VISUAL rows while what is remembered
+        stays anchored to the buffer.
+        """
         if recenter:
             self.tops.pop(key, None)
         starts = row_starts(text)
-        here = max(0, min(len(rows) - 1, text.encode()[:cursor].count(b"\n")))
-        remembered = self.tops.get(key)
-        top = 0
-        if remembered is not None and starts[0] + text_start <= remembered:
-            # last row starting at or before the remembered byte
-            for index, start in enumerate(starts):
-                if start + text_start > remembered:
-                    break
-                top = index
+        line, column = cursor_cell(text, cursor)
+        line = max(0, min(len(rows) - 1, line))
+
+        # The gutter has to be sized before wrapping, because it is what the
+        # text has to fit beside -- so it is sized to the largest number that
+        # could appear: a screenful on from wherever the viewport starts.
+        gutter = 0
+        if first_line is not None:
+            previous, _sub = self.logical_top(key, starts, text_start, line)
+            gutter = len(str(first_line + previous + height)) + 1
+        content = max(1, width - gutter)
+
+        # screen rows, each remembering the logical line it came from
+        visual, first_of = [], {}
+        for index, row in enumerate(rows):
+            first_of[index] = len(visual)
+            pieces = wrap_styled(row, content) if wrap else [clip_row(row, content)]
+            visual.extend((index, piece) for piece in pieces)
+
+        sub = column // content if wrap else 0
+        here = min(first_of[line] + sub, len(visual) - 1)
+        caret = column % content if wrap else min(column, content - 1)
+
+        if height >= len(visual):
+            top = 0
         else:
-            top = here - height // 2          # first sight of this window
-        # A cursor that has landed more than a screenful away did not walk
-        # there, it jumped -- to a search hit, a definition, a mark -- so
-        # recentre rather than scrolling it just far enough to be visible at
-        # the very bottom, where there is no context after it.
-        if not (top - height <= here < top + 2 * height):
-            top = here - height // 2
-        margin = min(SCROLL_MARGIN, max(0, (height - 1) // 2))
-        top = min(top, here - margin)
-        top = max(top, here - height + 1 + margin)
-        top = max(0, min(top, len(rows) - height))
-        self.tops[key] = starts[top] + text_start
-        return rows[top:top + height], top
+            start_line, start_sub = self.logical_top(key, starts, text_start,
+                                                     line - height // 2)
+            top = min(first_of.get(start_line, 0) + start_sub, len(visual) - 1)
+            # A cursor that has landed more than a screenful away did not walk
+            # there, it jumped -- to a search hit, a definition, a mark -- so
+            # recentre rather than scrolling it just far enough to be visible
+            # at the very bottom, where there is no context after it.
+            if not (top - height <= here < top + 2 * height):
+                top = here - height // 2
+            margin = min(SCROLL_MARGIN, max(0, (height - 1) // 2))
+            top = min(top, here - margin)
+            top = max(top, here - height + 1 + margin)
+            top = max(0, min(top, len(visual) - height))
+
+        shown = visual[top:top + height]
+        top_line = shown[0][0] if shown else 0
+        self.tops[key] = (starts[top_line] + text_start, top - first_of[top_line])
+        painted = [piece for _line, piece in shown]
+        if first_line is not None:
+            painted = number_rows(shown, first_line, gutter - 1)
+        return painted, gutter, max(0, here - top), caret
 
 
 VIEWPORTS = Viewports()
 
 
-def numbered(rows, first_line):
-    """Prefix each row with its absolute line number, dimmed.
+def number_rows(shown, first_line, width):
+    """Prefix each screen row with its absolute line number, dimmed.
 
-    The gutter is sized to the widest number actually shown rather than to the
-    buffer, so a window near the top of a long file does not carry a gutter
-    wide enough for its last line.
+    Only the row a logical line STARTS on is numbered; the rows it wrapped onto
+    are blank in the gutter, which is what makes a wrapped line read as one
+    line rather than several.
     """
-    width = len(str(first_line + len(rows)))
-    return [f"\x1b[2m{first_line + index + 1:>{width}}\x1b[0m {row}"
-            for index, row in enumerate(rows)], width + 1
+    rows, previous = [], None
+    for line, piece in shown:
+        label = "" if line == previous else str(first_line + line + 1)
+        rows.append(f"\x1b[2m{label:>{width}}\x1b[0m {piece}")
+        previous = line
+    return rows
 
 
 def window_cells(window, columns, rows):
@@ -342,18 +433,16 @@ def split_rows(model, windows, size=None, viewports=None):
         # each window scrolls on its own, so two views of one file can sit at
         # different places in it
         key = (index, window["buffer"])
-        body, top = viewports.clip(
+        body, gutter, caret_row, caret_column = viewports.clip(
             key, body, window["text"], window.get("textStart", 0),
-            cursor_offset(window), max(1, height - 1),
-            viewports.recenter_requested(key, windows.get("recenterSerial")))
-        gutter = 0
-        if windows.get("lineNumbers"):
-            body, gutter = numbered(body, window.get("textLine", 0) + top)
+            cursor_offset(window), max(1, height - 1), width,
+            viewports.recenter_requested(key, windows.get("recenterSerial")),
+            windows.get("wrap", True),
+            window.get("textLine", 0) if windows.get("lineNumbers") else None)
         painted += body
         if active:
-            row, column = cursor_cell(window["text"], cursor_offset(window))
-            viewports.cursor = (y + 1 + max(0, min(row - top, len(body) - 1)),
-                                x + min(gutter + column, width - 1))
+            viewports.cursor = (y + 1 + caret_row,
+                                x + min(gutter + caret_column, width - 1))
         for offset in range(height):
             row = y + offset
             if row >= body_rows:
@@ -417,18 +506,16 @@ def screen_rows(model, windows=None, size=None, viewports=None):
     prompt = model.get("prompt")
     if prompt:
         trailer.append(f"\x1b[1m{prompt['label']}:\x1b[0m {prompt['text']}\x1b[7m \x1b[0m")
-    _columns, lines = size or terminal_size()
+    columns, lines = size or terminal_size()
     budget = max(1, lines - 1 - len(trailer))
     key = (0, model["buffer"])
-    body, top = viewports.clip(
+    body, gutter, caret_row, caret_column = viewports.clip(
         key, styled_rows(model), model["text"], model.get("textStart", 0),
-        cursor_offset(model), budget,
-        viewports.recenter_requested(key, model.get("recenterSerial")))
-    gutter = 0
-    if model.get("lineNumbers"):
-        body, gutter = numbered(body, model.get("textLine", 0) + top)
-    row, column = cursor_cell(model["text"], cursor_offset(model))
-    viewports.cursor = (max(0, min(row - top, len(body) - 1)), gutter + column)
+        cursor_offset(model), budget, columns,
+        viewports.recenter_requested(key, model.get("recenterSerial")),
+        model.get("wrap", True),
+        model.get("textLine", 0) if model.get("lineNumbers") else None)
+    viewports.cursor = (caret_row, gutter + caret_column)
     return body + ["\x1b[7m" + status + "\x1b[0m"] + trailer
 
 

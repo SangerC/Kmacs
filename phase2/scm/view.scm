@@ -181,6 +181,11 @@
 ;; after; a user turns them on from their init file.
 (define-option "line-numbers" #f boolean?)
 
+;; On by default: a line wider than the terminal has to go somewhere, and
+;; truncating it hides text that is really there. Turning this off truncates
+;; instead, which is the right choice for wide tabular data.
+(define-option "wrap" #t boolean?)
+
 ;; The 0-based line containing `offset`. The viewer cannot work this out for
 ;; itself: it is given a cursor-centred byte slice, so it knows how many lines
 ;; are IN the slice but not how many came before it. Counting here costs one
@@ -200,6 +205,7 @@
       "\"textStart\":" (number->string start) ","
       "\"textLine\":" (number->string (line-index-at start)) ","
       "\"lineNumbers\":" (if (option "line-numbers") "true" "false") ","
+      "\"wrap\":" (if (option "wrap") "true" "false") ","
       "\"recenterSerial\":" (number->string (recenter-serial)) ","
       "\"buffer\":\"" (json-escape (core-buffer-name)) "\","
       "\"path\":" (if (core-buffer-path)

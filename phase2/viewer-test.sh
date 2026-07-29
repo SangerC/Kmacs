@@ -360,6 +360,71 @@ assert again == centred, again
 assert visible(viewer.screen_rows(dict(at_line(310), recenterSerial=1),
                                   None, SCREEN, serials))[0] == "line 304"
 
+# Soft wrap. A row wider than the terminal used to run off the edge, and in
+# the single-window path nothing clipped it at all -- the terminal wrapped it
+# itself and shifted every row below, which the row-addressed damage repaint
+# cannot survive. Wrapping is the default; turning it off truncates instead.
+long_line = "The quick brown fox jumps over the lazy dog and keeps on running"
+wrapped = dict(base, text="short\n" + long_line + "\ntail", textStart=0,
+               textLine=0, selections=[[6, 6]], buffer="wrap.txt")
+
+rows = visible(viewer.screen_rows(wrapped, None, (24, 10), viewer.Viewports()))
+assert rows[0] == "short", rows
+assert rows[1] == long_line[:24], rows[1]
+assert rows[2] == long_line[24:48], rows[2]
+assert "tail" in rows, rows
+
+# whatever the mode, no row may be wider than the screen
+for wrap in (True, False):
+    for numbers in (False, True):
+        rows = viewer.screen_rows(dict(wrapped, wrap=wrap, lineNumbers=numbers),
+                                  None, (24, 10), viewer.Viewports())
+        for row in rows[:-1]:
+            assert viewer.visible_length(row) <= 24, (wrap, numbers, row)
+
+# off, the same line is truncated rather than continued
+rows = visible(viewer.screen_rows(dict(wrapped, wrap=False), None, (24, 10),
+                                  viewer.Viewports()))
+assert rows[1] == long_line[:24], rows[1]
+assert rows[2] == "tail", rows[2]
+
+# a style spanning a break is reopened on the continuation, so a selection does
+# not stop halfway across the screen
+selected = dict(wrapped, selections=[[6, 6 + 40]])
+rows = viewer.screen_rows(selected, None, (24, 10), viewer.Viewports())
+assert rows[1].startswith("\x1b[7m"), rows[1]
+assert rows[2].startswith("\x1b[7m"), rows[2]
+
+# the caret follows the text onto the row it wrapped to
+carets = viewer.Viewports()
+viewer.screen_rows(dict(wrapped, selections=[[6 + 50, 6 + 50]]), None, (24, 10),
+                   carets)
+assert carets.cursor == (3, 50 % 24), carets.cursor
+
+# with line numbers, only the row a line STARTS on is numbered -- that is what
+# makes a wrapped line read as one line -- and the text wraps to what is left
+numbers = viewer.Viewports()
+rows = visible(viewer.screen_rows(dict(wrapped, lineNumbers=True), None,
+                                  (24, 10), numbers))
+assert rows[0] == " 1 short", rows[0]
+assert rows[1] == " 2 " + long_line[:21], rows[1]
+assert rows[2] == "   " + long_line[21:42], rows[2]
+assert numbers.cursor == (1, 3), numbers.cursor
+
+# A single line can wrap to more rows than the window is tall, so scrolling has
+# to happen in SCREEN rows: anchoring only to logical lines would make the
+# bottom of such a line unreachable and could leave the cursor off screen.
+monster = dict(base, text="before\n" + "".join(f"{n % 10}" for n in range(400))
+                          + "\nafter",
+               textStart=0, textLine=0, buffer="monster.txt")
+tall = viewer.Viewports()
+for offset in (7, 27, 107, 207, 400, 406):
+    rows = viewer.screen_rows(dict(monster, selections=[[offset, offset]]),
+                              None, (20, 6), tall)
+    row, column = tall.cursor
+    assert 0 <= row < len(rows) - 1, (offset, tall.cursor, len(rows))
+    assert 0 <= column < 20, (offset, tall.cursor)
+
 # in a split each window scrolls on its own, so two views of one file can sit
 # at different places in it
 pair = {"active": 0, "windows": [

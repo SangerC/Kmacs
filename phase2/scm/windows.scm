@@ -278,6 +278,7 @@
     (string-append
       "{\"active\":" (number->string restore-index) ","
       "\"lineNumbers\":" (if (option "line-numbers") "true" "false") ","
+      "\"wrap\":" (if (option "wrap") "true" "false") ","
       "\"recenterSerial\":" (number->string (recenter-serial)) ","
       "\"windows\":[" (join rendered ",") "]}")))
 
