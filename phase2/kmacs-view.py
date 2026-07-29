@@ -61,12 +61,30 @@ class Session:
         self.socket.close()
 
 
+# A frame costs what it carries: the editor escapes the slice and serialises a
+# syntax-highlight span for every token in it, so asking for more than can be
+# shown is paid for on every keystroke and then thrown away. On a 458 KB C
+# buffer a 32 KiB radius cost 28ms a frame for ~5800 spans, against 3ms for
+# 4 KiB. Ask for a few screens either side of the cursor instead -- enough that
+# scrolling and wrapping have context, without paying for a thousand lines of
+# it. The viewer is the only side that knows how large it is.
+MINIMUM_RADIUS = 4096
+MAXIMUM_RADIUS = 32768
+
+
+def render_radius(size=None):
+    columns, lines = size or terminal_size()
+    return max(MINIMUM_RADIUS, min(MAXIMUM_RADIUS, columns * lines * 4))
+
+
 def state(session):
-    model = json.loads(ast.literal_eval(session.evaluate("(render-view-window 32768)")))
+    radius = render_radius()
+    model = json.loads(ast.literal_eval(
+        session.evaluate(f"(render-view-window {radius})")))
     # only a split client pays for the second round trip
     if model.get("windowCount", 1) > 1:
         model["_windows"] = json.loads(
-            ast.literal_eval(session.evaluate("(render-windows 32768)")))
+            ast.literal_eval(session.evaluate(f"(render-windows {radius})")))
     return model
 
 

@@ -282,6 +282,70 @@ It is a quiet trap, because scanning for one thing is always fine — the crash
 needs two different scans in a single expression, which is what the regression
 test does.
 
+### What a keystroke costs
+
+`bench.sh` measures the thing that decides whether the editor feels alive:
+dispatch a key, then render a frame — what a viewer does on every press, on the
+single-threaded session loop that every client and agent shares. Each size runs
+in a fresh process against a freshly opened buffer, because a long-lived
+session accumulates history and caches that quietly flatter or spoil a
+measurement. Frames are timed with the cursor **moving**, since holding it
+still lets every cache hit.
+
+| buffer | before | after |
+|---|---|---|
+| 20 KB | 7 ms | 4 ms |
+| 108 KB | 15 ms | 4 ms |
+| 458 KB | 14 ms | 4 ms |
+
+A scan across every interactive operation found the per-keystroke path was
+**entirely** dominated by rendering — movement, editing and selection were all
+already in the microseconds. Three things were wrong, and none of them was
+where it looked:
+
+**`join` was quadratic.** It appended onto an accumulator in a loop, copying
+everything joined so far on every step. Invisible on a handful of items, and
+ruinous on the render path, where a syntax-highlighted window produces
+thousands of spans: emitting them cost **737 ms**, against 26 ms once the
+pieces are collected and concatenated once.
+
+**`json-escape` allocated one string per byte.** Almost no text needs escaping,
+so it now copies runs of ordinary bytes in one piece — 24 ms to 7 ms for a
+64 KB slice.
+
+**The viewer asked for far more than it could show.** This was the big one, and
+it was not in the editor at all. A frame costs what it carries: the editor
+escapes the slice and serialises a highlight span for every token in it. The
+viewer requested a 32 KiB radius — about a thousand lines of C — to paint a
+terminal showing fifty. Cost is linear in that radius:
+
+| radius | spans | frame |
+|---|---|---|
+| 32 KiB | 5845 | 28 ms |
+| 8 KiB | 1489 | 6 ms |
+| 4 KiB | 744 | 3 ms |
+
+The viewer now sizes the radius from its own dimensions, which is the only side
+that knows them, clamped to a few screens either side of the cursor so that
+scrolling and wrapping still have context.
+
+Highlight spans are also cached by **block** rather than by exact range. The
+window is centred on the cursor, so it slid on every keystroke and the exact
+cache never hit while moving. A first attempt at this rounded every window out
+to a 64 KiB block, which broke a property the editor states and tests —
+*a render queries only inside its byte window*, which is what stops a large
+buffer costing a full-buffer query per frame. Blocks are therefore used only
+for windows at least as wide as the block; small windows are queried exactly,
+and are cheap enough that there was nothing to buy there anyway.
+
+Two costs were measured and deliberately left alone. `search-buffer` is O(n)
+because it searches the whole buffer, which is what it is for. And `undo` is
+O(n) *by construction*: `core_undo` journals its delta as a whole-buffer
+replacement rather than the inverse of the original edit, so every undo copies
+and writes the entire buffer — 0.4 ms on 458 KB. Making it incremental means
+changing the journal format and crash recovery, which is a poor trade for the
+time it saves.
+
 ### Stock editing commands by composition
 
 The newer stock commands are built from existing pieces rather than as new

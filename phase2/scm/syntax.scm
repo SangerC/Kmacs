@@ -207,25 +207,66 @@
                                  *ts-highlight-cache*))
                 spans))))))
 
+;; The rendered window is centred on the cursor, so it slides by a few bytes on
+;; every keystroke. Caching on the EXACT range therefore never hit while moving
+;; or typing, and every frame re-ran the tree-sitter query over the whole
+;; window -- which was most of what a frame cost. Spans are cached for a BLOCK
+;; containing the window instead, and filtered on the way out: running the query
+;; is the expensive part, walking a list of spans is not. Cursor movement within
+;; a block now reuses the query entirely.
+;;
+;; A block is only used for a window at least as wide as the quantum. Rounding
+;; a SMALL window out to a large block would query far more than was asked for,
+;; and "a render queries only inside its byte window" is a property this editor
+;; states and tests -- it is what stops a huge buffer costing a full-buffer
+;; query per frame. Small windows are cheap to query exactly, so there is
+;; nothing to buy there anyway.
+(define *ts-highlight-block* 65536)
+
+(define (ts-block-floor offset)
+  (* *ts-highlight-block* (quotient offset *ts-highlight-block*)))
+
+(define (ts-block-ceiling offset)
+  (let ((floored (ts-block-floor offset)))
+    (if (= floored offset) offset (+ floored *ts-highlight-block*))))
+
+(define (ts-spans-overlapping spans start end)
+  (let loop ((rest spans) (kept '()))
+    (if (null? rest)
+        (reverse kept)
+        (let ((span (car rest)))
+          (loop (cdr rest)
+                (if (and (< (car span) end) (> (cadr span) start))
+                    (cons span kept)
+                    kept))))))
+
 (define (ts-highlight-spans-range start end)
   (let* ((buffer (core-buffer-name))
          (version (core-buffer-version))
          (language (get-entry buffer *ts-highlight-buffers*))
          (config (and language (get-entry language *ts-highlight-configs*))))
     (if (not config) '()
-        (let ((cached (get-entry buffer *ts-highlight-window-cache*)))
-          (if (and cached (= version (car cached)) (= start (cadr cached))
-                   (= end (caddr cached)) (string=? language (cadddr cached))
+        (let* ((limit (core-buffer-length))
+               (blocked? (>= (- end start) *ts-highlight-block*))
+               (block-start (if blocked? (ts-block-floor start) start))
+               (block-end (if blocked?
+                              (min limit (max (ts-block-ceiling end) block-start))
+                              end))
+               (cached (get-entry buffer *ts-highlight-window-cache*)))
+          (if (and cached (= version (car cached)) (= block-start (cadr cached))
+                   (= block-end (caddr cached)) (string=? language (cadddr cached))
                    (= (caddr config) (list-ref cached 4)))
-              (list-ref cached 5)
+              (ts-spans-overlapping (list-ref cached 5) start end)
               (let ((spans (ts-highlight-captures
-                             (ts-query-range language (car config) start end)
+                             (ts-query-range language (car config)
+                                             block-start block-end)
                              (cadr config))))
                 (set! *ts-highlight-window-cache*
                       (put-entry buffer
-                        (list version start end language (caddr config) spans)
+                        (list version block-start block-end language
+                              (caddr config) spans)
                         *ts-highlight-window-cache*))
-                spans))))))
+                (ts-spans-overlapping spans start end)))))))
 
 (ts-set-highlighting "c"
   "[\"return\" \"if\" \"else\" \"while\" \"for\" \"do\" \"break\" \"continue\"

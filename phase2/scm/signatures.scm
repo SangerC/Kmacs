@@ -68,19 +68,33 @@
                                      (caddr parameter)))
                     parameters))))))
 
+;; Collect the pieces and concatenate ONCE. Appending onto an accumulator in a
+;; loop copies everything appended so far on every step, so joining N pieces
+;; costs O(N^2) -- which is invisible on a handful of items and ruinous on the
+;; render path, where a syntax-highlighted window can produce thousands.
 (define (join strings separator)
-  (if (null? strings) ""
-      (let loop ((result (car strings)) (remaining (cdr strings)))
-        (if (null? remaining) result
-            (loop (string-append result separator (car remaining))
-                  (cdr remaining))))))
+  (if (null? strings)
+      ""
+      (apply string-append
+             (car strings)
+             (let loop ((remaining (cdr strings)) (pieces '()))
+               (if (null? remaining)
+                   (reverse pieces)
+                   (loop (cdr remaining)
+                         (cons (car remaining) (cons separator pieces))))))))
 
+;; Escaping copies RUNS of ordinary bytes rather than one piece per byte.
+;; Almost no text needs escaping at all, and a substring per byte turned a
+;; 64 KB render slice into 65536 allocations -- 24ms of every frame.
 (define (json-escape string-value)
   (let ((digits "0123456789abcdef") (limit (string-length string-value)))
-    (let loop ((at 0) (pieces '()))
-      (if (= at limit) (apply string-append (reverse pieces))
-          (let* ((character (string-ref string-value at))
-                 (code (char->integer character))
+    (let loop ((at 0) (run 0) (pieces '()))
+      (if (= at limit)
+          (apply string-append
+                 (reverse (if (< run limit)
+                              (cons (substring string-value run limit) pieces)
+                              pieces)))
+          (let* ((code (char->integer (string-ref string-value at)))
                  (escaped
                    (cond ((= code 34) "\\\"")
                          ((= code 92) "\\\\")
@@ -94,11 +108,17 @@
                             "\\u00"
                             (string (string-ref digits (quotient code 16))
                                     (string-ref digits (modulo code 16)))))
-                         ;; s7 strings are byte strings. Preserve non-ASCII
-                         ;; bytes instead of re-encoding each byte as a
-                         ;; Unicode character via (string character).
-                         (else (substring string-value at (+ at 1))))))
-            (loop (+ at 1) (cons escaped pieces)))))))
+                         ;; s7 strings are byte strings, so a non-ASCII byte is
+                         ;; carried through as a byte rather than re-encoded as
+                         ;; a Unicode character
+                         (else #f))))
+            (if escaped
+                (loop (+ at 1) (+ at 1)
+                      (cons escaped
+                            (if (< run at)
+                                (cons (substring string-value run at) pieces)
+                                pieces)))
+                (loop (+ at 1) run pieces)))))))
 
 (define (tool-name name)
   (list->string
