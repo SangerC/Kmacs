@@ -466,6 +466,40 @@ and otherwise indents to the next **tab stop** rather than inserting a fixed
 run — a partly-indented line lines up instead of drifting by a whole width.
 `indent-with-tabs` switches both this and the `>` operator to a tab character.
 
+### Not losing the user's work
+
+`quit` was `(core-stop)` and nothing else, so `:quit` with unsaved edits
+discarded them without a word. Journals are opt-in per buffer, so by default
+those edits were simply gone — silent data loss from the one command whose
+entire job is ending the session.
+
+`quit` now refuses while any **file-backed** buffer is modified, naming what is
+unsaved; `quit!` discards deliberately, `write-all` saves everything modified,
+and `write-quit` does both. A scratch buffer has nowhere to be written and so
+never blocks quitting — otherwise the editor would become unquittable the
+moment someone typed in `*scratch*`.
+
+Surveying buffers means making each one current in turn, so the caller's buffer
+is restored afterwards, and restored **even if a switch raises**: leaving a
+client pointed at someone else's buffer would be a worse bug than the one being
+fixed.
+
+### Indentation follows the line
+
+A new line starts where the last one did. Without that, writing anything nested
+means retyping the leading whitespace on every line, which is the single most
+repetitive thing an editor can ask of someone. `o` and `O` carry it too, since
+opening a line inside a block is the same problem.
+
+What is copied is the current line's leading whitespace and nothing cleverer.
+Deciding that a line ending in `{` should indent *further* is a per-language
+judgement and this layer does not know the language; a mode that does can
+rebind `insert-newline`. `auto-indent` turns it off.
+
+Splitting a line part-way through its indentation is the ambiguous case, and
+the rule is to copy the whitespace *before the cursor*: the text that moves
+down then keeps the column it was already at.
+
 ### The mouse
 
 A click arrives as a screen **cell**, and turning a cell into a buffer offset

@@ -39,6 +39,41 @@
     (insert-text text)
     (core-byte-length text)))
 
+;; A new line starts where the last one did. Without this, writing anything
+;; nested means retyping the leading whitespace on every line, which is the
+;; single most repetitive thing an editor can make someone do.
+;;
+;; What is copied is the current line's leading whitespace, and nothing
+;; cleverer: deciding that a line ending in `{` should indent FURTHER is a
+;; per-language judgement, and this layer does not know the language. A mode
+;; that does can rebind "insert-newline".
+(define-option "auto-indent" #t boolean?)
+
+(define (leading-whitespace-before offset)
+  (let* ((start (line-start offset))
+         (stop (min offset (line-end offset))))
+    (let loop ((at start))
+      (if (>= at stop)
+          (core-buffer-slice start at)
+          (let ((byte (char->integer (string-ref (core-buffer-slice at (+ at 1)) 0))))
+            (if (or (= byte 32) (= byte 9))
+                (loop (+ at 1))
+                (core-buffer-slice start at)))))))
+
+;; Enter copies the whitespace before the CURSOR, so splitting a line part-way
+;; through its indentation never invents whitespace that was not already there.
+(define (newline-text)
+  (if (option "auto-indent")
+      (string-append "\n" (leading-whitespace-before (cadr (car *selections*))))
+      "\n"))
+
+;; Opening a line wants the whole line's indentation regardless of where the
+;; cursor sits, since the cursor is about to be moved to an edge of it.
+(define (line-indent offset)
+  (if (option "auto-indent")
+      (leading-whitespace-before (line-end offset))
+      ""))
+
 ;; the start offsets of every line the byte range [start end] touches
 (define (line-starts-in-range start end)
   (let loop ((at (line-boundary start #f)) (out '()))

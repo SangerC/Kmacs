@@ -1506,6 +1506,75 @@ assert_eq "U redoes what u undid" '("abc" "bc")' \
                         (let ((undone (core-buffer-text))) (handle-key "U")
                           (list undone (core-buffer-text))))')"
 
+# Quitting used to be core-stop and nothing else, so `:quit` with unsaved work
+# discarded it without a word. Journals are opt-in per buffer, so by default
+# those edits were simply gone -- silent data loss from the one command whose
+# whole job is ending the session.
+quit_tmp=$(mktemp -d)
+printf 'one\n' > "$quit_tmp/a.txt"
+printf 'two\n' > "$quit_tmp/b.txt"
+
+assert_eq "quit refuses while work is unsaved, and names it" '(2 #f 1)' \
+    "$(run '' "(begin
+        (open-file \"$quit_tmp/a.txt\") (set-selections (list (list 0 0))) (insert-text \"X\")
+        (open-file \"$quit_tmp/b.txt\") (set-selections (list (list 0 0))) (insert-text \"Y\")
+        (list (length (modified-buffers))
+              (execute-command \"quit\")
+              (length (messages))))")"
+
+# a scratch buffer has nowhere to be written, so it must never block quitting
+assert_eq "an unsaved buffer with no file does not block quitting" '(#t #f ())' \
+    "$(run '' '(begin (set-selections (list (list 0 0))) (insert-text "dirty")
+                       (list (core-buffer-modified?) (core-buffer-path) (modified-buffers)))')"
+
+# the survey makes each buffer current in turn, so it has to put the caller back
+assert_eq "write-all saves every file and restores the caller's buffer" '(2 () #t)' \
+    "$(run '' "(begin
+        (open-file \"$quit_tmp/a.txt\") (set-selections (list (list 0 0))) (insert-text \"X\")
+        (open-file \"$quit_tmp/b.txt\") (set-selections (list (list 0 0))) (insert-text \"Y\")
+        (let ((here (core-buffer-name)))
+          (list (write-all) (modified-buffers) (string=? here (core-buffer-name)))))")"
+
+assert_eq "the saved files hold what was typed" '("Xone
+" "Ytwo
+")' \
+    "$(run '' "(begin (open-file \"$quit_tmp/a.txt\")
+        (let ((a (core-buffer-text)))
+          (open-file \"$quit_tmp/b.txt\") (list a (core-buffer-text))))")"
+rm -rf "$quit_tmp"
+
+# A new line starts where the last one did. Without this, writing anything
+# nested means retyping the leading whitespace on every line.
+assert_eq "enter carries the line's indentation" '"    if (x)
+    y {"' \
+    "$(run '    if (x) {' '(begin (set-selections (list (list 10 10))) (handle-key "i")
+        (handle-key "\r") (handle-key "y") (core-buffer-text))')"
+
+assert_eq "auto-indent can be turned off" '"    ab
+y"' \
+    "$(run '    ab' '(begin (set-option "auto-indent" #f)
+        (set-selections (list (list 6 6))) (handle-key "i")
+        (handle-key "\r") (handle-key "y") (core-buffer-text))')"
+
+# opening a line is the same problem in both directions
+assert_eq "o opens an indented line below" '"    abc
+    z"' \
+    "$(run '    abc' '(begin (set-selections (list (list 2 2)))
+        (handle-key "o") (handle-key "z") (core-buffer-text))')"
+
+assert_eq "O opens an indented line above" '"    z
+    abc"' \
+    "$(run '    abc' '(begin (set-selections (list (list 6 6)))
+        (handle-key "O") (handle-key "z") (core-buffer-text))')"
+
+# Splitting inside the indentation is the ambiguous case. Copying the
+# whitespace BEFORE the cursor means the text that moves down keeps the column
+# it was already at -- "    ab" split at column 2 leaves "ab" at column 4.
+assert_eq "enter inside the indent keeps the moved text at its column" '"  
+    ab"' \
+    "$(run '    ab' '(begin (set-selections (list (list 2 2))) (handle-key "i")
+        (handle-key "\r") (core-buffer-text))')"
+
 # Keys that are not characters need NAMES, because a keymap can only bind what
 # it can spell. Until they had names the only nameable special key was
 # "escape", so Enter arrived as byte 13 and the default insert action wrote it

@@ -77,7 +77,7 @@
     macro-keys macro-recording?
     window-count active-window-index window-buffers render-windows
     recenter recenter-serial line-index-at
-    clipboard-text clipboard-providers
+    clipboard-text clipboard-providers modified-buffers
     key-bindings all-key-bindings describe-key
     regex-matches regex-captures
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
@@ -127,6 +127,7 @@
     recenter recenter-serial line-index-at
     clipboard-copy clipboard-paste clipboard-text clipboard-providers
     handle-mouse activate-window
+    modified-buffers write-all
     split-window split-window-beside close-window only-window next-window previous-window
     upcase-selections downcase-selections swap-case-selections
     surround-selections unsurround-selections trim-trailing-whitespace

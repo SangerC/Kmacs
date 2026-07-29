@@ -49,8 +49,8 @@
 (define-command "self-insert"
   (lambda (key) (when (typed-text? key) (insert-text key)))
   "Insert a typed key.")
-(define-command "insert-newline" (lambda () (insert-text "\n"))
-  "Insert a line break.")
+(define-command "insert-newline" (lambda () (insert-text (newline-text)))
+  "Insert a line break, carrying the current line's indentation.")
 (define-command "delete-backward"
   (lambda ()
     ;; an empty selection is a caret, so there is nothing to delete until it
@@ -109,14 +109,19 @@
 ;; text it pushed down.
 (define (open-line-below)
   (move-line-boundary #t)
-  (insert-text "\n")
+  (insert-text (string-append "\n" (line-indent (cadr (car *selections*)))))
   (set-mode "insert"))
 
+;; The indent is read before moving, because moving to the line start would
+;; leave nothing before the cursor to read it from. Inserting indent-then-
+;; newline puts the indentation on the NEW line, and stepping back one
+;; character lands the cursor at its end rather than on the text pushed down.
 (define (open-line-above)
-  (move-line-boundary #f)
-  (insert-text "\n")
-  (move-characters -1)
-  (set-mode "insert"))
+  (let ((indent (line-indent (cadr (car *selections*)))))
+    (move-line-boundary #f)
+    (insert-text (string-append indent "\n"))
+    (move-characters -1)
+    (set-mode "insert")))
 
 (define-command "change" change-selections "Delete the selections and enter insert mode.")
 (define-command "append" append-at-end "Insert at the end of each selection.")
@@ -242,4 +247,59 @@
 (define-command "edit" (lambda (path) (open-file path)) "Open a file into a buffer.")
 (define-command "write" (lambda () (save-buffer)) "Save the current buffer.")
 (define-command "buffer" (lambda (name) (switch-buffer name)) "Switch to a named buffer.")
-(define-command "quit" (lambda () (core-stop)) "Stop the editor session.")
+;; Quitting used to be `(core-stop)` and nothing else, so `:quit` with unsaved
+;; work discarded it without a word. Journals are opt-in per buffer, so by
+;; default those edits were simply gone. Refusing by default and requiring an
+;; explicit `quit!` is the vi convention and, more to the point, means the
+;; editor cannot silently lose what someone typed.
+
+;; Surveying buffers means making each one current in turn, so the caller's
+;; buffer is restored afterwards -- and restored even if a switch raises, since
+;; leaving a client pointed at someone else's buffer would be worse than the
+;; original problem.
+(define (modified-buffers)
+  (let ((origin (core-buffer-name)))
+    (let ((found (catch #t
+                   (lambda ()
+                     (let loop ((names (core-buffer-names)) (out '()))
+                       (if (null? names)
+                           (reverse out)
+                           (begin
+                             (switch-buffer (car names))
+                             (loop (cdr names)
+                                   (if (and (core-buffer-modified?) (core-buffer-path))
+                                       (cons (car names) out)
+                                       out))))))
+                   (lambda failure '()))))
+      (switch-buffer origin)
+      found)))
+
+;; Only file-backed buffers can be written; a scratch buffer has nowhere to go
+;; and must not block quitting.
+(define (write-all)
+  (let ((origin (core-buffer-name))
+        (names (modified-buffers)))
+    (catch #t
+      (lambda ()
+        (for-each (lambda (name) (switch-buffer name) (save-buffer)) names))
+      (lambda failure #f))
+    (switch-buffer origin)
+    (length names)))
+
+(define (quit-safely)
+  (let ((pending (modified-buffers)))
+    (if (null? pending)
+        (core-stop)
+        (begin
+          (message (string-append "unsaved: " (join pending " ")
+                                  " -- write, or quit! to discard"))
+          #f))))
+
+(define-command "quit" (lambda () (quit-safely))
+  "Stop the session, refusing while any file-backed buffer is unsaved.")
+(define-command "quit!" (lambda () (core-stop))
+  "Stop the session, discarding unsaved changes.")
+(define-command "write-all" (lambda () (write-all))
+  "Save every modified file-backed buffer.")
+(define-command "write-quit" (lambda () (write-all) (core-stop))
+  "Save every modified file-backed buffer, then stop.")
