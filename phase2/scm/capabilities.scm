@@ -76,6 +76,7 @@
     fuzzy-score fuzzy-match? fuzzy-filter picker-query jump-list
     macro-keys macro-recording?
     window-count active-window-index window-buffers render-windows
+    recenter recenter-serial line-index-at
     key-bindings all-key-bindings describe-key
     regex-matches regex-captures
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
@@ -122,6 +123,7 @@
     record-jump jump-back jump-forward jump-list
     macro-keys macro-recording?
     window-count active-window-index window-buffers render-windows
+    recenter recenter-serial line-index-at
     split-window split-window-beside close-window only-window next-window previous-window
     upcase-selections downcase-selections swap-case-selections
     surround-selections unsurround-selections trim-trailing-whitespace

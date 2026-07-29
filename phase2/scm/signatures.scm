@@ -332,6 +332,8 @@
 (define-signature "window-buffers" "Return the buffer shown in each of the client's windows." 'list-of-string #f 'read)
 (define-signature "render-windows" "Return every window's rendered slice as JSON." 'string #f 'read
   '(radius integer "Bytes of buffer to include around each window's cursor."))
+(define-signature "recenter" "Ask the viewer to put the cursor back in the middle of the window." 'integer #f 'read)
+(define-signature "recenter-serial" "Return the requesting client's recentre serial." 'integer #f 'read)
 (define-signature "split-window" "Split the active window in two, stacked." 'integer #f 'edit)
 (define-signature "split-window-beside" "Split the active window in two, side by side." 'integer #f 'edit)
 (define-signature "close-window" "Close the active window." 'any #f 'edit)

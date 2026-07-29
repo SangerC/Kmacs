@@ -177,12 +177,30 @@
                 (cons (list (- (car item) start) (cadr item) (caddr item)) out)
                 out))))))
 
+;; Line numbers are off by default, as they are in the editors this one takes
+;; after; a user turns them on from their init file.
+(define-option "line-numbers" #f boolean?)
+
+;; The 0-based line containing `offset`. The viewer cannot work this out for
+;; itself: it is given a cursor-centred byte slice, so it knows how many lines
+;; are IN the slice but not how many came before it. Counting here costs one
+;; scan of the prefix per frame, which is well inside what movement already
+;; spends walking the buffer's codepoints.
+(define (line-index-at offset)
+  (let ((prefix (core-buffer-slice 0 offset)))
+    (let loop ((at 0) (count 0))
+      (let ((next (string-position "\n" prefix at)))
+        (if next (loop (+ next 1) (+ count 1)) count)))))
+
 (define (render-view-window radius)
   (let* ((bounds (view-window-bounds radius))
          (start (car bounds)) (end (cadr bounds)))
     (string-append
       "{\"text\":\"" (json-escape (core-buffer-slice start end)) "\","
       "\"textStart\":" (number->string start) ","
+      "\"textLine\":" (number->string (line-index-at start)) ","
+      "\"lineNumbers\":" (if (option "line-numbers") "true" "false") ","
+      "\"recenterSerial\":" (number->string (recenter-serial)) ","
       "\"buffer\":\"" (json-escape (core-buffer-name)) "\","
       "\"path\":" (if (core-buffer-path)
                          (string-append "\"" (json-escape (core-buffer-path)) "\"") "null") ","
@@ -209,6 +227,11 @@
       (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))
                  (messages)) ",")
       "]}")))
+
+;; signed here rather than in signatures.scm, which loads before this module:
+;; signing a name the image has not defined yet aborts the load
+(define-signature "line-index-at" "Return the 0-based line containing a byte offset." 'integer #f 'read
+  '(offset integer "Byte offset into the current buffer."))
 
 (define-signature "render-view" "Return viewer-neutral editor state as JSON." 'string #f 'read)
 (define-signature "render-view-window" "Return a cursor-centered, byte-bounded viewer-neutral state window." 'string #f 'read

@@ -321,6 +321,45 @@ assert len(rows) == 10, rows
 assert "bad" in rows[-2] and "eval" in rows[-1], rows[-2:]
 assert "line 300" in "\n".join(visible(rows)), rows
 
+# Line numbers. The gutter carries ABSOLUTE numbers, so it is built from the
+# line of the slice start plus how far the viewport has scrolled into it.
+numbers = viewer.Viewports()
+rows = visible(viewer.screen_rows(dict(at_line(300), lineNumbers=True),
+                                  None, SCREEN, numbers))
+assert rows[0] == "296 line 296", rows[0]
+assert rows[-1] == "304 line 304", rows[-1]
+# the caret moves right by the width of the gutter it now sits behind
+assert numbers.cursor == (4, 4), numbers.cursor
+
+# a slice that does not start at byte zero still numbers correctly, which is
+# the whole reason the editor sends the line of the slice start
+shifted = dict(at_line(300), lineNumbers=True, textLine=1000)
+rows = visible(viewer.screen_rows(shifted, None, SCREEN, viewer.Viewports()))
+assert rows[0] == "1296 line 296", rows[0]
+
+# the gutter is sized to the widest number SHOWN, not to the buffer
+rows = visible(viewer.screen_rows(dict(at_line(1), lineNumbers=True),
+                                  None, SCREEN, viewer.Viewports()))
+assert rows[0] == "1 line 1", rows[0]
+
+# Recentring. The serial is editor policy; acting on it is viewer geometry.
+# Each serial must fire exactly once, or a frame rendered twice would recentre
+# twice and the view could never be scrolled away from centre.
+serials = viewer.Viewports()
+for number in range(300, 308):
+    viewer.screen_rows(at_line(number), None, SCREEN, serials)
+walked = visible(viewer.screen_rows(at_line(307), None, SCREEN, serials))
+assert walked[0] == "line 301", walked[0]      # cursor 2 rows off the bottom
+centred = visible(viewer.screen_rows(dict(at_line(307), recenterSerial=1),
+                                     None, SCREEN, serials))
+assert centred[0] == "line 303", centred[0]    # cursor back in the middle
+again = visible(viewer.screen_rows(dict(at_line(307), recenterSerial=1),
+                                   None, SCREEN, serials))
+assert again == centred, again
+# ...and walking on from there scrolls normally again
+assert visible(viewer.screen_rows(dict(at_line(310), recenterSerial=1),
+                                  None, SCREEN, serials))[0] == "line 304"
+
 # in a split each window scrolls on its own, so two views of one file can sit
 # at different places in it
 pair = {"active": 0, "windows": [

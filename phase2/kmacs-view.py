@@ -240,12 +240,28 @@ class Viewports:
         self.tops = {}
         # where the caret belongs on screen, filled in while rows are built
         self.cursor = None
+        # last recentre serial acted on, per window
+        self.recentered = {}
 
-    def clip(self, key, rows, text, text_start, cursor, height):
+    def recenter_requested(self, key, serial):
+        """True once per new serial from the editor.
+
+        Where a window has scrolled to is the viewer's state, but which key
+        means "recentre" is editor policy, so the editor bumps a serial and the
+        viewer acts on each one exactly once.
+        """
+        if serial is None or self.recentered.get(key) == serial:
+            return False
+        self.recentered[key] = serial
+        return True
+
+    def clip(self, key, rows, text, text_start, cursor, height, recenter=False):
         """Return the rows to paint, and the index of the first one."""
         if height >= len(rows):
             self.tops[key] = text_start
             return rows, 0
+        if recenter:
+            self.tops.pop(key, None)
         starts = row_starts(text)
         here = max(0, min(len(rows) - 1, text.encode()[:cursor].count(b"\n")))
         remembered = self.tops.get(key)
@@ -273,6 +289,18 @@ class Viewports:
 
 
 VIEWPORTS = Viewports()
+
+
+def numbered(rows, first_line):
+    """Prefix each row with its absolute line number, dimmed.
+
+    The gutter is sized to the widest number actually shown rather than to the
+    buffer, so a window near the top of a long file does not carry a gutter
+    wide enough for its last line.
+    """
+    width = len(str(first_line + len(rows)))
+    return [f"\x1b[2m{first_line + index + 1:>{width}}\x1b[0m {row}"
+            for index, row in enumerate(rows)], width + 1
 
 
 def window_cells(window, columns, rows):
@@ -313,14 +341,19 @@ def split_rows(model, windows, size=None, viewports=None):
                             "proposals": [], "inlayHints": []})
         # each window scrolls on its own, so two views of one file can sit at
         # different places in it
-        body, top = viewports.clip((index, window["buffer"]), body,
-                                   window["text"], window.get("textStart", 0),
-                                   cursor_offset(window), max(1, height - 1))
+        key = (index, window["buffer"])
+        body, top = viewports.clip(
+            key, body, window["text"], window.get("textStart", 0),
+            cursor_offset(window), max(1, height - 1),
+            viewports.recenter_requested(key, windows.get("recenterSerial")))
+        gutter = 0
+        if windows.get("lineNumbers"):
+            body, gutter = numbered(body, window.get("textLine", 0) + top)
         painted += body
         if active:
             row, column = cursor_cell(window["text"], cursor_offset(window))
             viewports.cursor = (y + 1 + max(0, min(row - top, len(body) - 1)),
-                                x + min(column, width - 1))
+                                x + min(gutter + column, width - 1))
         for offset in range(height):
             row = y + offset
             if row >= body_rows:
@@ -386,11 +419,16 @@ def screen_rows(model, windows=None, size=None, viewports=None):
         trailer.append(f"\x1b[1m{prompt['label']}:\x1b[0m {prompt['text']}\x1b[7m \x1b[0m")
     _columns, lines = size or terminal_size()
     budget = max(1, lines - 1 - len(trailer))
-    body, top = viewports.clip((0, model["buffer"]), styled_rows(model),
-                               model["text"], model.get("textStart", 0),
-                               cursor_offset(model), budget)
+    key = (0, model["buffer"])
+    body, top = viewports.clip(
+        key, styled_rows(model), model["text"], model.get("textStart", 0),
+        cursor_offset(model), budget,
+        viewports.recenter_requested(key, model.get("recenterSerial")))
+    gutter = 0
+    if model.get("lineNumbers"):
+        body, gutter = numbered(body, model.get("textLine", 0) + top)
     row, column = cursor_cell(model["text"], cursor_offset(model))
-    viewports.cursor = (max(0, min(row - top, len(body) - 1)), column)
+    viewports.cursor = (max(0, min(row - top, len(body) - 1)), gutter + column)
     return body + ["\x1b[7m" + status + "\x1b[0m"] + trailer
 
 

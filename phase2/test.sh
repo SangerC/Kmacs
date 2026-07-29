@@ -1063,6 +1063,49 @@ assert_eq "a nested split subdivides its own window" \
     "$(run abc '(begin (split-window-beside) (split-window)
                         (layout-rectangles (window-layout) 0 0 1 1))')"
 
+# Line numbers need the ABSOLUTE line of the slice start: the viewer is handed
+# a cursor-centred byte window, so it can see how many lines are in the slice
+# but not how many came before it.
+assert_eq "line-index-at counts the lines before an offset" '(0 0 1 1 3)' \
+    "$(run 'a
+b
+c
+d' '(list (line-index-at 0) (line-index-at 1) (line-index-at 2)
+          (line-index-at 3) (line-index-at 6))')"
+
+assert_eq "line numbers are off until asked for" '(#f #t)' \
+    "$(run abc '(let ((before (option "line-numbers")))
+                  (set-option "line-numbers" #t)
+                  (list before (option "line-numbers")))')"
+
+assert_eq "the option rejects a non-boolean" '#t' \
+    "$(run abc '(catch #t (lambda () (set-option "line-numbers" "yes") #f)
+                          (lambda failure #t))')"
+
+# Where a window has scrolled to is the viewer's state -- only it knows how
+# tall it is -- but which key means "recentre" is editor policy. The editor
+# therefore bumps a serial rather than commanding a scroll, and a serial rather
+# than a flag so that rendering the same frame twice does not recentre twice.
+assert_eq "recentring bumps a serial the viewer can act on once" '(0 1 2 2)' \
+    "$(run abc '(list (recenter-serial) (recenter) (recenter) (recenter-serial))')"
+
+# textLine is the line of the SLICE START, not of the cursor -- that is the
+# number the viewer has no way to work out for itself. A radius small enough to
+# push the slice off byte zero is what makes this test mean anything.
+assert_eq "the render model carries what the viewer needs to scroll" '(#t #t #t #t)' \
+    "$(run 'a
+b
+c' '(begin (set-selections (list (list 4 4)))
+            (recenter)
+            (let ((json (render-view-window 2)))
+              (list (and (string-position "\"textStart\":2" json) #t)
+                    (and (string-position "\"textLine\":1" json) #t)
+                    (and (string-position "\"lineNumbers\":false" json) #t)
+                    (and (string-position "\"recenterSerial\":1" json) #t))))')"
+
+assert_eq "ctrl-l recentres through the keymap" '1' \
+    "$(run abc '(begin (handle-key "\x0c;") (recenter-serial))')"
+
 # A primitive whose result grows with the buffer must keep its accumulator
 # somewhere the collector can see. A list held only in a C local is invisible
 # to the s7 garbage collector, and s7 keeps only recently allocated cells alive

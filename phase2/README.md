@@ -469,7 +469,9 @@ exactly as before.
 `ctrl-w` is the window leader: `s` splits **stacked** and `v` splits **side by
 side** (as `:split` and `:vsplit` do), `c` closes, `o` keeps only the active
 window, and `w`/`p` move between them. Closing the last window is refused,
-since a client with nothing to look at is not a representable state.
+since a client with nothing to look at is not a representable state. `ctrl-l`
+recentres the active window; see [The viewport](#the-viewport) for why that
+command does not itself scroll anything.
 
 Geometry is emitted as **fractions** of the client area rather than rows and
 columns, because the render model is viewer-neutral: the editor does not know
@@ -1475,6 +1477,33 @@ What is painted below the buffer — the status line, diagnostics, an open
 prompt, a picker — is built *first*, and the body is given the space that
 remains. A file longer than the terminal must not push the prompt off the
 bottom.
+
+Line numbers are an option, off by default as they are in the editors this one
+takes after, and a user turns them on from their init file:
+
+```scheme
+(set-option "line-numbers" #t)
+```
+
+The gutter carries **absolute** numbers, which the viewer cannot work out on
+its own: it is handed a cursor-centred byte slice, so it knows how many lines
+are *in* the slice but not how many came before it. The editor therefore sends
+`textLine`, the line of the slice start, and the viewer adds how far the
+viewport has scrolled into it. Counting costs one scan of the prefix per frame,
+comfortably inside what movement already spends walking the buffer's
+codepoints. The gutter is sized to the widest number actually shown, so a
+window near the top of a long file does not carry a gutter wide enough for its
+last line, and the caret is offset by the gutter it now sits behind.
+
+Recentring — `ctrl-l` — is the interesting case, because it straddles the
+split. Where a window has scrolled to is the **viewer's** state: only the
+viewer knows how tall it is. But which key means "recentre" is **editor**
+policy, like every other binding. So neither side does the whole job: the
+command bumps a per-client serial, the render model carries it, and a viewer
+recentres when the serial it sees differs from the one it last acted on. A
+serial rather than a flag, because a flag would have to be cleared by whoever
+read it, and would fire again on a client that rendered the same frame twice —
+after which the view could never be scrolled away from centre at all.
 
 Because a viewport remembers where it scrolled to, a frame cannot be recomputed
 from an old model without reading state that has since moved on. `paint_rows`

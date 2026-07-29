@@ -188,6 +188,30 @@
     (if (<= count 1) #f
         (activate-window (modulo (- (active-window-index) 1) count)))))
 
+;; --- recentring -------------------------------------------------------------
+;; Where a window has scrolled to is the VIEWER's state: only the viewer knows
+;; how tall it is, and the editor deliberately renders a byte slice rather than
+;; a screenful. But which key means "recentre" is editor policy, like every
+;; other binding. So the two split the job: the command bumps a per-client
+;; serial, the render model carries it, and a viewer recentres when the serial
+;; it sees differs from the one it last acted on. A serial rather than a flag,
+;; because a flag would have to be cleared by the reader and would fire again
+;; on any client that rendered the same frame twice.
+
+(define *recenters* '())                ; client -> serial
+
+(define (recenter-serial) (or (get-entry (window-owner) *recenters*) 0))
+
+(define (recenter)
+  (let ((next (+ (recenter-serial) 1)))
+    (set! *recenters* (put-entry (window-owner) next *recenters*))
+    (notify-view-owner (window-owner))
+    next))
+
+(define-command "recenter" (lambda () (recenter))
+  "Put the cursor back in the middle of the window.")
+(map-key "normal" "\x0c;" "recenter")   ; ctrl-l, as in emacs
+
 ;; --- geometry ---------------------------------------------------------------
 ;; Rectangles as fractions of the client area, in leaf order. A split divides
 ;; its own space evenly along its axis, so nesting subdivides correctly: a
@@ -219,6 +243,7 @@
       "\"version\":" (number->string (core-buffer-version)) ","
       "\"text\":\"" (json-escape (core-buffer-slice start end)) "\","
       "\"textStart\":" (number->string start) ","
+      "\"textLine\":" (number->string (line-index-at start)) ","
       "\"x\":" (fraction->json (car rectangle)) ","
       "\"y\":" (fraction->json (cadr rectangle)) ","
       "\"width\":" (fraction->json (caddr rectangle)) ","
@@ -252,6 +277,8 @@
     (select-window-at restore-index)
     (string-append
       "{\"active\":" (number->string restore-index) ","
+      "\"lineNumbers\":" (if (option "line-numbers") "true" "false") ","
+      "\"recenterSerial\":" (number->string (recenter-serial)) ","
       "\"windows\":[" (join rendered ",") "]}")))
 
 (define-command "split-window" (lambda () (split-window)) "Split the active window, stacked.")
@@ -289,4 +316,5 @@
 
 (add-hook "client-disconnected"
   (lambda (client)
-    (set! *windows* (remove-key client *windows*))))
+    (set! *windows* (remove-key client *windows*))
+    (set! *recenters* (remove-key client *recenters*))))
