@@ -223,10 +223,39 @@
 
 (define (set-key-observer procedure) (set! *key-observer* procedure))
 
-(define (handle-key key)
+;; Keys that are not characters need names, because a keymap can only bind what
+;; it can spell. Without this vocabulary the only nameable special key was
+;; "escape", hardcoded in the viewer, so Enter and Backspace arrived as the raw
+;; bytes 13 and 127 and the default insert action wrote them into the buffer --
+;; Enter put a CARRIAGE RETURN in the file instead of a newline. Arrow keys had
+;; no representation at all.
+(define *key-names*
+  '("escape" "ret" "tab" "backspace" "delete"
+    "up" "down" "left" "right" "home" "end" "pageup" "pagedown"))
+
+(define (key-name? key) (and (member key *key-names*) #t))
+
+;; Control bytes are normalised to those names before dispatch, so a caller
+;; sending the raw byte and a viewer sending the name reach the same binding.
+;; Terminals send CR for Enter and DEL for Backspace; both spellings of each
+;; are folded together. Other control bytes are left alone -- ctrl-w and
+;; ctrl-l are distinct keys, not named ones -- except that ctrl-i IS tab and
+;; ctrl-m IS return, which is why those two collide here and not by accident.
+(define (normalize-key key)
+  (if (= (core-byte-length key) 1)
+      (let ((code (char->integer (string-ref key 0))))
+        (cond ((= code 27) "escape")
+              ((or (= code 13) (= code 10)) "ret")
+              ((= code 9) "tab")
+              ((or (= code 127) (= code 8)) "backspace")
+              (else key)))
+      key))
+
+(define (handle-key raw-key)
+  (let ((key (normalize-key raw-key)))
   (when *key-observer* (*key-observer* key))
   (let* ((current-mode (mode))
          (command (key-binding current-mode key)))
     (cond (command (execute-command command))
           ((mode-default current-mode) => (lambda (fallback) (execute-command fallback key)))
-          (else (message (string-append "unbound key: " key))))))
+          (else (message (string-append "unbound key: " key)))))))

@@ -52,7 +52,12 @@
 
 ;; every key the prompt has not bound becomes literal text, so a pattern
 ;; containing j, n, or escape-adjacent characters types normally
-(define (prompt-insert key) (set-prompt-text (string-append (prompt-text) key)))
+;; Same rule as the buffer: a named key the prompt keymap did not claim must
+;; not have its name typed into the prompt.
+(define (prompt-insert key)
+  (if (typed-key? key)
+      (set-prompt-text (string-append (prompt-text) key))
+      (prompt-text)))
 
 (define (prompt-backspace)
   (let ((text (prompt-text)))
@@ -84,8 +89,7 @@
 (define-command "prompt-backspace" (lambda () (prompt-backspace)) "Delete the last prompt character.")
 (define-command "prompt-insert" (lambda (key) (prompt-insert key)) "Append a typed key to the prompt.")
 
-(map-key "prompt" "\r" "prompt-submit")
+(map-key "prompt" "ret" "prompt-submit")
 (map-key "prompt" "escape" "prompt-cancel")
-(map-key "prompt" "\x7f;" "prompt-backspace")   ; terminal DEL
-(map-key "prompt" "\b" "prompt-backspace")
+(map-key "prompt" "backspace" "prompt-backspace")
 (set-mode-default "prompt" "prompt-insert")

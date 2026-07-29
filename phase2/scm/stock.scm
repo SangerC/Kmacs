@@ -14,7 +14,67 @@
     (when (completion-open?) (close-completion))
     (set-mode "normal"))
   "Enter normal mode and dismiss the current client's completion menu.")
-(define-command "self-insert" (lambda (key) (insert-text key)) "Insert a typed key.")
+;; Only text goes into the buffer. A key that is not exactly ONE character is a
+;; name -- "up", "pageup", something a future viewer invents -- and inserting
+;; it would write that name into the file; a control byte would write the byte.
+;; Testing the shape rather than consulting the list of known names is what
+;; makes this hold for names nobody has thought of yet, so an unrecognised
+;; escape sequence degrades to nothing rather than to corruption.
+(define (utf8-lead-length code)
+  (cond ((< code 128) 1)
+        ((>= code 240) 4)
+        ((>= code 224) 3)
+        ((>= code 192) 2)
+        (else 0)))                      ; a stray continuation byte
+
+(define (typed-text? key)
+  (let ((length (core-byte-length key)))
+    (and (> length 0)
+         (let ((code (char->integer (string-ref key 0))))
+           (and (= length (utf8-lead-length code))
+                (>= code 32)
+                (not (= code 127)))))))
+
+;; The looser rule, for input lines rather than the buffer. A prompt or a
+;; filter is transient, visible, and cancellable, so it accepts a run of text
+;; -- a paste, or a caller sending a whole word at once -- and only refuses
+;; control bytes and keys that are NAMES. The buffer gets the strict rule
+;; because what lands there is durable and reaches the disk.
+(define (typed-key? key)
+  (and (> (core-byte-length key) 0)
+       (not (key-name? key))
+       (let ((code (char->integer (string-ref key 0))))
+         (and (>= code 32) (not (= code 127))))))
+
+(define-command "self-insert"
+  (lambda (key) (when (typed-text? key) (insert-text key)))
+  "Insert a typed key.")
+(define-command "insert-newline" (lambda () (insert-text "\n"))
+  "Insert a line break.")
+(define-command "delete-backward"
+  (lambda ()
+    ;; an empty selection is a caret, so there is nothing to delete until it
+    ;; covers the character behind it
+    (set-raw-selections
+      (map (lambda (selection)
+             (let ((cursor (cadr selection)))
+               (if (= (car selection) cursor)
+                   (list (move-byte-offset cursor -1) cursor)
+                   selection)))
+           *selections*))
+    (delete-selections))
+  "Delete the character before the cursor, or the selection.")
+(define-command "delete-forward"
+  (lambda ()
+    (set-raw-selections
+      (map (lambda (selection)
+             (let ((cursor (cadr selection)))
+               (if (= (car selection) cursor)
+                   (list cursor (move-byte-offset cursor 1))
+                   selection)))
+           *selections*))
+    (delete-selections))
+  "Delete the character after the cursor, or the selection.")
 (define-command "forward-char" (lambda () (move-characters 1)) "Move one character forward.")
 (define-command "backward-char" (lambda () (move-characters -1)) "Move one character backward.")
 (define-command "extend-forward-char" (lambda () (move-characters 1 #t)) "Extend forward.")
@@ -101,6 +161,17 @@
 (map-key "normal" "U" "redo")
 (map-key "normal" "g" "goto-prefix")
 
+;; The named keys. A terminal user reaches for these before learning hjkl, and
+;; until they were nameable they could not be bound at all.
+(map-key "normal" "left" "backward-char")
+(map-key "normal" "right" "forward-char")
+(map-key "normal" "up" "previous-line")
+(map-key "normal" "down" "next-line")
+(map-key "normal" "home" "line-start")
+(map-key "normal" "end" "line-end")
+(map-key "normal" "backspace" "backward-char")
+(map-key "normal" "delete" "delete-forward")
+
 ;; `g` is a prefix: gg to the first line, ge to the last, gh/gl to line bounds.
 (map-key "goto" "g" "goto-first-line")
 (map-key "goto" "e" "goto-last-line")
@@ -108,6 +179,15 @@
 (map-key "goto" "l" "goto-line-end")
 (map-key "goto" "escape" "goto-cancel")
 (map-key "insert" "escape" "enter-normal")
+(map-key "insert" "ret" "insert-newline")
+(map-key "insert" "backspace" "delete-backward")
+(map-key "insert" "delete" "delete-forward")
+(map-key "insert" "left" "backward-char")
+(map-key "insert" "right" "forward-char")
+(map-key "insert" "up" "previous-line")
+(map-key "insert" "down" "next-line")
+(map-key "insert" "home" "line-start")
+(map-key "insert" "end" "line-end")
 
 ;; insert mode consumes every key it has not bound as typed text
 (set-mode-default "insert" "self-insert")

@@ -363,6 +363,61 @@ leaders: `gg` goes to the first line, `ge` to the last, and `gh`/`gl` to the
 line bounds. Every goto target leaves the prefix mode as it resolves, so the
 prefix cannot be left hanging. `U` binds redo, which had a command but no key.
 
+### Keys that are not characters
+
+A keymap can only bind what it can spell, and for a long time the only special
+key this editor could spell was `escape` — hardcoded in the viewer, not in the
+editor at all. Everything else arrived as raw bytes and fell through to the
+insert-mode default, which typed them. The consequences were not subtle:
+
+- **Enter** arrived as byte 13 and wrote a **carriage return** into the file,
+  not a line break;
+- **Backspace** arrived as byte 127 and wrote a raw `\x7f` into the file;
+- **arrow keys** arrived as the three bytes `\x1b`, `[`, `A`, which left insert
+  mode and then ran whatever `[` and `A` happened to be bound to.
+
+So the editor could not be used to type a paragraph, and the failure mode was
+silent corruption of the most ordinary operation there is. No test caught it
+because the keyboard-only session test typed only *within* one line.
+
+Keys now have **names** — `ret`, `tab`, `backspace`, `delete`, `up`, `down`,
+`left`, `right`, `home`, `end`, `pageup`, `pagedown`, `escape` — and there are
+three parts to making that work.
+
+`handle-key` **normalises** control bytes to those names before dispatch, so a
+caller sending byte 13 and a viewer sending `ret` reach the same binding. That
+is what let the change land without breaking every existing key sender. CR and
+LF both fold to `ret`, and DEL and BS both to `backspace`, because terminals
+disagree about which they send. Other control bytes are left alone — `ctrl-w`
+and `ctrl-l` are distinct keys, not named ones — with the deliberate exception
+that ctrl-i *is* tab and ctrl-m *is* return, which is why the jump-list binding
+on ctrl-i and the completion binding on tab are the same key and now say so.
+
+The viewer **decodes escape sequences** rather than splitting them into bytes,
+in both the CSI (`\x1b[`) and SS3 (`\x1bO`) forms, since terminals use either
+depending on application cursor mode. A key press can arrive split across
+reads — a sequence is several bytes, a character up to four — so a partial tail
+is held rather than decoded into nonsense, and `escape` alone is only reported
+once an idle timeout confirms nothing followed it.
+
+And insertion **refuses anything that is not one character**. A key that is not
+exactly one character is a name, and typing it would write that name into the
+file. Testing the *shape* rather than consulting the list of known names is
+what makes this hold for names nobody has thought of yet: an escape sequence
+the viewer does not recognise is dropped, and if one ever did reach the buffer
+it would insert nothing rather than corrupt the file. Input *lines* — the
+prompt, the picker filter — use a looser rule that accepts a run of text and
+refuses only control bytes and known names, because a prompt is transient,
+visible, and cancellable while the buffer is durable and reaches the disk.
+
+The viewer also handles `SIGWINCH` now. A frame is sized from the terminal, so
+a resize needs a full repaint rather than a diff against the old geometry.
+
+`viewer-test.sh` drives the decoder directly over the real byte sequences, and
+then types a **multi-line file** end to end through the real stack and compares
+the bytes on disk — asserting in particular that no `\r` and no `\x7f` reach
+it. That is the test whose absence let this survive.
+
 ### The prompt, and mode defaults
 
 `handle-key` dispatches nullary commands, so a key could run an action but

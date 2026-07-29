@@ -24,7 +24,7 @@ cleanup() {
     for path in "$socket_path" "$capability_map" "$server_log" \
                 "$test_tmp/editor.json" "$test_tmp/observer.json" \
                 "$test_tmp/watcher.out" "$test_tmp/ghost-watcher.out" \
-                "$test_tmp/split.json"; do
+                "$test_tmp/split.json" "$test_tmp/typed.txt"; do
         [ ! -e "$path" ] || rm "$path"
     done
     rmdir "$test_tmp" 2>/dev/null || true
@@ -33,7 +33,8 @@ trap cleanup EXIT HUP INT TERM
 
 printf '%s\n' 'viewer editor' 'observer readonly' 'watcher readonly' \
     'ghost-watcher readonly' 'external editor' 'stop editor' \
-    'session-editor editor' 'splitter editor' >"$capability_map"
+    'session-editor editor' 'splitter editor' 'typist editor' \
+    >"$capability_map"
 bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
 server_pid=$!
@@ -321,6 +322,50 @@ assert len(rows) == 10, rows
 assert "bad" in rows[-2] and "eval" in rows[-1], rows[-2:]
 assert "line 300" in "\n".join(visible(rows)), rows
 
+# Key decoding. A terminal sends escape SEQUENCES for the keys that are not
+# characters, and the old loop split them into their bytes: Up arrow became
+# escape, "[", "A", which left insert mode and then ran two unrelated commands.
+for data, expected in [
+        (b"\x1b[A", ["up"]), (b"\x1b[B", ["down"]),
+        (b"\x1b[C", ["right"]), (b"\x1b[D", ["left"]),
+        (b"\x1b[H", ["home"]), (b"\x1b[1~", ["home"]),
+        (b"\x1bOF", ["end"]),                       # SS3, application mode
+        (b"\x1b[3~", ["delete"]),
+        (b"\x1b[5~\x1b[6~", ["pageup", "pagedown"]),
+        (b"\r", ["ret"]), (b"\n", ["ret"]),
+        (b"\x7f", ["backspace"]), (b"\x08", ["backspace"]),
+        (b"\t", ["tab"]),
+        (b"\x1bi", ["escape", "i"]),                # escape then an ordinary key
+        (b"\x1b[Aab", ["up", "a", "b"]),            # a sequence followed by text
+        ("hé世".encode(), ["h", "é", "世"]),
+        (b"\x1b[999Z", []),                         # unknown: dropped, not typed
+]:
+    keys, rest = viewer.decode_keys(data)
+    assert keys == expected, (data, keys, expected)
+    assert rest == b"", (data, rest)
+
+# A key press can arrive split across reads -- an escape sequence is several
+# bytes and a character up to four -- so a partial tail is held rather than
+# decoded into nonsense.
+for data in (b"\x1b[A", "世".encode()):
+    for split in range(1, len(data)):
+        first, held = viewer.decode_keys(data[:split])
+        assert first == [], (data, split, first)
+        rest, tail = viewer.decode_keys(held + data[split:])
+        assert len(rest) == 1 and tail == b"", (data, split, rest, tail)
+
+# escape alone is only decided once nothing follows, which the idle flush does
+keys, held = viewer.decode_keys(b"\x1b")
+assert keys == [] and held == b"\x1b", (keys, held)
+flushed, _tail = viewer.decode_keys(held + b"\0")
+assert flushed[0] == "escape", flushed
+
+# the render radius is sized from the terminal rather than fixed, since a frame
+# costs what it carries
+assert viewer.render_radius((80, 24)) == 7680, viewer.render_radius((80, 24))
+assert viewer.render_radius((20, 5)) == viewer.MINIMUM_RADIUS
+assert viewer.render_radius((400, 200)) == viewer.MAXIMUM_RADIUS
+
 # Line numbers. The gutter carries ABSOLUTE numbers, so it is built from the
 # line of the slice start plus how far the viewport has scrolled into it.
 numbers = viewer.Viewports()
@@ -506,6 +551,32 @@ assert visible[0].index("*scratch*") == 0, visible[0]
 assert visible[4].index("*scratch*") == 20, visible[4]
 for row in visible[:-1]:
     assert len(row) == 40, (row, len(row))
+PY
+
+# Typing a MULTI-LINE file, end to end, and checking what reaches the disk.
+# No test covered this before: the session test above types only within one
+# line, so Enter writing a carriage return into the file went unnoticed, as did
+# Backspace writing a raw \x7f. Both are silent corruption of the most ordinary
+# thing an editor does, so this drives the real keys through the real stack and
+# compares bytes.
+typed_file=$test_tmp/typed.txt
+: > "$typed_file"
+typing_keys=$(python3 -c '
+import json, sys
+keys  = [":"] + list("edit " + sys.argv[1]) + ["\r"]
+keys += ["i"] + list("alpha") + ["\r"] + list("beta") + ["\r"] + list("gammaX")
+keys += [""]                       # backspace removes the X
+keys += ["escape"] + [":"] + list("write") + ["\r"]
+print(json.dumps(keys))' "$typed_file")
+./kmacs-view.py --client typist --keys-json "$typing_keys" "$socket_path" >/dev/null
+
+python3 - "$typed_file" <<'PY'
+import sys
+
+written = open(sys.argv[1], "rb").read()
+assert written == b"alpha\nbeta\ngamma", written
+assert b"\r" not in written, "Enter wrote a carriage return"
+assert b"\x7f" not in written, "Backspace wrote a control byte"
 PY
 
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null

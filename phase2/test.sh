@@ -1452,6 +1452,65 @@ assert_eq "U redoes what u undid" '("abc" "bc")' \
                         (let ((undone (core-buffer-text))) (handle-key "U")
                           (list undone (core-buffer-text))))')"
 
+# Keys that are not characters need NAMES, because a keymap can only bind what
+# it can spell. Until they had names the only nameable special key was
+# "escape", so Enter arrived as byte 13 and the default insert action wrote it
+# into the buffer -- pressing Enter put a CARRIAGE RETURN in the file instead
+# of a line break, and Backspace wrote a raw \x7f. Both are silent corruption
+# of the most ordinary operation there is.
+assert_eq "enter inserts a line break, not a carriage return" '("ab
+c" 4)' \
+    "$(run 'abc' '(begin (set-selections (list (list 2 2))) (handle-key "i")
+        (handle-key "\r")
+        (list (core-buffer-text) (core-buffer-length)))')"
+
+assert_eq "backspace deletes rather than typing a control byte" '"ac"' \
+    "$(run 'abc' '(begin (set-selections (list (list 2 2))) (handle-key "i")
+        (handle-key "\x7f;") (core-buffer-text))')"
+
+# A raw byte from a caller and a name from a viewer have to reach the same
+# binding, or every existing key sender breaks the day the viewer learns names.
+assert_eq "control bytes normalise to their names" '("ret" "ret" "tab" "backspace" "backspace" "escape" "a")' \
+    "$(run x '(map normalize-key (list "\r" "\n" "\x09;" "\x7f;" "\b" "\x1b;" "a"))')"
+
+# Defence in depth: an escape sequence the viewer does not recognise, or a key
+# the keymaps did not claim, must degrade to NOTHING rather than typing its own
+# name into the file.
+assert_eq "an unclaimed named key types nothing" '("abc" "abc" "abc")' \
+    "$(run 'abc' '(begin (set-selections (list (list 3 3))) (handle-key "i")
+        (handle-key "pageup")
+        (let ((a (core-buffer-text)))
+          (handle-key "f1")
+          (let ((b (core-buffer-text)))
+            (handle-key "\x01;")
+            (list a b (core-buffer-text)))))')"
+
+assert_eq "arrow keys move in insert mode without leaving it" '("ab
+cd" "insert" ((0 0)))' \
+    "$(run 'ab
+cd' '(begin (set-selections (list (list 4 4))) (handle-key "i")
+             (handle-key "up") (handle-key "left")
+             (list (core-buffer-text) (mode) (selections)))')"
+
+assert_eq "arrows and home/end work in normal mode" '((4 4) (7 7) (3 3))' \
+    "$(run 'abc
+def' '(begin (set-selections (list (list 5 5)))
+              (handle-key "home")
+              (let ((home (car (selections))))
+                (handle-key "end")
+                (let ((end (car (selections))))
+                  (handle-key "up") (handle-key "up")
+                  (list home end (car (selections))))))')"
+
+# Typing an ordinary line of prose, which is what the editor is for. This is
+# the case no test covered before: the keyboard session test only ever typed
+# inside one line.
+assert_eq "typing a two-line paragraph produces the text typed" '("hi
+there" 8)' \
+    "$(run '' '(begin (handle-key "i")
+        (for-each handle-key (list "h" "i" "\r" "t" "h" "e" "r" "e"))
+        (list (core-buffer-text) (core-buffer-length)))')"
+
 # Movement (scm/movement.scm) works on small slices around the cursor rather
 # than a decode of the whole buffer, so it has to get UTF-8 boundaries right by
 # scanning bytes. A continuation byte is 10xxxxxx and never starts a character.

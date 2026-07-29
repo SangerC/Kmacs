@@ -7,6 +7,7 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import sys
 import termios
@@ -95,6 +96,78 @@ def content_state(model):
 
 def send_key(session, key):
     session.evaluate(f"(handle-key {scheme_string(key)})")
+
+
+# What a terminal sends for the keys that are not characters. Both the CSI
+# (\x1b[) and SS3 (\x1bO) forms appear in the wild for arrows and Home/End,
+# depending on whether the terminal is in application cursor mode.
+CSI_KEYS = {
+    "A": "up", "B": "down", "C": "right", "D": "left",
+    "H": "home", "F": "end",
+    "1~": "home", "4~": "end", "3~": "delete",
+    "5~": "pageup", "6~": "pagedown",
+    "7~": "home", "8~": "end",
+}
+CONTROL_KEYS = {"\r": "ret", "\n": "ret", "\t": "tab",
+                "\x7f": "backspace", "\x08": "backspace"}
+
+
+def decode_keys(pending):
+    """Split a byte string into key names, keeping any incomplete tail.
+
+    Returns (keys, remainder). A key press can arrive split across reads -- an
+    escape sequence is several bytes and a multibyte character is up to four --
+    so anything that might still be growing is handed back rather than decoded
+    into nonsense. Escape alone is only reported once nothing follows it, which
+    is why the caller passes a flush at idle.
+    """
+    keys = []
+    index = 0
+    while index < len(pending):
+        byte = pending[index:index + 1]
+        if byte == b"\x1b":
+            rest = pending[index + 1:]
+            if not rest:
+                break                       # might be the start of a sequence
+            if rest[:1] in (b"[", b"O"):
+                # parameters and intermediates, then one final byte
+                cursor = 1
+                while cursor < len(rest) and rest[cursor:cursor + 1] in b"0123456789;?":
+                    cursor += 1
+                if cursor >= len(rest):
+                    break                   # sequence still arriving
+                body = rest[1:cursor + 1].decode("ascii", "replace")
+                name = CSI_KEYS.get(body) or CSI_KEYS.get(body.lstrip("0123456789;?"))
+                if name:
+                    keys.append(name)
+                # an unrecognised sequence is dropped rather than typed
+                index += 1 + cursor + 1
+                continue
+            keys.append("escape")           # escape then an ordinary key
+            index += 1
+            continue
+        if byte in (b"\r", b"\n", b"\t", b"\x7f", b"\x08"):
+            keys.append(CONTROL_KEYS[byte.decode("latin-1")])
+            index += 1
+            continue
+        length = utf8_length(pending[index])
+        if index + length > len(pending):
+            break                           # character still arriving
+        keys.append(pending[index:index + length].decode("utf-8", "replace"))
+        index += length
+    return keys, pending[index:]
+
+
+def utf8_length(lead):
+    if lead < 0x80:
+        return 1
+    if lead >= 0xF0:
+        return 4
+    if lead >= 0xE0:
+        return 3
+    if lead >= 0xC0:
+        return 2
+    return 1                                # stray continuation byte
 
 
 FACE_STYLES = {"keyword": "\x1b[35m", "type": "\x1b[36m",
@@ -573,10 +646,18 @@ def paint(model, previous=None):
     paint_rows(rows, old_rows, VIEWPORTS.cursor)
 
 
+# How long to wait for the rest of an escape sequence before deciding the user
+# pressed Escape on its own. Long enough for a key's bytes to arrive together,
+# short enough that Escape does not feel sticky.
+ESCAPE_TIMEOUT = 0.05
+
+
 def interactive(session):
     descriptor = sys.stdin.fileno()
     previous = termios.tcgetattr(descriptor)
-    decoder = ""
+    pending = b""
+    resized = []
+    signal.signal(signal.SIGWINCH, lambda *_ignored: resized.append(True))
     try:
         tty.setraw(descriptor)
         session.watch_versions()
@@ -584,7 +665,21 @@ def interactive(session):
         rows = screen_rows(model, model.get("_windows"))
         paint_rows(rows, None, VIEWPORTS.cursor)
         while True:
-            readable, _, _ = select.select([descriptor, session.socket], [], [])
+            # a partial escape sequence is the only thing worth waiting on
+            timeout = ESCAPE_TIMEOUT if pending else None
+            try:
+                readable, _, _ = select.select(
+                    [descriptor, session.socket], [], [], timeout)
+            except InterruptedError:
+                readable = []               # a resize interrupted the wait
+            if resized:
+                resized.clear()
+                # the frame is sized from the terminal, so a resize needs a
+                # full repaint rather than a diff against the old geometry
+                model = state(session)
+                rows = screen_rows(model, model.get("_windows"))
+                paint_rows(rows, None, VIEWPORTS.cursor)
+                continue
             if session.socket in readable:
                 response, _version = session.read_frame()
                 if response == "EVENT":
@@ -593,16 +688,24 @@ def interactive(session):
                         screen_rows(model, model.get("_windows")), rows)
                     paint_rows(rows, previous_rows, VIEWPORTS.cursor)
                 continue
-            data = os.read(descriptor, 8)
-            if not data:
-                break
-            decoder += data.decode("utf-8", "replace")
-            for character in decoder:
-                key = "escape" if character == "\x1b" else character
-                if character == "\x03":
-                    return
+            if descriptor in readable:
+                data = os.read(descriptor, 64)
+                if not data:
+                    break
+                pending += data
+                keys, pending = decode_keys(pending)
+            elif pending:
+                # nothing more came: whatever is held is complete after all
+                keys, pending = decode_keys(pending + b"\0")
+                keys = [key for key in keys if key != "\0"]
+            else:
+                continue
+            if not keys:
+                continue
+            if "\x03" in keys:
+                return
+            for key in keys:
                 send_key(session, key)
-            decoder = ""
             model = state(session)
             rows, previous_rows = screen_rows(model, model.get("_windows")), rows
             paint_rows(rows, previous_rows, VIEWPORTS.cursor)

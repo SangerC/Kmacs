@@ -106,7 +106,7 @@
   "Highlight the previous completion candidate.")
 (define-command "completion-choose" completion-choose
   "Apply the highlighted completion if its source version is current.")
-(map-key "insert" "\t" "completion-choose")
+(map-key "insert" "tab" "completion-choose")
 (map-key "insert" "\x0e" "completion-next")
 (map-key "insert" "\x10" "completion-prev")
 

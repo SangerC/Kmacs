@@ -88,8 +88,11 @@
         (notify-view-owner (picker-owner)))))
   (picker-query))
 
+;; as elsewhere, a named key the keymap did not claim must not type its name
 (define (picker-filter-insert key)
-  (apply-picker-query (string-append (picker-query) key)))
+  (if (typed-key? key)
+      (apply-picker-query (string-append (picker-query) key))
+      (picker-query)))
 
 (define (picker-filter-backspace)
   (let ((query (picker-query)))
@@ -155,15 +158,14 @@
 (map-key "picker" "n" "picker-next")
 (map-key "picker" "k" "picker-prev")
 (map-key "picker" "p" "picker-prev")
-(map-key "picker" "\r" "picker-choose")
+(map-key "picker" "ret" "picker-choose")
 (map-key "picker" "escape" "picker-cancel")
 (map-key "picker" "/" "picker-filter")
 
 ;; ctrl-n / ctrl-p move while typing, the bindings an external finder uses
 (map-key "picker-filter" "\x0e;" "picker-next")
 (map-key "picker-filter" "\x10;" "picker-prev")
-(map-key "picker-filter" "\r" "picker-choose")
+(map-key "picker-filter" "ret" "picker-choose")
 (map-key "picker-filter" "escape" "picker-filter-end")
-(map-key "picker-filter" "\x7f;" "picker-filter-backspace")
-(map-key "picker-filter" "\b" "picker-filter-backspace")
+(map-key "picker-filter" "backspace" "picker-filter-backspace")
 (set-mode-default "picker-filter" "picker-filter-insert")

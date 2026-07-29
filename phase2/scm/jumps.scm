@@ -128,7 +128,7 @@
 ;; ctrl-o and ctrl-i, as in vi; both are free in normal mode, and tab is only
 ;; bound in insert mode where it drives completion
 (map-key "normal" "\x0f;" "jump-back")
-(map-key "normal" "\x09;" "jump-forward")
+(map-key "normal" "tab" "jump-forward")
 (map-key "extension-leader" "o" "jump-picker")
 
 ;; a departed client's history is transient state nothing will read again
