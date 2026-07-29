@@ -45,6 +45,7 @@
 (kmacs-load "config")
 (kmacs-load "find-file")
 (kmacs-load "grep")
+(kmacs-load "clipboard")
 (kmacs-load "windows")
 (kmacs-load "help")
 (kmacs-load "capabilities")

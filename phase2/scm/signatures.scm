@@ -352,6 +352,17 @@
 (define-signature "window-buffers" "Return the buffer shown in each of the client's windows." 'list-of-string #f 'read)
 (define-signature "render-windows" "Return every window's rendered slice as JSON." 'string #f 'read
   '(radius integer "Bytes of buffer to include around each window's cursor."))
+;; Copy and paste are granted to confined profiles because they can only ever
+;; run an already-registered command. Registering one takes an arbitrary
+;; command string, so it is Tier A and projects nothing.
+(define-signature "clipboard-copy" "Copy the selections to the system clipboard." 'any #f 'edit)
+(define-signature "clipboard-paste" "Replace the selections with the system clipboard." 'any #f 'edit)
+(define-signature "clipboard-text" "Return the system clipboard contents." 'any #f 'read)
+(define-signature "clipboard-providers" "Return the registered clipboard provider names." 'list-of-string #f 'read)
+(define-signature "register-clipboard-provider" "Register a clipboard tool by name." 'string #t 'trusted
+  '(name string "Provider name selectable through the clipboard option.")
+  '(copy-command string "Shell command reading the clipboard text on stdin.")
+  '(paste-command string "Shell command writing the clipboard text to stdout."))
 (define-signature "recenter" "Ask the viewer to put the cursor back in the middle of the window." 'integer #f 'read)
 (define-signature "recenter-serial" "Return the requesting client's recentre serial." 'integer #f 'read)
 (define-signature "split-window" "Split the active window in two, stacked." 'integer #f 'edit)

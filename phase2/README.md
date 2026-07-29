@@ -146,6 +146,8 @@ relocatable bootstrap for modules in `scm/`:
 - `text-ops.scm` owns case conversion, surrounding, and whitespace trimming;
 - `windows.scm` owns window splits — stacked and side by side, as a layout tree
   — as policy over the single buffer pointer;
+- `clipboard.scm` reaches the system clipboard as a pipe to a registered
+  external command, granting copy and paste without granting a shell;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -547,6 +549,46 @@ therefore trusted-only — the allowlist-complement sweep keeps it out of both
 confined worlds, and being Tier A it never projects to an agent tool schema
 either. The tests assert both, including that the denied side effect really
 does not occur.
+
+### The system clipboard, which is also a pipe
+
+Kakoune's answer to the clipboard is that there isn't one: you pipe a selection
+to `xclip` and read it back with `!`. That is exactly right here — a clipboard
+is a command that eats text on stdin and one that produces it on stdout — so it
+needs **no native code, no new primitive, and nothing in the core**.
+`clipboard.scm` is just the policy that makes the idiom convenient: which
+command, chosen per platform, and `space y` / `space p`.
+
+The interesting part is **authority**, and it is why this is not a two-line
+wrapper over `pipe-selections`. Piping runs an arbitrary command and is
+trusted-only; the clipboard has to work for an ordinary `editor` client,
+because a human at a terminal is one. So it takes the git surface's shape
+instead: a confined client may invoke an *already registered* command, never
+one it supplies.
+
+That distinction carries the whole security argument, because **`set-option` is
+granted to the editor profile**. If the option held a command string, an
+editor-profile agent could set it to anything and then ask the editor to run
+it — a confused deputy handing out precisely the shell that `pipe-selections`
+is careful to withhold. The option therefore holds a provider *name*, validated
+against the registry, and `register-clipboard-provider` — which does take
+command strings — is trusted-only and Tier A. A user's init file can add a
+provider; a confined agent cannot.
+
+Providers ship for Wayland, `xclip`, `xsel`, macOS, and WSL, probed with
+`command -v` in that order and remembered, since a clipboard tool does not come
+and go mid-session. With none installed the editor says so rather than raising.
+Several selections copy joined by newlines, and selection text — arbitrary
+buffer content on a command line — goes through the same POSIX quoting the pipe
+uses.
+
+The tests cover the round trip through a real external command, multi-selection
+joining, and apostrophe quoting; and then the security shape directly: that the
+option refuses a command string, that a confined profile cannot register a
+provider, and that readonly cannot copy at all. Driving a live session confirms
+all four escape routes — setting the option to a command, registering a
+provider, `pipe-selections`, and `core-capture` — are refused, with no side
+effect on disk.
 
 ### Discoverability
 

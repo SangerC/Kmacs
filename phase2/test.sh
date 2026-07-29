@@ -1791,6 +1791,77 @@ assert_eq "piping is denied to both confined profiles" '("denied" "denied")' \
                            "allowed")
                          (lambda error "denied")))')"
 
+# The system clipboard (scm/clipboard.scm) is the same idea as piping -- a
+# command that eats text on stdin and one that produces it on stdout -- but it
+# has to be usable by an ordinary editor client, since a human at a terminal is
+# one. It therefore follows the git surface's shape: a confined client invokes
+# an ALREADY REGISTERED command and never supplies one.
+clipboard_tmp=$(mktemp -d)
+assert_eq "the clipboard round-trips through an external command" '(4 "beta" 4 "beta beta gamma")' \
+    "$(run 'alpha beta gamma' "(begin
+        (register-clipboard-provider \"fake\" \"cat > $clipboard_tmp/c\" \"cat $clipboard_tmp/c\")
+        (set-option \"clipboard\" \"fake\")
+        (set-selections (list (list 6 10)))
+        (let ((copied (clipboard-copy)))
+          (set-selections (list (list 0 5)))
+          (let ((pasted (clipboard-paste)))
+            (list copied (clipboard-text) pasted (core-buffer-text)))))")"
+
+assert_eq "several selections copy as lines" '"aa
+bb"' \
+    "$(run 'aa bb cc' "(begin
+        (register-clipboard-provider \"fake\" \"cat > $clipboard_tmp/c\" \"cat $clipboard_tmp/c\")
+        (set-option \"clipboard\" \"fake\")
+        (set-selections (list (list 0 2) (list 3 5)))
+        (clipboard-copy)
+        (clipboard-text))")"
+
+# selection text is arbitrary buffer content on a shell command line
+assert_eq "apostrophes survive the shell quoting" '"it'"'"'s a '"'"'test'"'"'"' \
+    "$(run "it's a 'test'" "(begin
+        (register-clipboard-provider \"fake\" \"cat > $clipboard_tmp/c\" \"cat $clipboard_tmp/c\")
+        (set-option \"clipboard\" \"fake\")
+        (set-selections (list (list 0 13)))
+        (clipboard-copy)
+        (clipboard-text))")"
+rm -rf "$clipboard_tmp"
+
+# with nothing installed the editor says so rather than failing
+assert_eq "a missing clipboard tool is reported, not raised" '(#f #f)' \
+    "$(run abc '(begin (set-option "clipboard" "auto")
+                        (list (clipboard-copy) (clipboard-paste)))')"
+
+# THE confused-deputy guard. set-option is granted to the editor profile, so if
+# the option held a COMMAND an editor-profile agent could set it to anything and
+# have the editor run it -- handing out exactly the shell that pipe-selections
+# is careful to withhold. It holds a provider NAME, checked against the
+# registry, and registering a provider is trusted-only.
+assert_eq "the clipboard option takes a provider name, never a command" '("ok" "rejected")' \
+    "$(run abc '(list (catch #t (lambda () (set-option "clipboard" "xclip") "ok")
+                               (lambda error "rejected"))
+                      (catch #t (lambda () (set-option "clipboard" "touch /tmp/pwned; cat") "ok")
+                               (lambda error "rejected")))')"
+
+assert_eq "a confined profile cannot register a clipboard command" '("denied" "denied")' \
+    "$(run abc \
+        '(list (catch #t (lambda ()
+                           (eval-string "(register-clipboard-provider \"evil\" \"sh\" \"sh\")"
+                                        (capability-environment "editor"))
+                           "allowed")
+                         (lambda error "denied"))
+               (catch #t (lambda ()
+                           (eval-string "(clipboard-copy)"
+                                        (capability-environment "readonly"))
+                           "allowed")
+                         (lambda error "denied")))')"
+
+# ...while the surface it IS meant to have stays reachable
+assert_eq "an editor profile may copy and paste" '"allowed"' \
+    "$(run abc '(catch #t (lambda ()
+                            (eval-string "(clipboard-providers)" (capability-environment "editor"))
+                            "allowed")
+                          (lambda error "denied"))')"
+
 # Tier A, so it never projects to an agent tool schema either
 assert_eq "piping is absent from the projected tool schemas" '(#f #t)' \
     "$(run '' '(let ((schemas (tool-schemas)))
