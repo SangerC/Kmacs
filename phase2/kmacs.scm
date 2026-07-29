@@ -47,6 +47,7 @@
 (kmacs-load "grep")
 (kmacs-load "clipboard")
 (kmacs-load "mouse")
+(kmacs-load "brackets")
 (kmacs-load "windows")
 (kmacs-load "help")
 (kmacs-load "capabilities")

@@ -150,6 +150,8 @@ relocatable bootstrap for modules in `scm/`:
   external command, granting copy and paste without granting a shell;
 - `mouse.scm` turns a pointer offset resolved by the viewer into an ordinary
   rebindable action;
+- `brackets.scm` matches delimiters by depth over bytes, skipping strings and
+  comments when a grammar can say where they are;
 - `picker.scm` owns per-identity menu pickers: label-to-action bindings,
   navigation, fuzzy narrowing, and selection over the mode/keymap dispatch;
 - `workspace-switcher.scm` composes injected session-discovery and host-window
@@ -465,6 +467,51 @@ to type indentation at all. It now completes only when a menu is actually open,
 and otherwise indents to the next **tab stop** rather than inserting a fixed
 run — a partly-indented line lines up instead of drifting by a whole width.
 `indent-with-tabs` switches both this and the `>` operator to a tab character.
+
+### Matching brackets
+
+`m` selects from the bracket at or after the cursor to its partner, `M` extends
+to it, and `%` just moves, for the vi reflex. Looking down the line rather than
+demanding the cursor sit exactly on a delimiter is what makes the motion usable
+without aiming first.
+
+Depth counting runs over **bytes**, which is language-agnostic and safe: bracket
+characters are ASCII, and every byte of a multibyte character is `>= 128`, so a
+byte scan cannot mistake part of one for a delimiter. `matching-pairs` is an
+option, so `<>` or others can be added.
+
+The classic failure of a byte scan is matching a brace inside a string or a
+comment. This editor already knows where those are — tree-sitter highlight spans
+carry `string` and `comment` faces — so brackets inside them are skipped when a
+grammar is active, and the scan degrades to plain counting when one is not.
+Both behaviours are tested, because the fallback is what a plain scanner would
+do rather than a wrong answer. A cursor that *starts* inside a string matches
+within it: refusing to match there would be worse than matching naively.
+
+Two performance findings, both the same lesson this project keeps relearning.
+
+The first draft examined every byte from Scheme and took **595 ms** to match
+across a 200 KB file — the scan, not the syntax lookup, was the entire expense.
+Finding brackets with `string-position` moves the byte walking into C and
+visits only the delimiters, which for ordinary code is a few thousand steps
+instead of two hundred thousand.
+
+The second: syntax awareness costs a highlight query per block, and an empty
+span list was being read as "outside a string", so buffers with *no grammar*
+paid for a query per block to learn nothing. Awareness is now switched off when
+there is no language, and bounded to `*bracket-syntax-limit*` bytes of scanning
+so a pair spanning a whole large file cannot cost unboundedly on the loop every
+client shares.
+
+| case | cost |
+|---|---|
+| a nearby pair — the common one | 0 ms |
+| no grammar, scanning 200 KB | 1 ms |
+| a pair spanning a 200 KB file | ~18 ms |
+| a pair spanning a 1 MB file | ~19 ms — flat, because the bound holds |
+
+Those are measured with the parse warm, which it is after the first frame; a
+cold parse of a megabyte costs ~200 ms once, and any render pays it too.
 
 ### Not losing the user's work
 

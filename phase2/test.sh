@@ -406,7 +406,11 @@ assert_eq "default mark uses Kakoune Z and z without replacing its copy lane" \
            (list (core-buffer-text) (selections) (register "^")
                  (jget (mark "^") "id")))')"
 
-assert_eq "marks do not install Vim-style normal-mode aliases" '(#f #f)' \
+# Marks use Z/z rather than Vim's m/'. `m` IS bound -- to bracket matching,
+# which is what it means in the Kakoune lineage -- so what this pins is that
+# marks did not claim it, and that the quote alias was never installed.
+assert_eq "marks do not install Vim-style normal-mode aliases" \
+    '("select-matching-bracket" #f)' \
     "$(run '' \
         '(list (key-binding "normal" "m")
                (key-binding "normal" (string (integer->char 39))))')"
@@ -1505,6 +1509,50 @@ assert_eq "U redoes what u undid" '("abc" "bc")' \
     "$(run abc '(begin (set-selections (list (list 0 1))) (handle-key "d") (handle-key "u")
                         (let ((undone (core-buffer-text))) (handle-key "U")
                           (list undone (core-buffer-text))))')"
+
+# Matching brackets (scm/brackets.scm). Depth counting over BYTES, which is
+# language-agnostic; bracket characters are ASCII so a byte scan cannot mistake
+# part of a multibyte character for one.
+assert_eq "m matches a nested pair in both directions" '(10 2 7 5)' \
+    "$(run 'a (b (c) d) e' '(list (matching-bracket 2) (matching-bracket 10)
+                                   (matching-bracket 5) (matching-bracket 7))')"
+
+# the motion looks down the line, so it is usable without landing exactly on a
+# delimiter first
+assert_eq "matching finds the first bracket on the line" '(2 10)' \
+    "$(run 'a (b (c) d) e' '(list (bracket-at-or-after 0) (matching-bracket 0))')"
+
+assert_eq "an unmatched bracket reports nothing" '(#f #f)' \
+    "$(run 'a (b c' '(list (matching-bracket 2) (bracket-range 2))')"
+
+assert_eq "m selects the pair, M extends to it" '(((2 11)) ("(b (c) d)") ((2 10)))' \
+    "$(run 'a (b (c) d) e' '(begin (set-selections (list (list 2 2))) (handle-key "m")
+        (let ((selected (selections)) (text (selected-texts)))
+          (set-selections (list (list 2 2))) (handle-key "M")
+          (list selected text (selections))))')"
+
+# The classic failure of a byte scan is a brace inside a comment. This editor
+# already knows where comments are, so it skips them when a grammar is active
+# and degrades to plain counting when one is not -- both behaviours are pinned,
+# because the fallback is what a plain scanner would do, not a wrong answer.
+assert_eq "a brace inside a comment is skipped when the language is known" '(17 32)' \
+    "$(run 'int f(void) { /* } */ return 0; }'  '(let ((plain (matching-bracket 12)))
+        (set-buffer-filetype "c")
+        (list plain (matching-bracket 12)))')"
+
+assert_eq "a bracket inside a string is skipped too" '45' \
+    "$(run 'char *s = "}"; int y = 1; void g() { return; }' '(begin (set-buffer-filetype "c") (matching-bracket 35))')"
+
+# refusing to match inside a string would be worse than matching naively, so a
+# cursor that starts in one matches within it
+assert_eq "a cursor inside a string matches within it" '9' \
+    "$(run 'x = "(a b)" ;' '(begin (set-buffer-filetype "c") (matching-bracket 5))')"
+
+assert_eq "the pairs are configurable" '(4 #f)' \
+    "$(run '<a b> c' '(begin (set-option "matching-pairs" "<>")
+                              (let ((angled (matching-bracket 0)))
+                                (set-option "matching-pairs" "()")
+                                (list angled (matching-bracket 0))))')"
 
 # Quitting used to be core-stop and nothing else, so `:quit` with unsaved work
 # discarded it without a word. Journals are opt-in per buffer, so by default
