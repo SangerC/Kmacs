@@ -342,13 +342,49 @@ buffer costing a full-buffer query per frame. Blocks are therefore used only
 for windows at least as wide as the block; small windows are queried exactly,
 and are cheap enough that there was nothing to buy there anyway.
 
-Two costs were measured and deliberately left alone. `search-buffer` is O(n)
-because it searches the whole buffer, which is what it is for. And `undo` is
-O(n) *by construction*: `core_undo` journals its delta as a whole-buffer
-replacement rather than the inverse of the original edit, so every undo copies
-and writes the entire buffer — 0.4 ms on 458 KB. Making it incremental means
-changing the journal format and crash recovery, which is a poor trade for the
-time it saves.
+`search-buffer` is O(n) because it searches the whole buffer, which is what it
+is for, and is left alone.
+
+### Undo reports what changed
+
+Undo and redo restore a whole snapshot, but the *change* they represent is
+usually one character. Recording it as a whole-buffer replacement was expensive
+in three ways at once, and the one that mattered was not the one that looked
+worst.
+
+The obvious cost was time: copying and journalling the buffer on every undo.
+The real cost was **memory**. `log_change` deep-copies delta text and the
+transaction log is kept for the session, so every undo permanently retained a
+full copy of the buffer. Sixty inserts and sixty undos on a 458 KB file held
+**27 MB** of delta text. That grows without bound.
+
+The third cost was the quietest: a whole-buffer delta tells every incremental
+consumer that all of the buffer changed, so tree-sitter could not reuse its
+parse tree and re-parsed the file on every undo.
+
+The fix is to skip the bytes the two snapshots already share at each end, which
+gives exactly the inverse of the edit being undone. Blocks are compared with
+`memcmp` rather than byte at a time, so the scan runs at memory speed while the
+copy shrinks to what differs. Both ends are pulled back to character
+boundaries: a delta is a byte range, but consumers translate those bytes into
+line/character positions, and a boundary inside a character is a coordinate
+that does not exist.
+
+| | before | after |
+|---|---|---|
+| delta text retained (60 undos, 458 KB) | 27,469,110 bytes | 60 bytes |
+| undo alone | 4.1 ms | 0.8 ms |
+| undo then render — what holding `u` costs | 100 ms | 22 ms |
+
+The last row is the one a user feels, and most of that improvement is the
+reparse no longer happening.
+
+**The journal format did not change.** Replay already applied deltas
+generically and then checked the result with `snapshots_equal` against the
+recovered history, so a smaller equivalent delta replays identically — and a
+wrong one fails loudly rather than corrupting silently. The recovery test
+confirms it: the reconstructed text, version and modified flag are byte-identical
+to before, and only the recorded delta shapes shrank.
 
 ### Stock editing commands by composition
 

@@ -290,8 +290,11 @@ assert_eq "undo and redo restore snapshots but advance versions" \
                 (redo "human")
                 (list (core-buffer-text) (core-buffer-version) (core-transactions)))')"
 
+# Undo and redo restore a whole snapshot, but they report only what actually
+# CHANGED: bytes the two snapshots share at each end are skipped. Here "abcdef"
+# and "XbcYYf" share the trailing "f", so it is outside the delta.
 assert_eq "change stream retains exact replacement bytes in commit order" \
-    '((1 "agent" "edit" ((0 1 "X") (3 5 "YY"))) (2 "human" "undo" ((0 6 "abcdef"))) (3 "human" "redo" ((0 6 "XbcYYf"))))' \
+    '((1 "agent" "edit" ((0 1 "X") (3 5 "YY"))) (2 "human" "undo" ((0 5 "abcde"))) (3 "human" "redo" ((0 5 "XbcYY"))))' \
     "$(run abcdef \
         '(begin
            (core-apply-transaction "agent" 0
@@ -300,8 +303,10 @@ assert_eq "change stream retains exact replacement bytes in commit order" \
            (redo "human")
            (core-changes-since 0))')"
 
+# the undo of a one-byte edit reports a one-byte change: the exact inverse of
+# what was applied, which is what an incremental consumer wants
 assert_eq "changes-since is exclusive and scoped to the current buffer" \
-    '(((2 "human" "undo" ((0 3 "abc")))) ())' \
+    '(((2 "human" "undo" ((1 2 "b")))) ())' \
     "$(run abc \
         '(begin
            (core-apply-transaction "agent" 0 (list (list 1 2 "X")))
@@ -1114,6 +1119,55 @@ c' '(begin (set-selections (list (list 4 4)))
 
 assert_eq "ctrl-l recentres through the keymap" '1' \
     "$(run abc '(begin (handle-key "\x0c;") (recenter-serial))')"
+
+# Undo restores a whole snapshot, but the CHANGE it represents is usually one
+# character. Recording it as a whole-buffer replacement made every undo copy the
+# entire buffer into the transaction log -- which is retained for the session,
+# so this loop held 27 MB -- and told every incremental consumer that all of the
+# buffer changed, forcing a full reparse. The delta now skips the bytes the two
+# snapshots share at each end, so it is the exact inverse of the edit undone.
+undo_buffer=$(awk 'BEGIN { for (i = 1; i <= 4000; i++) printf "int name_%d = %d;\n", i, i }')
+assert_eq "undo records only what changed, not the whole buffer" '60' \
+    "$(run "$undo_buffer" '(begin
+        (let loop ((k 0))
+          (if (= k 60) #t
+              (begin (set-selections (list (list 0 0))) (insert-text "x") (loop (+ k 1)))))
+        (let loop ((k 0)) (if (= k 60) #t (begin (undo) (loop (+ k 1)))))
+        ;; 60 undos of a one-byte insert: 60 bytes of delta text, not 60 buffers
+        (let sum ((rest (core-changes-since 0)) (total 0))
+          (if (null? rest)
+              total
+              (sum (cdr rest)
+                   (+ total (let inner ((changes (list-ref (car rest) 3)) (n 0))
+                              (if (null? changes)
+                                  n
+                                  (inner (cdr changes)
+                                         (+ n (core-byte-length (caddr (car changes)))))))))))))')"
+
+# the delta must stay on character boundaries: consumers translate these bytes
+# into line/character positions, and a boundary inside a character is a
+# coordinate that does not exist
+# stated numerically: the shell mangles multibyte in a comparison, and what
+# matters is that both boundaries land between characters and the restore is
+# byte-exact. Replacing the 3-byte character at [1,4) with "X" and undoing must
+# give back a delta of [1,2) -> 3 bytes, never a boundary inside a character.
+assert_eq "an undo delta does not split a multibyte character" '(#t 8 1 2 3)' \
+    "$(run 'a世c世' '(let ((original (core-buffer-text)))
+        (core-apply-transaction "agent" 0 (list (list 1 4 "X")))
+        (undo "human")
+        (let ((change (car (cadddr (car (core-changes-since 1))))))
+          (list (string=? (core-buffer-text) original)
+                (core-buffer-length)
+                (car change) (cadr change)
+                (core-byte-length (caddr change)))))')"
+
+# and redo is the same shape in the other direction
+assert_eq "redo also reports only what changed" '(((1 2 "b")) ((1 2 "X")))' \
+    "$(run abc '(begin
+        (core-apply-transaction "agent" 0 (list (list 1 2 "X")))
+        (undo "human")
+        (redo "human")
+        (map cadddr (cdr (core-changes-since 0)))))')"
 
 # A primitive whose result grows with the buffer must keep its accumulator
 # somewhere the collector can see. A list held only in a C local is invisible

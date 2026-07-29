@@ -143,7 +143,7 @@ recovered=$(bin/kmacs-core kmacs.scm '' \
                (map (lambda (entry) (cadddr entry)) changes)
                other))))")
 
-expected='("QbcDEF!" 5 #t ((1 "agent" "edit") (2 "human" "edit") (3 "human" "undo") (4 "human" "redo") (5 "group" "changeset-1")) (((0 1 "X")) ((3 6 "DEF!")) ((0 7 "Xbcdef")) ((0 6 "XbcDEF!")) ((0 1 "Q"))) ("Rther" 1 ((1 "group" "changeset-1"))))'
+expected='("QbcDEF!" 5 #t ((1 "agent" "edit") (2 "human" "edit") (3 "human" "undo") (4 "human" "redo") (5 "group" "changeset-1")) (((0 1 "X")) ((3 6 "DEF!")) ((3 7 "def")) ((3 6 "DEF!")) ((0 1 "Q"))) ("Rther" 1 ((1 "group" "changeset-1"))))'
 test "$recovered" = "$expected"
 
 # Replay rebuilds the live snapshot stacks, rather than only reproducing the

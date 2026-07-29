@@ -413,6 +413,66 @@ static const char *snapshot_text(Snapshot *snapshot)
     return snapshot->flattened;
 }
 
+/* Undo and redo restore a whole snapshot, but the CHANGE they represent is
+   usually tiny. Recording it as a whole-buffer replacement made every undo copy
+   the entire buffer into the transaction log -- which is retained for the
+   session, so 60 undos on a 458 KB file held 27 MB -- write the same bytes to
+   the journal, and tell every incremental consumer that all of the buffer
+   changed, forcing a full LSP resync and reparse.
+
+   The smallest equivalent replacement is found by skipping the bytes the two
+   snapshots already share at each end. Blocks are compared with memcmp rather
+   than byte at a time, so the scan runs at memory speed while the copy shrinks
+   to what actually differs. */
+static size_t common_prefix_length(const char *a, const char *b, size_t limit)
+{
+    const size_t block = 512;
+    size_t at = 0;
+    while (at + block <= limit && memcmp(a + at, b + at, block) == 0)
+        at += block;
+    while (at < limit && a[at] == b[at])
+        at += 1;
+    return at;
+}
+
+static size_t common_suffix_length(const char *a, size_t a_length,
+                                   const char *b, size_t b_length, size_t limit)
+{
+    const size_t block = 512;
+    size_t at = 0;
+    while (at + block <= limit &&
+           memcmp(a + a_length - at - block, b + b_length - at - block, block) == 0)
+        at += block;
+    while (at < limit && a[a_length - at - 1] == b[b_length - at - 1])
+        at += 1;
+    return at;
+}
+
+static bool utf8_continuation(unsigned char byte)
+{
+    return byte >= 0x80 && byte < 0xC0;
+}
+
+/* The smallest replacement turning `from` into `to`. Both ends are pulled back
+   to character boundaries: a delta is a byte range, but consumers translate
+   those bytes into line/character positions, and a boundary inside a character
+   would give them a coordinate that does not exist. */
+static Delta snapshot_delta(Snapshot *from, Snapshot *to)
+{
+    const char *a = snapshot_text(from);
+    const char *b = snapshot_text(to);
+    size_t a_length = from->length, b_length = to->length;
+    size_t limit = a_length < b_length ? a_length : b_length;
+    size_t prefix = common_prefix_length(a, b, limit);
+    size_t suffix = common_suffix_length(a, a_length, b, b_length, limit - prefix);
+    while (prefix > 0 && utf8_continuation((unsigned char)b[prefix]))
+        prefix -= 1;
+    while (suffix > 0 && utf8_continuation((unsigned char)b[b_length - suffix]))
+        suffix -= 1;
+    return (Delta){prefix, a_length - suffix, b_length - prefix - suffix,
+                   (char *)(b + prefix)};
+}
+
 static bool snapshots_equal(Snapshot *left, Snapshot *right)
 {
     return left->length == right->length &&
@@ -1943,19 +2003,19 @@ static s7_pointer core_undo(s7_scheme *sc, s7_pointer args)
     if (!undo_count)
         return core_error(sc, "history-empty", "nothing to undo");
     Snapshot *target = undo_stack[undo_count - 1];
-    Delta delta = {0, current->length, target->length, (char *)snapshot_text(target)};
+    /* one delta serves both the journal and the log: they describe the same
+       transition, and the target snapshot outlives the call */
+    Delta delta = snapshot_delta(current, target);
     if (!journal_write_transaction(active_buffer, s7_string(author), "undo", &delta, 1,
                                    target->length, buffer_version + 1))
         return core_error(sc, "journal-error", "cannot append undo to transaction journal");
     stack_push(&redo_stack, &redo_count, &redo_capacity, current);
-    size_t old_length = current->length;
     current = undo_stack[--undo_count];
     buffer_version++;
     active_buffer->modified = true;
     active_buffer->notify_pending = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
-    delta = (Delta){0, old_length, current->length, (char *)snapshot_text(current)};
     log_change(s7_string(author), "undo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
@@ -1968,19 +2028,17 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
     if (!redo_count)
         return core_error(sc, "history-empty", "nothing to redo");
     Snapshot *target = redo_stack[redo_count - 1];
-    Delta delta = {0, current->length, target->length, (char *)snapshot_text(target)};
+    Delta delta = snapshot_delta(current, target);
     if (!journal_write_transaction(active_buffer, s7_string(author), "redo", &delta, 1,
                                    target->length, buffer_version + 1))
         return core_error(sc, "journal-error", "cannot append redo to transaction journal");
     stack_push(&undo_stack, &undo_count, &undo_capacity, current);
-    size_t old_length = current->length;
     current = redo_stack[--redo_count];
     buffer_version++;
     active_buffer->modified = true;
     active_buffer->notify_pending = true;
     last_changed_buffer = active_buffer;
     session_change_serial++;
-    delta = (Delta){0, old_length, current->length, (char *)snapshot_text(current)};
     log_change(s7_string(author), "redo", &delta, 1);
     return s7_make_integer(sc, buffer_version);
 }
