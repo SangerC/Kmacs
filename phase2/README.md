@@ -1444,6 +1444,76 @@ from the emitted damage. It also proves a readonly proposal produces a pushed
 same-version frame, is present in the render model, and paints as ghost text
 while the underlying model text remains byte-identical.
 
+### The viewport
+
+The render model is a cursor-centred byte slice, not a screenful, because the
+editor does not know how large a terminal is. Deciding what of that slice fits
+is therefore the viewer's job, and until it did that job it simply painted
+every line the slice contained — on a long file the terminal scrolled the
+cursor off the top and the user was looking at the wrong part of the buffer.
+
+A viewport holds a remembered top line per window and clips the body to what
+fits. Three rules make it behave like an editor rather than a follow-spot:
+
+- it **holds still** while the cursor moves inside it, since recentring on
+  every keystroke makes the screen lurch;
+- it scrolls only once the cursor comes within `SCROLL_MARGIN` rows of an
+  edge, so moving down shows what is coming rather than pinning the cursor to
+  the last row;
+- a cursor that lands more than a screenful away did not walk there, it jumped
+  — to a search hit, a definition, a mark — so that case **recentres** instead
+  of scrolling just far enough to leave the cursor on the bottom row with no
+  context after it.
+
+The remembered position is the **absolute byte offset** of the top line rather
+than a row index, because the slice the editor sends is cursor-centred and
+therefore slides underneath the viewer; a row index would mean something
+different on the next frame. Each window in a split scrolls independently, so
+two views of one file can sit at different places in it.
+
+What is painted below the buffer — the status line, diagnostics, an open
+prompt, a picker — is built *first*, and the body is given the space that
+remains. A file longer than the terminal must not push the prompt off the
+bottom.
+
+Because a viewport remembers where it scrolled to, a frame cannot be recomputed
+from an old model without reading state that has since moved on. `paint_rows`
+therefore diffs against the rows actually painted, which is what the interactive
+loop keeps; the older two-model `paint` remains, rebuilding the old frame first
+so the state it leaves behind is the one now on screen. Each frame ends by
+moving the terminal caret onto the selection — in raw mode it would otherwise
+sit wherever the last row happened to end.
+
+### Collecting a list under construction
+
+A native primitive that builds a list must keep its accumulator somewhere the
+garbage collector can see. A list held only in a C local is invisible to it,
+and s7 keeps only *recently* allocated cells alive on its temporaries, so a
+long enough accumulation has its own contents freed underneath it. The damage
+is quiet: a well-formed list with `<free cell!>` threaded through it, which
+fails much later and somewhere else — the symptom here was a `cadar` type
+error in vertical movement after a few hundred keystrokes in a long file.
+
+`ListBuilder` is the fix: open a protected location, push through it, close it
+at the end. Two ordering hazards go with it, and both bit the first attempt.
+A builder must not be closed while its list is still needed — `s7_reverse`
+allocates an entire new spine, and a collection during it takes the source list
+and with it the records the new spine points at. And C does not fix the order
+in which function arguments are evaluated, so a builder closed *as* an argument
+may be released before its siblings have finished allocating. Both cases close
+the builder only after the value that holds its list exists.
+
+Every accumulating primitive uses it: buffer names and codepoints, the
+transaction log, the change stream, changeset results, workspace sessions, and
+the tree-sitter query, children, and changed-range primitives — the ones whose
+results grow with the buffer, the history, or a match count.
+
+A regression test needs a buffer large enough to force a collection mid-build;
+on a small one the unprotected version passes, which is exactly why this
+survived so long. The suite walks 60 freshly built codepoint lists over a
+4000-line buffer and counts non-pair elements, which finds 18 against the
+unprotected code and 0 against the fixed one.
+
 Window serialization preserves non-ASCII source bytes verbatim while escaping
 JSON syntax and control bytes. The regression suite keeps an emoji inside a
 clipped window, parses the emitted JSON, and verifies both byte identity and

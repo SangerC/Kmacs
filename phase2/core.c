@@ -573,6 +573,40 @@ static s7_pointer core_error(s7_scheme *sc, const char *type, const char *messag
                     s7_list(sc, 1, s7_make_string(sc, message)));
 }
 
+/* Accumulate a Scheme list across many allocations.
+
+   A list held only in a C local is invisible to the collector. Every s7
+   allocation can collect, and s7 keeps only recently allocated cells alive on
+   its temporaries, so a long accumulation loop will eventually have the head
+   of its own list freed underneath it -- which surfaces much later as
+   <free cell!> entries in an otherwise well-formed result. Any primitive whose
+   result grows with the buffer, the history, or a query match count has to
+   keep its accumulator somewhere the collector can see. */
+typedef struct {
+    s7_pointer list;
+    s7_int location;
+} ListBuilder;
+
+static void list_builder_open(s7_scheme *sc, ListBuilder *builder)
+{
+    builder->list = s7_nil(sc);
+    builder->location = s7_gc_protect(sc, builder->list);
+}
+
+/* `value` is consed on immediately, so it is still among s7's temporaries. */
+static void list_builder_push(s7_scheme *sc, ListBuilder *builder, s7_pointer value)
+{
+    builder->list = s7_cons(sc, value, builder->list);
+    s7_gc_protect_via_location(sc, builder->list, builder->location);
+}
+
+static s7_pointer list_builder_close(s7_scheme *sc, ListBuilder *builder)
+{
+    s7_pointer list = builder->list;
+    s7_gc_unprotect_at(sc, builder->location);
+    return list;
+}
+
 static bool write_u64(FILE *file, uint64_t value)
 {
     unsigned char bytes[8];
@@ -1019,7 +1053,8 @@ static s7_pointer core_workspace_sessions(s7_scheme *sc, s7_pointer args)
         free(directory);
         return core_error(sc, "file-error", strerror(errno));
     }
-    s7_pointer result = s7_nil(sc);
+    ListBuilder result;
+    list_builder_open(sc, &result);
     struct dirent *entry;
     while ((entry = readdir(entries))) {
         if (entry->d_name[0] == '.')
@@ -1033,13 +1068,16 @@ static s7_pointer core_workspace_sessions(s7_scheme *sc, s7_pointer args)
             char *advertisement = workspace_advertisement_path(path);
             s7_pointer info = workspace_info_value(sc, advertisement);
             free(advertisement);
-            result = s7_cons(sc, s7_list(sc, 2, s7_make_string(sc, entry->d_name), info), result);
+            list_builder_push(sc, &result,
+                              s7_list(sc, 2, s7_make_string(sc, entry->d_name), info));
         }
         free(path);
     }
     closedir(entries);
     free(directory);
-    return s7_reverse(sc, result);
+    s7_pointer reversed = s7_reverse(sc, result.list);
+    list_builder_close(sc, &result);
+    return reversed;
 }
 
 static s7_pointer core_workspace_reap(s7_scheme *sc, s7_pointer args)
@@ -1104,10 +1142,11 @@ static s7_pointer core_buffer_name(s7_scheme *sc, s7_pointer args)
 static s7_pointer core_buffer_names(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
-    s7_pointer result = s7_nil(sc);
+    ListBuilder result;
+    list_builder_open(sc, &result);
     for (size_t i = buffer_count; i > 0; --i)
-        result = s7_cons(sc, s7_make_string(sc, buffers[i - 1]->name), result);
-    return result;
+        list_builder_push(sc, &result, s7_make_string(sc, buffers[i - 1]->name));
+    return list_builder_close(sc, &result);
 }
 
 static s7_pointer core_buffer_path(s7_scheme *sc, s7_pointer args)
@@ -1384,21 +1423,27 @@ static uint32_t decode_utf8(const unsigned char *text, size_t remaining, size_t 
 static s7_pointer core_buffer_codepoints(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
-    s7_pointer result = s7_nil(sc);
+    ListBuilder result;
+    list_builder_open(sc, &result);
     size_t offset = 0;
     const char *text = snapshot_text(current);
     while (offset < current->length) {
         size_t width = 0;
         uint32_t codepoint = decode_utf8((const unsigned char *)text + offset,
                                          current->length - offset, &width);
-        result = s7_cons(sc,
-                         s7_list(sc, 3, s7_make_integer(sc, codepoint),
-                                 s7_make_integer(sc, (s7_int)offset),
-                                 s7_make_integer(sc, (s7_int)(offset + width))),
-                         result);
+        list_builder_push(sc, &result,
+                          s7_list(sc, 3, s7_make_integer(sc, codepoint),
+                                  s7_make_integer(sc, (s7_int)offset),
+                                  s7_make_integer(sc, (s7_int)(offset + width))));
         offset += width;
     }
-    return s7_reverse(sc, result);
+    /* reversed while still protected: s7_reverse allocates a whole new spine,
+       and a collection during it would take the source list -- and with it the
+       records the new spine points at -- leaving free cells threaded through
+       an otherwise well-formed result */
+    s7_pointer reversed = s7_reverse(sc, result.list);
+    list_builder_close(sc, &result);
+    return reversed;
 }
 
 static int compare_edits(const void *left, const void *right)
@@ -1800,13 +1845,14 @@ static s7_pointer core_apply_changeset(s7_scheme *sc, s7_pointer args)
                    entries[i].edit_count);
     }
     active_buffer = previous;
-    s7_pointer result = s7_nil(sc);
+    ListBuilder result;
+    list_builder_open(sc, &result);
     for (size_t i = count; i-- > 0;)
-        result = s7_cons(sc,
-                         s7_list(sc, 2, s7_make_string(sc, entries[i].buffer->name),
-                                 s7_make_integer(sc, entries[i].buffer->version)), result);
+        list_builder_push(sc, &result,
+                          s7_list(sc, 2, s7_make_string(sc, entries[i].buffer->name),
+                                  s7_make_integer(sc, entries[i].buffer->version)));
     free_changeset_entries(entries, count);
-    return result;
+    return list_builder_close(sc, &result);
 }
 
 static bool delta_conflicts(const Delta *delta, size_t start, size_t end)
@@ -1942,15 +1988,16 @@ static s7_pointer core_redo(s7_scheme *sc, s7_pointer args)
 static s7_pointer core_transactions(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
-    s7_pointer result = s7_nil(sc);
+    ListBuilder result;
+    list_builder_open(sc, &result);
     for (size_t i = log_count; i > 0; --i) {
         LogEntry *entry = &log_entries[i - 1];
-        result = s7_cons(sc,
-                         s7_list(sc, 3, s7_make_integer(sc, entry->version),
-                                 s7_make_string(sc, entry->author), s7_make_string(sc, entry->kind)),
-                         result);
+        list_builder_push(sc, &result,
+                          s7_list(sc, 3, s7_make_integer(sc, entry->version),
+                                  s7_make_string(sc, entry->author),
+                                  s7_make_string(sc, entry->kind)));
     }
-    return result;
+    return list_builder_close(sc, &result);
 }
 
 static s7_pointer core_changes_since(s7_scheme *sc, s7_pointer args)
@@ -1962,29 +2009,35 @@ static s7_pointer core_changes_since(s7_scheme *sc, s7_pointer args)
     s7_int version = s7_integer(version_value);
     if (version < 0 || version > buffer_version)
         return core_error(sc, "invalid-version", "version is outside this buffer's history");
-    s7_pointer result = s7_nil(sc);
+    ListBuilder result;
+    list_builder_open(sc, &result);
     for (size_t i = log_count; i > 0; --i) {
         LogEntry *entry = &log_entries[i - 1];
         if (entry->version <= version)
             continue;
-        s7_pointer changes = s7_nil(sc);
+        /* nested: the outer list has to stay protected while the inner one is
+           built, so each gets its own protected location */
+        ListBuilder changes;
+        list_builder_open(sc, &changes);
         for (size_t delta = entry->delta_count; delta > 0; --delta) {
             Delta *change = &entry->deltas[delta - 1];
-            changes = s7_cons(
-                sc,
+            list_builder_push(
+                sc, &changes,
                 s7_list(sc, 3, s7_make_integer(sc, (s7_int)change->start),
                         s7_make_integer(sc, (s7_int)change->old_end),
                         s7_make_string_with_length(sc, change->text,
-                                                   (s7_int)change->new_length)),
-                changes);
+                                                   (s7_int)change->new_length)));
         }
-        result = s7_cons(sc,
-                         s7_list(sc, 4, s7_make_integer(sc, entry->version),
-                                 s7_make_string(sc, entry->author),
-                                 s7_make_string(sc, entry->kind), changes),
-                         result);
+        /* released only after the entry holding it exists: C does not fix the
+           order in which these arguments are evaluated, and every one of them
+           allocates */
+        list_builder_push(sc, &result,
+                          s7_list(sc, 4, s7_make_integer(sc, entry->version),
+                                  s7_make_string(sc, entry->author),
+                                  s7_make_string(sc, entry->kind), changes.list));
+        list_builder_close(sc, &changes);
     }
-    return result;
+    return list_builder_close(sc, &result);
 }
 
 static bool read_u64(FILE *file, uint64_t *value)
@@ -2610,7 +2663,8 @@ static s7_pointer ts_query_active(s7_scheme *sc, const char *procedure,
         ts_query_cursor_set_byte_range(cursor, (uint32_t)start, (uint32_t)end);
     }
     active_buffer->syntax_query_executions[ts_grammar_index(s7_string(name))]++;
-    s7_pointer result = s7_nil(sc);
+    ListBuilder captures;
+    list_builder_open(sc, &captures);
     TSQueryMatch match;
     size_t captures_returned = 0;
     while (ts_query_cursor_next_match(cursor, &match)) {
@@ -2619,20 +2673,20 @@ static s7_pointer ts_query_active(s7_scheme *sc, const char *procedure,
             uint32_t capture_length = 0;
             const char *capture_name =
                 ts_query_capture_name_for_id(query, capture.index, &capture_length);
-            result = s7_cons(
-                sc,
+            list_builder_push(
+                sc, &captures,
                 s7_list(sc, 4,
                         s7_make_string_with_length(sc, capture_name, capture_length),
                         s7_make_string(sc, ts_node_type(capture.node)),
                         s7_make_integer(sc, ts_node_start_byte(capture.node)),
-                        s7_make_integer(sc, ts_node_end_byte(capture.node))),
-                result);
+                        s7_make_integer(sc, ts_node_end_byte(capture.node))));
             captures_returned++;
         }
     }
     active_buffer->syntax_query_captures[ts_grammar_index(s7_string(name))] +=
         captures_returned;
-    result = s7_reverse(sc, result);
+    s7_pointer result = s7_reverse(sc, captures.list);
+    list_builder_close(sc, &captures);
     ts_query_cursor_delete(cursor);
     return result;
 }
@@ -2732,11 +2786,13 @@ static s7_pointer core_ts_children(s7_scheme *sc, s7_pointer args)
     if (!tree)
         return s7_f(sc);
     TSNode node = ts_node_named_descendant_for_byte_range(ts_tree_root_node(tree), start, end);
-    s7_pointer result = s7_nil(sc);
+    ListBuilder result;
+    list_builder_open(sc, &result);
     uint32_t count = ts_node_named_child_count(node);
     for (uint32_t i = count; i > 0; --i)
-        result = s7_cons(sc, ts_node_record(sc, ts_node_named_child(node, i - 1)), result);
-    return result;
+        list_builder_push(sc, &result,
+                          ts_node_record(sc, ts_node_named_child(node, i - 1)));
+    return list_builder_close(sc, &result);
 }
 
 static s7_pointer core_ts_status(s7_scheme *sc, s7_pointer args)
@@ -2770,22 +2826,26 @@ static s7_pointer core_ts_changed_ranges(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "unknown-grammar", "tree-sitter grammar is not registered");
     if (!ts_tree_active(sc, s7_string(name)))
         return s7_f(sc);
-    s7_pointer ranges = s7_nil(sc);
+    ListBuilder ranges;
+    list_builder_open(sc, &ranges);
     for (uint32_t i = active_buffer->syntax_changed_range_counts[index]; i > 0; --i) {
         TSRange *range = &active_buffer->syntax_changed_ranges[index][i - 1];
-        ranges = s7_cons(sc,
+        list_builder_push(sc, &ranges,
           s7_list(sc, 6, s7_make_integer(sc, range->start_byte),
                   s7_make_integer(sc, range->end_byte),
                   s7_make_integer(sc, range->start_point.row),
                   s7_make_integer(sc, range->start_point.column),
                   s7_make_integer(sc, range->end_point.row),
-                  s7_make_integer(sc, range->end_point.column)),
-          ranges);
+                  s7_make_integer(sc, range->end_point.column)));
     }
-    return s7_list(sc, 3,
-                   s7_make_integer(sc, active_buffer->syntax_changed_from_versions[index]),
-                   s7_make_integer(sc, active_buffer->syntax_changed_to_versions[index]),
-                   ranges);
+    /* built while still protected, released only afterwards */
+    s7_pointer result =
+        s7_list(sc, 3,
+                s7_make_integer(sc, active_buffer->syntax_changed_from_versions[index]),
+                s7_make_integer(sc, active_buffer->syntax_changed_to_versions[index]),
+                ranges.list);
+    list_builder_close(sc, &ranges);
+    return result;
 }
 
 static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t length,

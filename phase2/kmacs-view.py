@@ -186,6 +186,95 @@ def clip_pad(text, width):
     return "".join(out)
 
 
+# How many rows to keep between the cursor and the edge of the viewport, so
+# that moving down a line shows what is coming rather than pinning the cursor
+# to the last row.
+SCROLL_MARGIN = 2
+
+
+def row_starts(text):
+    """Byte offset of each row's first byte, within the rendered slice."""
+    starts = [0]
+    for index, byte in enumerate(text.encode()):
+        if byte == 0x0A:
+            starts.append(index + 1)
+    return starts
+
+
+def cursor_offset(model):
+    """The byte the editor centred its slice on, local to that slice.
+
+    The editor slices around the FIRST range's start, so the viewer keeps that
+    same byte on screen; anything else and the two could disagree about what
+    the user is looking at.
+    """
+    selections = model.get("selections") or [[0, 0]]
+    return selections[0][0]
+
+
+def cursor_cell(text, offset):
+    """Row and column of a byte offset within a slice.
+
+    Columns are counted in characters rather than bytes, since that is what the
+    terminal moves the caret by.
+    """
+    encoded = text.encode()
+    offset = max(0, min(offset, len(encoded)))
+    row = encoded[:offset].count(b"\n")
+    line_start = encoded.rfind(b"\n", 0, offset) + 1
+    return row, len(encoded[line_start:offset].decode(errors="replace"))
+
+
+class Viewports:
+    """Remembered scroll position per window.
+
+    Recentring on every keystroke would make the screen lurch whenever the
+    cursor moves, so a viewport holds still until the cursor comes within
+    SCROLL_MARGIN of an edge. The remembered position is the ABSOLUTE byte
+    offset of the top line rather than a row index, because the slice the
+    editor sends is cursor-centred and therefore slides underneath us — a row
+    index would mean something different on the next frame.
+    """
+
+    def __init__(self):
+        self.tops = {}
+        # where the caret belongs on screen, filled in while rows are built
+        self.cursor = None
+
+    def clip(self, key, rows, text, text_start, cursor, height):
+        """Return the rows to paint, and the index of the first one."""
+        if height >= len(rows):
+            self.tops[key] = text_start
+            return rows, 0
+        starts = row_starts(text)
+        here = max(0, min(len(rows) - 1, text.encode()[:cursor].count(b"\n")))
+        remembered = self.tops.get(key)
+        top = 0
+        if remembered is not None and starts[0] + text_start <= remembered:
+            # last row starting at or before the remembered byte
+            for index, start in enumerate(starts):
+                if start + text_start > remembered:
+                    break
+                top = index
+        else:
+            top = here - height // 2          # first sight of this window
+        # A cursor that has landed more than a screenful away did not walk
+        # there, it jumped -- to a search hit, a definition, a mark -- so
+        # recentre rather than scrolling it just far enough to be visible at
+        # the very bottom, where there is no context after it.
+        if not (top - height <= here < top + 2 * height):
+            top = here - height // 2
+        margin = min(SCROLL_MARGIN, max(0, (height - 1) // 2))
+        top = min(top, here - margin)
+        top = max(top, here - height + 1 + margin)
+        top = max(0, min(top, len(rows) - height))
+        self.tops[key] = starts[top] + text_start
+        return rows[top:top + height], top
+
+
+VIEWPORTS = Viewports()
+
+
 def window_cells(window, columns, rows):
     """Map a window's fractional rectangle onto character cells."""
     x = int(round(window.get("x", 0) * columns))
@@ -197,13 +286,14 @@ def window_cells(window, columns, rows):
     return x, y, width, height
 
 
-def split_rows(model, windows, size=None):
+def split_rows(model, windows, size=None, viewports=None):
     """Composite the windows into a grid.
 
     Each window paints through the same styling path as a single view, so
     selections and syntax behave identically inside a split. Only the client's
     own status line is global; window headers carry the per-window state.
     """
+    viewports = VIEWPORTS if viewports is None else viewports
     columns, lines = size or terminal_size()
     body_rows = max(2, lines - 1)          # last line is the client status
     grid = [[] for _ in range(body_rows)]
@@ -211,13 +301,26 @@ def split_rows(model, windows, size=None):
         x, y, width, height = window_cells(window, columns, body_rows)
         active = index == windows["active"]
         marker = " [+]" if window.get("modified") else ""
-        header = f"{window['buffer']}{marker} v{window['version']}"
+        # the basename, because a window header is narrow: two windows on files
+        # in the same directory would otherwise show identical clipped paths
+        header = (f"{os.path.basename(window['buffer'])}{marker}"
+                  f" v{window['version']}")
         style = "\x1b[7m" if active else "\x1b[2m"
         painted = [style + clip_pad(header, width) + "\x1b[0m"]
-        painted += styled_rows({"text": window["text"],
-                                "selections": window.get("selections", []),
-                                "highlights": window.get("highlights", []),
-                                "proposals": [], "inlayHints": []})
+        body = styled_rows({"text": window["text"],
+                            "selections": window.get("selections", []),
+                            "highlights": window.get("highlights", []),
+                            "proposals": [], "inlayHints": []})
+        # each window scrolls on its own, so two views of one file can sit at
+        # different places in it
+        body, top = viewports.clip((index, window["buffer"]), body,
+                                   window["text"], window.get("textStart", 0),
+                                   cursor_offset(window), max(1, height - 1))
+        painted += body
+        if active:
+            row, column = cursor_cell(window["text"], cursor_offset(window))
+            viewports.cursor = (y + 1 + max(0, min(row - top, len(body) - 1)),
+                                x + min(column, width - 1))
         for offset in range(height):
             row = y + offset
             if row >= body_rows:
@@ -239,59 +342,92 @@ def split_rows(model, windows, size=None):
     return rows
 
 
-def screen_rows(model, windows=None, size=None):
+def screen_rows(model, windows=None, size=None, viewports=None):
     if windows and len(windows.get("windows", [])) > 1:
-        return split_rows(model, windows, size)
+        return split_rows(model, windows, size, viewports)
+    viewports = VIEWPORTS if viewports is None else viewports
     marker = " [+]" if model.get("modified") else ""
     diagnostics = model.get("diagnostics", [])
     status = (f"[{model['mode']}] {model['buffer']}{marker} v{model['version']} "
               f"{model['client']} ({model['profile']})")
     if diagnostics:
         status += f"  ⚠ {len(diagnostics)}"
-    rows = styled_rows(model) + ["\x1b[7m" + status + "\x1b[0m"]
+    # Everything below the buffer is built first, because it is what the body
+    # has to fit around: a file longer than the terminal must not push the
+    # status line, the diagnostics or an open prompt off the bottom.
+    trailer = []
     # each diagnostic gets its own line below the status, colored by severity
     severity_color = {1: "\x1b[31m", 2: "\x1b[33m"}
     for diagnostic in diagnostics:
         color = severity_color.get(diagnostic["severity"], "\x1b[36m")
-        rows.append(f"{color}{diagnostic['line'] + 1}:{diagnostic['character'] + 1} "
-                    f"{diagnostic['message']}\x1b[0m")
+        trailer.append(f"{color}{diagnostic['line'] + 1}:{diagnostic['character'] + 1} "
+                       f"{diagnostic['message']}\x1b[0m")
     completion = model.get("completion")
     if completion:
         for index, label in enumerate(completion["items"]):
             marker = "> " if index == completion["index"] else "  "
             style = "\x1b[7m" if index == completion["index"] else "\x1b[2m"
-            rows.append(f"{style}{marker}{label}\x1b[0m")
+            trailer.append(f"{style}{marker}{label}\x1b[0m")
     # the picker is a menu with an optional fuzzy query line; without painting
     # it the terminal user cannot see what a picker is offering at all
     picker = model.get("picker")
     if picker:
         query = picker.get("query", "")
-        rows.append(f"\x1b[1m>\x1b[0m {query}\x1b[7m \x1b[0m"
+        trailer.append(f"\x1b[1m>\x1b[0m {query}\x1b[7m \x1b[0m"
                     f"  \x1b[2m({len(picker['items'])})\x1b[0m")
         for index, label in enumerate(picker["items"][:PICKER_ROWS]):
             marker = "> " if index == picker["index"] else "  "
             style = "\x1b[7m" if index == picker["index"] else ""
-            rows.append(f"{style}{marker}{label}\x1b[0m")
+            trailer.append(f"{style}{marker}{label}\x1b[0m")
     # the prompt is an input line with a visible caret, painted last so it sits
     # closest to where the user is typing
     prompt = model.get("prompt")
     if prompt:
-        rows.append(f"\x1b[1m{prompt['label']}:\x1b[0m {prompt['text']}\x1b[7m \x1b[0m")
-    return rows
+        trailer.append(f"\x1b[1m{prompt['label']}:\x1b[0m {prompt['text']}\x1b[7m \x1b[0m")
+    _columns, lines = size or terminal_size()
+    budget = max(1, lines - 1 - len(trailer))
+    body, top = viewports.clip((0, model["buffer"]), styled_rows(model),
+                               model["text"], model.get("textStart", 0),
+                               cursor_offset(model), budget)
+    row, column = cursor_cell(model["text"], cursor_offset(model))
+    viewports.cursor = (max(0, min(row - top, len(body) - 1)), column)
+    return body + ["\x1b[7m" + status + "\x1b[0m"] + trailer
 
 
-def paint(model, previous=None):
-    rows = screen_rows(model, model.get("_windows"))
-    old_rows = (screen_rows(previous, previous.get("_windows"))
-                if previous is not None else [])
-    output = ["\x1b[2J"] if previous is None else []
+def paint_rows(rows, old_rows=None, cursor=None):
+    """Write only the rows that changed, then put the caret on the selection.
+
+    The caret move goes last so it survives the repaint; without it the
+    terminal leaves the caret wherever the final row ended, which in raw mode
+    is simply the wrong place to be looking.
+    """
+    output = ["\x1b[2J"] if old_rows is None else []
+    old_rows = old_rows or []
     for index in range(max(len(rows), len(old_rows))):
         row = rows[index] if index < len(rows) else ""
         old_row = old_rows[index] if index < len(old_rows) else None
         if row != old_row:
             output.append(f"\x1b[{index + 1};1H\x1b[2K{row}")
+    if cursor is not None:
+        output.append(f"\x1b[{cursor[0] + 1};{cursor[1] + 1}H")
     sys.stdout.write("".join(output))
     sys.stdout.flush()
+
+
+def paint(model, previous=None):
+    """Paint a frame, diffing against `previous`.
+
+    A viewport remembers where it scrolled to, so recomputing the previous
+    frame here would read state that has since moved on; `interactive` keeps
+    the rows it actually painted instead. This form stays for callers that
+    have only the two models. The old frame is rebuilt FIRST, while the
+    remembered scroll position still belongs to it, and the new frame second so
+    that the state left behind is the one now on screen.
+    """
+    old_rows = (screen_rows(previous, previous.get("_windows"))
+                if previous is not None else None)
+    rows = screen_rows(model, model.get("_windows"))
+    paint_rows(rows, old_rows, VIEWPORTS.cursor)
 
 
 def interactive(session):
@@ -302,15 +438,17 @@ def interactive(session):
         tty.setraw(descriptor)
         session.watch_versions()
         model = state(session)
-        paint(model)
+        rows = screen_rows(model, model.get("_windows"))
+        paint_rows(rows, None, VIEWPORTS.cursor)
         while True:
             readable, _, _ = select.select([descriptor, session.socket], [], [])
             if session.socket in readable:
                 response, _version = session.read_frame()
                 if response == "EVENT":
-                    next_model = state(session)
-                    paint(next_model, model)
-                    model = next_model
+                    model = state(session)
+                    rows, previous_rows = (
+                        screen_rows(model, model.get("_windows")), rows)
+                    paint_rows(rows, previous_rows, VIEWPORTS.cursor)
                 continue
             data = os.read(descriptor, 8)
             if not data:
@@ -322,9 +460,9 @@ def interactive(session):
                     return
                 send_key(session, key)
             decoder = ""
-            next_model = state(session)
-            paint(next_model, model)
-            model = next_model
+            model = state(session)
+            rows, previous_rows = screen_rows(model, model.get("_windows")), rows
+            paint_rows(rows, previous_rows, VIEWPORTS.cursor)
     finally:
         termios.tcsetattr(descriptor, termios.TCSADRAIN, previous)
         sys.stdout.write("\x1b[0m\n")

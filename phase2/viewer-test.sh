@@ -145,6 +145,11 @@ output = io.StringIO()
 with contextlib.redirect_stdout(output):
     viewer.paint(changed, base)
 damage = output.getvalue()
+# A frame ends by putting the caret on the selection, which here is offset 0.
+# That trailing move is not part of the repaint, so it is split off before the
+# damage assertions below.
+assert damage.endswith("\x1b[1;1H"), damage
+damage = damage[:-len("\x1b[1;1H")]
 assert "\x1b[2J" not in damage
 assert "\x1b[2;1H" in damage and "TWO" in damage
 assert "\x1b[1;1H" not in damage and "\x1b[3;1H" not in damage
@@ -243,6 +248,94 @@ for row in rows:
 
 # a client with one window must render exactly as before splits existed
 assert viewer.screen_rows(base) == viewer.screen_rows(base, None)
+
+# The viewport. A buffer longer than the terminal has to be clipped to what
+# fits, with the cursor kept on screen; without this the viewer paints every
+# line of the file and the terminal simply scrolls the cursor away.
+long_text = "\n".join(f"line {number}" for number in range(1, 501))
+long_lines = long_text.split("\n")
+
+
+def line_offset(number):
+    return sum(len(line) + 1 for line in long_lines[:number - 1])
+
+
+def at_line(number):
+    return dict(base, text=long_text, buffer="big.txt", textStart=0,
+                selections=[[line_offset(number), line_offset(number)]])
+
+
+def visible(rows):
+    return [viewer.ANSI.sub("", row) for row in rows[:-1]]
+
+
+viewports = viewer.Viewports()
+SCREEN = (40, 10)               # 9 body rows above the status line
+
+
+def show(number):
+    return visible(viewer.screen_rows(at_line(number), None, SCREEN, viewports))
+
+
+rows = show(1)
+assert len(rows) == 9, rows
+assert rows[0] == "line 1" and rows[-1] == "line 9", rows
+
+# a long jump recentres, rather than leaving the cursor on the bottom row with
+# no context after it
+rows = show(300)
+assert rows[0] == "line 296" and rows[-1] == "line 304", rows
+
+# ...and then the view HOLDS STILL while the cursor moves inside it, because
+# recentring on every keystroke would make the screen lurch
+assert show(301) == rows, show(301)
+assert show(302) == rows, show(302)
+
+# it scrolls only once the cursor comes within the margin of an edge
+assert show(306)[0] == "line 300", show(306)
+assert show(295)[0] == "line 293", show(295)
+
+# the cursor is on screen at every one of those positions
+for number in (1, 150, 300, 301, 306, 295, 500, 1):
+    assert f"line {number}" in show(number), (number, show(number))
+
+# clamped at both ends: no scrolling past the start or the end of the buffer
+assert show(1)[0] == "line 1", show(1)
+assert show(500)[-1] == "line 500", show(500)
+
+# the caret lands on the selection, in the window's own coordinates
+viewer.screen_rows(at_line(300), None, SCREEN, viewports)
+assert viewports.cursor == (4, 0), viewports.cursor
+
+# a short buffer is not padded out, so the status line stays under the text
+assert len(viewer.screen_rows(base, None, SCREEN, viewer.Viewports())) == 4
+
+# the trailer -- diagnostics, completions, a picker, an open prompt -- must not
+# be pushed off the bottom by a long buffer
+noisy = dict(at_line(300), prompt={"label": "eval", "text": "(+ 1 2)"},
+             diagnostics=[{"line": 3, "character": 1, "message": "bad",
+                           "severity": 1}])
+rows = viewer.screen_rows(noisy, None, SCREEN, viewer.Viewports())
+# 7 body + status + diagnostic + prompt: exactly the 10 rows the screen has
+assert len(rows) == 10, rows
+assert "bad" in rows[-2] and "eval" in rows[-1], rows[-2:]
+assert "line 300" in "\n".join(visible(rows)), rows
+
+# in a split each window scrolls on its own, so two views of one file can sit
+# at different places in it
+pair = {"active": 0, "windows": [
+    {"buffer": "big.txt", "version": 1, "modified": False, "textStart": 0,
+     "text": long_text, "highlights": [], "x": 0, "y": 0,
+     "width": 1, "height": 0.5,
+     "selections": [[line_offset(10), line_offset(10)]]},
+    {"buffer": "big.txt", "version": 1, "modified": False, "textStart": 0,
+     "text": long_text, "highlights": [], "x": 0, "y": 0.5,
+     "width": 1, "height": 0.5,
+     "selections": [[line_offset(400), line_offset(400)]]}]}
+rows = visible(viewer.screen_rows(base, pair, (40, 13), viewer.Viewports()))
+assert "line 10" in "\n".join(rows[:6]), rows[:6]
+assert "line 400" in "\n".join(rows[6:]), rows[6:]
+assert "line 400" not in "\n".join(rows[:6]), rows[:6]
 PY
 
 # A keyboard-only editing session through the real viewer, end to end: the

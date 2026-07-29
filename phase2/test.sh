@@ -1063,6 +1063,25 @@ assert_eq "a nested split subdivides its own window" \
     "$(run abc '(begin (split-window-beside) (split-window)
                         (layout-rectangles (window-layout) 0 0 1 1))')"
 
+# A primitive whose result grows with the buffer must keep its accumulator
+# somewhere the collector can see. A list held only in a C local is invisible
+# to the s7 garbage collector, and s7 keeps only recently allocated cells alive
+# on its temporaries, so a long enough accumulation gets its own contents freed
+# underneath it -- surfacing as <free cell!> entries threaded through a
+# well-formed list, and then as a wrong-type error somewhere far away. This
+# needs a buffer big enough to force a collection mid-build; on a small one the
+# unprotected version passes.
+gc_buffer=$(awk 'BEGIN { for (i = 1; i <= 4000; i++) printf "line %d\n", i }')
+assert_eq "codepoint records survive collection while the list is built" '0' \
+    "$(run "$gc_buffer" '(let outer ((n 0) (bad 0))
+        (if (= n 60)
+            bad
+            (outer (+ n 1)
+                   (+ bad (let loop ((rest (core-buffer-codepoints)) (found 0))
+                            (cond ((null? rest) found)
+                                  ((pair? (car rest)) (loop (cdr rest) found))
+                                  (else (loop (cdr rest) (+ found 1)))))))))')"
+
 # JSON has no rationals, so fractions must reach the viewer as decimals
 assert_eq "rendered geometry is JSON-safe" '#t' \
     "$(run abc '(begin (split-window-beside)
