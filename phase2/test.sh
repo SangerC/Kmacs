@@ -3663,4 +3663,64 @@ test ! -e "$session_socket"
 cleanup_session_test
 trap - EXIT HUP INT TERM
 
+
+# The shipped configuration in config/ is a real one, loaded the way a user's
+# would be, and these are its plugins. They exist partly to be useful and
+# partly to keep the plugin mechanism honest: if plugin loading, ordering, or
+# any editor procedure they build on regresses, this fails.
+plugin_config=$PWD/config/init.scm
+
+assert_eq "the shipped plugins all load" '#t' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm x \
+        '(and (member "duplicate-line" (command-names))
+              (member "to-snake-case" (command-names))
+              (member "sort-lines" (command-names)) #t)')"
+
+assert_eq "duplicate-line copies the line below itself" '(8 ((4 4)))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm 'aa
+bb' '(begin (set-selections (list (list 1 1))) (duplicate-line)
+             (list (core-buffer-length) (selections)))')"
+
+assert_eq "join-lines collapses the newline and indentation to a space" '"aa bb"' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm 'aa
+    bb' '(begin (set-selections (list (list 0 0))) (join-lines) (core-buffer-text))')"
+
+assert_eq "moving a line carries the cursor and stops at the ends" '(#f #f)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm 'aa
+bb' '(begin (set-selections (list (list 0 0)))
+             (let ((up (move-line-up)))
+               (set-selections (list (list 4 4)))
+               (list up (move-line-down))))')"
+
+# The acronym rule is the whole difficulty: comparing against the accumulated
+# word sees only downcased text, so every capital looks like it follows a
+# lowercase and HTTPServer shatters into h_t_t_p_server.
+assert_eq "case conversion keeps acronyms together" \
+    '("some_variable_name http_server parse_json_reply" "someVariableName httpServer parseJsonReply")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm 'someVariableName HTTPServer parseJSONReply' \
+        '(begin
+           (set-selections (list (list 0 16) (list 17 27) (list 28 42)))
+           (convert-case (quote snake))
+           (let ((snake (core-buffer-text)))
+             (set-selections (list (list 0 18) (list 19 30) (list 31 47)))
+             (convert-case (quote camel))
+             (list snake (core-buffer-text))))')"
+
+assert_eq "bulk line operations act on whole lines" '("apple
+banana
+cherry" "x
+y
+z")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm 'cherry
+apple
+banana' '(begin (set-selections (list (list 2 15))) (sort-lines)
+                 (let ((sorted (core-buffer-text)))
+                   (core-buffer-create "dupes" "x
+y
+x
+z")
+                   (switch-buffer "dupes")
+                   (set-selections (list (list 0 7))) (deduplicate-lines)
+                   (list sorted (core-buffer-text))))')"
+
 printf 'phase2 scheme editor: ok\n'

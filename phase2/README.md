@@ -1070,6 +1070,46 @@ since deleted from your file stays until the session restarts, because nothing
 records that the config was what created it. Emacs behaves the same way, and
 pretending otherwise would be worse than saying so.
 
+### The shipped configuration
+
+`config/` is a working configuration, loaded the way a user's would be:
+`config/init.scm` plus `config/plugins/*.scm`. Point `KMACS_INIT` at it, or
+copy it to `~/.config/kmacs/`.
+
+| plugin | what it adds |
+|---|---|
+| `10-lines.scm` | `duplicate-line`, `join-lines`, `move-line-up`/`down` |
+| `20-case.scm` | `snake_case` / `kebab-case` / `camelCase` / `PascalCase` conversion |
+| `30-on-save.scm` | trim trailing whitespace on save; optional LSP format |
+| `40-lines-bulk.scm` | `sort-lines`, `reverse-lines`, `deduplicate-lines` |
+
+They are all compositions over existing pieces rather than new operations, so
+they inherit multicursor behaviour and undo grouping without asking for it, and
+they are covered by the suite — if plugin loading, ordering, or anything they
+build on regresses, the tests fail rather than the config silently going quiet.
+
+Three things they taught, which is the point of shipping real ones:
+
+**A save hook that fires after the save is useless.** `buffer-saved` runs once
+the file is on disk, so format-on-save — the reason anyone wants a save hook —
+could not use it. `buffer-saving` was added alongside it, firing *before* the
+write, so what a handler changes is what lands.
+
+**Case conversion has to compare source characters.** Splitting on capitals by
+looking at the word accumulated so far sees only downcased text, so every
+capital appears to follow a lowercase and `HTTPServer` shatters into
+`h_t_t_p_server`. The rule is: a capital starts a word when the character
+before it is not a capital, *or* when it is but the character after is
+lowercase — which is what keeps `parseJSONReply` together as
+`parse_json_reply`.
+
+**Exemptions keyed on filetype silently never fire.** Filetypes exist only
+where a tree-sitter grammar is registered, so a `.md` file reports `""`. The
+first version of the trim-on-save exemption was keyed on filetype and therefore
+ate Markdown hard breaks — two trailing spaces, which are significant — while
+appearing to have an exemption for exactly that. It matches on the file
+extension instead.
+
 ### Hooks are declared
 
 Attaching to a hook that does not exist used to be **accepted and then never

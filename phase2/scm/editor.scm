@@ -141,6 +141,8 @@
 (define-hook "option-set" "An option changed. Receives the key, old value, new value.")
 (define-hook "request-complete" "A client request finished.")
 (define-hook "buffer-opened" "A file was read into a buffer. Receives the buffer name and path.")
+(define-hook "buffer-saving"
+  "A buffer is about to be written. Receives the buffer name and path; a handler may still change the text.")
 (define-hook "buffer-saved" "A buffer was written to disk. Receives the buffer name and path.")
 (define-hook "buffer-changed" "A buffer's text changed. Receives the buffer name and new version.")
 (define-hook "before-quit"

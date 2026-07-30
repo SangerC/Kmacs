@@ -78,7 +78,11 @@
       (restore-selection-context)
       fork)))
 
+;; buffer-saving runs BEFORE the write, so a handler can still change what
+;; gets written -- formatting and whitespace trimming are the reason a save
+;; hook exists, and a hook that only fires afterwards cannot do either.
 (define (save-buffer)
+  (run-hook "buffer-saving" (core-buffer-name) (core-buffer-path))
   (let ((result (core-buffer-save)))
     (run-hook "buffer-saved" (core-buffer-name) (core-buffer-path))
     result))
