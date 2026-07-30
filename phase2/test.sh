@@ -3723,4 +3723,49 @@ z")
                    (set-selections (list (list 0 7))) (deduplicate-lines)
                    (list sorted (core-buffer-text))))')"
 
+
+# dired is the ibuffer / git-status pattern pointed at a directory: render a
+# listing into an ordinary buffer, give the client its own mode, and map the
+# cursor line back to the entry it names. Nothing here is a new mechanism.
+dired_tmp=$(mktemp -d)
+mkdir -p "$dired_tmp/sub"
+printf 'deep\n' > "$dired_tmp/sub/deep.txt"
+printf 'y\n' > "$dired_tmp/a.txt"
+
+assert_eq "dired lists directories first, with .. leading" '(".." "sub" "a.txt")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin (dired-open-directory \"$dired_tmp\")
+                (map car (get-entry \"batch\" *dired-entries*)))")"
+
+assert_eq "the cursor starts on the first entry and j walks down" '(".." "sub" "a.txt")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin (dired-open-directory \"$dired_tmp\")
+                (let ((first (car (dired-selected))))
+                  (handle-key \"j\")
+                  (let ((second (car (dired-selected))))
+                    (handle-key \"j\")
+                    (list first second (car (dired-selected))))))")"
+
+# entering a directory re-renders in place; opening a file leaves dired, since
+# the client is now looking at something else
+assert_eq "enter descends into a directory" '(".." "deep.txt")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin (dired-open-directory \"$dired_tmp\")
+                (handle-key \"j\") (handle-key \"\r\")
+                (map car (get-entry \"batch\" *dired-entries*)))")"
+
+assert_eq "enter opens a file and leaves dired mode" '("normal" "deep
+")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin (dired-open-directory \"$dired_tmp/sub\")
+                (handle-key \"j\") (handle-key \"\r\")
+                (list (mode) (core-buffer-text)))")"
+
+assert_eq "minus goes to the parent" '#t' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin (dired-open-directory \"$dired_tmp/sub\")
+                (handle-key \"-\")
+                (string=? (dired-directory) \"$dired_tmp\"))")"
+rm -rf "$dired_tmp"
+
 printf 'phase2 scheme editor: ok\n'

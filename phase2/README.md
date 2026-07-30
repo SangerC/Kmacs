@@ -1082,6 +1082,7 @@ copy it to `~/.config/kmacs/`.
 | `20-case.scm` | `snake_case` / `kebab-case` / `camelCase` / `PascalCase` conversion |
 | `30-on-save.scm` | trim trailing whitespace on save; optional LSP format |
 | `40-lines-bulk.scm` | `sort-lines`, `reverse-lines`, `deduplicate-lines` |
+| `50-dired.scm` | a directory editor: navigate, descend, open — `space e` |
 
 They are all compositions over existing pieces rather than new operations, so
 they inherit multicursor behaviour and undo grouping without asking for it, and
