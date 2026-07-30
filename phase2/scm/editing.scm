@@ -37,11 +37,37 @@
   (restore-selection-context)
   name)
 
+;; Announcing a change is guarded on the VERSION rather than wired into each
+;; edit path. There are several ways a buffer's text can move -- transactions,
+;; undo, redo, a job appending, a proposal being accepted, a reload -- and a
+;; future one would silently miss a hook wired site by site, which is the same
+;; class of bug this hook exists to stop. Comparing versions makes calling it
+;; twice harmless, so it can be called eagerly where changes are known AND from
+;; the end of every request as a catch-all: nothing is missed, and nothing
+;; fires twice.
+(define *announced-versions* '())       ; buffer -> version already announced
+
+(define (note-buffer-change)
+  (let* ((name (core-buffer-name))
+         (version (core-buffer-version))
+         (seen (or (get-entry name *announced-versions*) 0)))
+    (unless (= seen version)
+      (set! *announced-versions* (put-entry name version *announced-versions*))
+      (run-hook "buffer-changed" name version))
+    version))
+
+(define (forget-announced-version name)
+  (set! *announced-versions* (put-entry name (core-buffer-version)
+                                        *announced-versions*)))
+
 (define (open-file path)
   (save-selection-context)
   (let ((name (core-buffer-open path)))
     (restore-selection-context)
     (infer-buffer-filetype)
+    (forget-announced-version name)     ; arriving is not changing
+    ;; after the filetype is known, so a handler can act on the language
+    (run-hook "buffer-opened" name path)
     name))
 
 (define (fork-buffer name)
@@ -53,7 +79,9 @@
       fork)))
 
 (define (save-buffer)
-  (core-buffer-save))
+  (let ((result (core-buffer-save)))
+    (run-hook "buffer-saved" (core-buffer-name) (core-buffer-path))
+    result))
 
 (define (reload-buffer)
   (core-buffer-reload))
@@ -158,6 +186,7 @@
     (core-apply-transaction author (core-buffer-version)
                             (selection-edits ranges values))
     (set! *selections* next)
+    (note-buffer-change)
     *selections*))
 
 (define (replace-selections replacements . rest)
@@ -193,5 +222,12 @@
     (apply-to-selections (if (= (length values) 1) (car values) values)
                          "interactive" #f)))
 
-(define (undo . rest) (core-undo (if (null? rest) "interactive" (car rest))))
-(define (redo . rest) (core-redo (if (null? rest) "interactive" (car rest))))
+(define (undo . rest)
+  (let ((version (core-undo (if (null? rest) "interactive" (car rest)))))
+    (note-buffer-change)
+    version))
+
+(define (redo . rest)
+  (let ((version (core-redo (if (null? rest) "interactive" (car rest)))))
+    (note-buffer-change)
+    version))

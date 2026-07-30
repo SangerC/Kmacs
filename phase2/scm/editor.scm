@@ -98,13 +98,53 @@
     (unless entry (error 'unknown-command (string-append "unknown command: " key)))
     (apply (car entry) arguments)))
 
+;; Hooks are DECLARED, so attaching to one that does not exist is an error
+;; rather than silence. An extension that registered a plausible-sounding hook
+;; used to be accepted and then simply never called, which is the worst way for
+;; an extension point to fail: nothing to debug, and no reason to suspect the
+;; editor rather than your own code.
+(define *hook-names* '())
+
+(define (define-hook name documentation)
+  (unless (and (string? name) (string? documentation))
+    (error 'wrong-type-arg "a hook needs a name and documentation"))
+  (let ((key (canonical-name name)))
+    (set! *hook-names* (put-entry key documentation *hook-names*))
+    key))
+
+(define (hook-names) (reverse (map car *hook-names*)))
+
+(define (hook-documentation name)
+  (let ((entry (get-entry (canonical-name name) *hook-names*)))
+    (unless entry (error 'unknown-hook "no such hook"))
+    entry))
+
 (define (add-hook event procedure)
   (unless (procedure? procedure)
     (error 'wrong-type-arg "hook must be a procedure"))
   (let* ((key (canonical-name event))
          (current (or (get-entry key *hooks*) '())))
+    (unless (get-entry key *hook-names*)
+      (error 'unknown-hook
+             (string-append "no such hook: " key
+                            " -- known hooks are " (join (hook-names) " "))))
     (set! *hooks* (put-entry key (append current (list procedure)) *hooks*))
     key))
+
+;; The hooks the image itself runs. Buffer lifecycle is what an extension most
+;; often wants and had nowhere to attach to: formatting on save, per-project
+;; setup on open, and reacting to edits were all unreachable.
+(define-hook "client-connected" "A client has connected. Receives the client name.")
+(define-hook "client-disconnected" "A client has gone. Receives the client name.")
+(define-hook "job-output" "A subprocess produced output. Receives the job id and the line.")
+(define-hook "mode-set" "A client changed mode. Receives the client, old mode, new mode.")
+(define-hook "option-set" "An option changed. Receives the key, old value, new value.")
+(define-hook "request-complete" "A client request finished.")
+(define-hook "buffer-opened" "A file was read into a buffer. Receives the buffer name and path.")
+(define-hook "buffer-saved" "A buffer was written to disk. Receives the buffer name and path.")
+(define-hook "buffer-changed" "A buffer's text changed. Receives the buffer name and new version.")
+(define-hook "before-quit"
+  "The session is about to stop. Any handler returning #f cancels the quit.")
 
 (define (run-hook event . arguments)
   (let loop ((handlers (or (get-entry (canonical-name event) *hooks*) '()))

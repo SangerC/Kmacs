@@ -363,6 +363,9 @@
   '(name string "Provider name selectable through the clipboard option.")
   '(copy-command string "Shell command reading the clipboard text on stdin.")
   '(paste-command string "Shell command writing the clipboard text to stdout."))
+(define-signature "hook-names" "Return the hooks an extension may attach to." 'list-of-string #f 'read)
+(define-signature "hook-documentation" "Describe what a hook is called for." 'string #f 'read
+  '(name string "Hook name."))
 (define-signature "modified-buffers" "Return the file-backed buffers with unsaved edits." 'list-of-string #f 'read)
 (define-signature "write-all" "Save every modified file-backed buffer; returns how many." 'integer #f 'edit)
 (define-signature "handle-mouse" "Dispatch a pointer event resolved to a byte offset." 'any #f 'edit

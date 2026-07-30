@@ -78,6 +78,7 @@
     window-count active-window-index window-buffers render-windows
     recenter recenter-serial line-index-at
     clipboard-text clipboard-providers modified-buffers
+    hook-names hook-documentation
     key-bindings all-key-bindings describe-key
     regex-matches regex-captures
     proposal-names proposal proposal-overlays propose-edits reject-proposal reject-proposals
@@ -127,7 +128,7 @@
     recenter recenter-serial line-index-at
     clipboard-copy clipboard-paste clipboard-text clipboard-providers
     handle-mouse activate-window
-    modified-buffers write-all
+    modified-buffers write-all hook-names hook-documentation
     split-window split-window-beside close-window only-window next-window previous-window
     upcase-selections downcase-selections swap-case-selections
     surround-selections unsurround-selections trim-trailing-whitespace
@@ -171,9 +172,13 @@
                     (eval-string expression)
                     (eval-string expression (capability-environment profile)))))
           (save-selection-context)
+          ;; the catch-all: whatever route a request took to change the buffer,
+          ;; the change is announced before the request is called finished
+          (note-buffer-change)
           (run-hook "request-complete")
           (list #t result))))
     (lambda error
       (save-selection-context)
+      (note-buffer-change)
       (run-hook "request-complete")
       (list #f error))))

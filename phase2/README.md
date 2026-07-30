@@ -1021,6 +1021,43 @@ matches are (read authority, so a readonly agent may locate text) and
 asserts the composition with `delete`, both wraparound directions, selection
 scoping, multibyte bytes, the `n`/`N` recall, and that confinement split.
 
+### Hooks are declared
+
+Attaching to a hook that does not exist used to be **accepted and then never
+called**. An extension registering a plausible-sounding `buffer-saved` handler
+got no error and no behaviour — the worst way for an extension point to fail,
+because there is nothing to debug and no reason to suspect the editor rather
+than your own code. Hooks are now declared with `define-hook`, `add-hook`
+refuses an unknown name and lists the known ones, and `hook-names` /
+`hook-documentation` make the set discoverable the same way commands and
+signatures already are.
+
+The set was also nearly empty of the things extensions actually want. Alongside
+`client-connected`, `client-disconnected`, `job-output`, `mode-set`,
+`option-set` and `request-complete` there is now a buffer lifecycle:
+
+| hook | receives |
+|---|---|
+| `buffer-opened` | buffer name, path — fired *after* the filetype is inferred, so a handler can act on the language |
+| `buffer-saved` | buffer name, path — where format-on-save belongs |
+| `buffer-changed` | buffer name, new version |
+| `before-quit` | nothing; **any handler returning `#f` cancels the quit** |
+
+`before-quit` can veto because that is what makes it worth having: an extension
+holding unflushed state needs to say "not yet", not merely be told afterwards.
+`quit!` skips it deliberately — it is the escape hatch, and an escape hatch a
+plugin can veto is not one.
+
+`buffer-changed` is announced by comparing the buffer **version**, not by
+wiring a call into each edit path. Text can move through transactions, undo,
+redo, a job appending, a proposal being accepted, or a reload, and a future
+route would silently miss a hook wired site by site — the same class of bug the
+declaration requirement exists to stop. Guarding on the version makes calling
+it twice harmless, so it is called eagerly where changes are known *and* at the
+end of every request as a catch-all: nothing is missed, and nothing fires
+twice. Opening a buffer records its version rather than announcing it, since
+arriving is not changing.
+
 ### User configuration
 
 An editor whose extension language *is* the editor is only extensible in

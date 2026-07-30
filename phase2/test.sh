@@ -1510,6 +1510,59 @@ assert_eq "U redoes what u undid" '("abc" "bc")' \
                         (let ((undone (core-buffer-text))) (handle-key "U")
                           (list undone (core-buffer-text))))')"
 
+# Hooks are DECLARED, so attaching to one that does not exist is an error
+# rather than silence. An extension registering a plausible-sounding hook used
+# to be accepted and then never called -- the worst way for an extension point
+# to fail, since there is nothing to debug and no reason to suspect the editor.
+assert_eq "attaching to an unknown hook is refused" '(#t #t)' \
+    "$(run x '(list (catch #t (lambda () (add-hook "buffer-saved-typo" (lambda a #t)) #f)
+                              (lambda error (eq? (car error) (quote unknown-hook))))
+                    (catch #t (lambda () (add-hook "buffer-saved" (lambda a #t)) #t)
+                              (lambda error #f)))')"
+
+assert_eq "the hooks an extension may use are listable and documented" '(#t #t #t #t #t)' \
+    "$(run x '(list (and (member "buffer-opened" (hook-names)) #t)
+                    (and (member "buffer-saved" (hook-names)) #t)
+                    (and (member "buffer-changed" (hook-names)) #t)
+                    (and (member "before-quit" (hook-names)) #t)
+                    (string? (hook-documentation "buffer-saved")))')"
+
+# The buffer lifecycle, which is what an extension most often wants: formatting
+# on save, per-project setup on open, reacting to edits.
+hook_tmp=$(mktemp -d)
+printf 'one\n' > "$hook_tmp/a.txt"
+assert_eq "opening and saving a file fire their hooks" '(1 1)' \
+    "$(run '' "(begin
+        (define opened 0) (define saved 0)
+        (add-hook \"buffer-opened\" (lambda (name path) (set! opened (+ opened 1))))
+        (add-hook \"buffer-saved\" (lambda (name path) (set! saved (+ saved 1))))
+        (open-file \"$hook_tmp/a.txt\")
+        (set-selections (list (list 0 0))) (insert-text \"X\") (save-buffer)
+        (list opened saved))")"
+rm -rf "$hook_tmp"
+
+# Announcing is guarded on the VERSION rather than wired into each edit path,
+# so calling it twice is harmless and a route that forgets to call it is still
+# caught. Opening a buffer is not a change; two edits and an undo are three.
+assert_eq "buffer-changed follows the version, and opening is not a change" '(0 3)' \
+    "$(run '' '(begin
+        (define changes 0)
+        (add-hook "buffer-changed" (lambda (name version) (set! changes (+ changes 1))))
+        (let ((after-start changes))
+          (set-selections (list (list 0 0)))
+          (insert-text "X") (insert-text "Y") (undo)
+          (list after-start changes)))')"
+
+# A handler returning #f cancels the quit: an extension holding unflushed state
+# needs to say "not yet", not merely be told afterwards.
+assert_eq "a before-quit handler can cancel the quit" '(#f #t)' \
+    "$(run x '(begin
+        (define allow #f)
+        (add-hook "before-quit" (lambda () allow))
+        (let ((refused (execute-command "quit")))
+          (set! allow #t)
+          (list refused (execute-command "quit"))))')"
+
 # Matching brackets (scm/brackets.scm). Depth counting over BYTES, which is
 # language-agnostic; bracket characters are ASCII so a byte scan cannot mistake
 # part of a multibyte character for one.

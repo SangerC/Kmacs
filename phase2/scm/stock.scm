@@ -286,14 +286,23 @@
     (switch-buffer origin)
     (length names)))
 
+;; A handler returning #f cancels the quit, which is what makes the hook worth
+;; having: an extension holding unflushed state needs a way to say "not yet",
+;; not merely to be told afterwards. `quit!` skips this deliberately -- it is
+;; the escape hatch, and an escape hatch a plugin can veto is not one.
+(define (quit-vetoed?)
+  (member #f (run-hook "before-quit")))
+
 (define (quit-safely)
   (let ((pending (modified-buffers)))
-    (if (null? pending)
-        (core-stop)
-        (begin
-          (message (string-append "unsaved: " (join pending " ")
-                                  " -- write, or quit! to discard"))
-          #f))))
+    (cond ((not (null? pending))
+           (message (string-append "unsaved: " (join pending " ")
+                                   " -- write, or quit! to discard"))
+           #f)
+          ((quit-vetoed?)
+           (message "quit cancelled by a before-quit hook")
+           #f)
+          (else (core-stop)))))
 
 (define-command "quit" (lambda () (quit-safely))
   "Stop the session, refusing while any file-backed buffer is unsaved.")
@@ -301,5 +310,10 @@
   "Stop the session, discarding unsaved changes.")
 (define-command "write-all" (lambda () (write-all))
   "Save every modified file-backed buffer.")
-(define-command "write-quit" (lambda () (write-all) (core-stop))
+(define-command "write-quit"
+  (lambda ()
+    (write-all)
+    (if (quit-vetoed?)
+        (begin (message "quit cancelled by a before-quit hook") #f)
+        (core-stop)))
   "Save every modified file-backed buffer, then stop.")
