@@ -1083,6 +1083,7 @@ copy it to `~/.config/kmacs/`.
 | `30-on-save.scm` | trim trailing whitespace on save; optional LSP format |
 | `40-lines-bulk.scm` | `sort-lines`, `reverse-lines`, `deduplicate-lines` |
 | `50-dired.scm` | a directory editor: navigate, descend, open — `space e` |
+| `60-magit.scm` | diff viewing, **hunk-level** staging, commit, log — `space g` |
 
 They are all compositions over existing pieces rather than new operations, so
 they inherit multicursor behaviour and undo grouping without asking for it, and
@@ -1110,6 +1111,59 @@ first version of the trim-on-save exemption was keyed on filetype and therefore
 ate Markdown hard breaks — two trailing spaces, which are significant — while
 appearing to have an exemption for exactly that. It matches on the file
 extension instead.
+
+### magit, as string work
+
+`60-magit.scm` finishes the git surface `git.scm` started, and it is worth
+describing because of how little it needed. The stock module had status,
+staging by file, unstaging, refresh, and blame. What it lacked was everything
+you actually open a git UI for: seeing the diff, staging **part** of a change,
+writing a commit message, and reading the log.
+
+None of that needed a native primitive, a git library, or a plumbing command.
+`git diff` prints a unified diff; splitting that into per-file headers and hunks
+is a dozen lines of string work. Staging one hunk is that file's header lines
+plus that one hunk, fed to `git apply --cached` on stdin. Unstaging is the same
+patch applied `--reverse` against the index. Committing is `git commit -F -`
+with the message piped in. The pipe idiom is the clipboard's:
+`printf '%s' <quoted> | …` through `core-capture`, with the command string fixed
+in the plugin and only *data* quoted into it, so no path or message a repository
+contains can become shell.
+
+The editor's actual job is the one it already does everywhere else — map a
+**cursor line** back to the thing it names. Each hunk is recorded as
+`(first-line line-count patch)`: where it sits in the rendered buffer, and the
+self-contained patch that stages it. That is the whole mechanism.
+
+Three decisions in it are not obvious:
+
+**Everything between `diff --git` and the first `@@` is the header.** Taking the
+whole run rather than naming the lines means index lines, mode changes, rename
+markers, and header shapes this parser has never seen still apply cleanly.
+
+**A diff knows what may be done to it.** The view is tagged `unstaged`,
+`staged`, or `commit`; `s` and `u` are meaningful on the first two and refused
+on the third, because a hunk of a commit that already happened is history, not
+an index. A test asserts a `git show` diff parses to zero stageable hunks.
+
+**The commit message is an ordinary buffer, not a prompt.** That makes it
+multi-line, editable, undoable, and yankable-into like any other text — at the
+cost of the one thing a prompt gives free, a submit key. Hence a `git-leader`
+mode: `space g` from normal, `ctrl-g` from insert, then `RET` commits and `k`
+cancels. Cancelling **keeps the draft**; only a successful commit empties the
+buffer, because changing your mind about what to stage must not cost the
+writing.
+
+| where | keys |
+|---|---|
+| `space g` (or `ctrl-g` in insert) | `s` status, `d` unstaged diff, `D` staged diff, `l` log, `c` commit, `RET` finish commit, `k` cancel commit |
+| `git-status` | `s`/`u` stage/unstage file, `g` refresh, `d`/`D` diff, `c` commit, `l` log, `q` leave |
+| `git-diff` | `s`/`u` stage/unstage hunk, `n`/`p` hunk, `j`/`k` line, `g` refresh, `q` leave |
+| `git-log` | `j`/`k` line, `RET` show the commit, `q` leave |
+
+The invariant the suite holds is the one that separates this from `git add`: a
+file edited in two places ten lines apart produces two hunks, and staging the
+one under the cursor leaves the other in the working tree.
 
 ### Hooks are declared
 
@@ -1336,6 +1390,12 @@ status buffer, navigates two lines to the first entry, stages it through the
 `s` key, and verifies the porcelain code flips from ` M` to `M `. A second case
 proves a readonly profile reads the entries but is denied both `git-status` and
 `core-capture`.
+
+Diff viewing, hunk-level staging, commit, and log live in the shipped
+`60-magit.scm` plugin rather than here — they are string work over the same
+`core-capture` pipe and needed nothing from the image, which is the clearest
+evidence available that the extension surface is load-bearing. See
+[magit, as string work](#magit-as-string-work).
 
 `git-worktrees.scm` extends that surface without putting repository policy in
 the core. It parses `git worktree list --porcelain`, including detached and

@@ -3768,4 +3768,108 @@ assert_eq "minus goes to the parent" '#t' \
                 (string=? (dired-directory) \"$dired_tmp\"))")"
 rm -rf "$dired_tmp"
 
+# magit: the git surface's missing verbs. A unified diff is parsed into per-file
+# headers and hunks, the cursor line maps back to one hunk, and that hunk alone
+# is fed to `git apply --cached`. Staging ONE hunk of a two-hunk file is the
+# invariant worth holding: it is what separates this from `git add <file>`, and
+# nothing but the constructed patch makes it work.
+magit_repo=$(mktemp -d)
+(
+    cd "$magit_repo"
+    git init -q
+    git config user.email test@example.com
+    git config user.name test
+    printf 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n' > f.txt
+    git add f.txt
+    git commit -qm init
+    git branch -M main
+    printf 'ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nTEN\n' > f.txt
+)
+
+magit_run() {
+    (cd "$magit_repo" && KMACS_INIT=$plugin_config \
+        "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' "$1")
+}
+
+# two edits ten lines apart become two hunks; the recorded spans are where they
+# sit in the rendered buffer, which is the only thing the cursor can be read
+# against
+assert_eq "a diff parses into hunks with their rendered line spans" '(2 ((4 6) (10 6)))' \
+    "$(magit_run '(let ((count (magit-diff-unstaged)))
+                    (list count (map (lambda (hunk) (list (car hunk) (cadr hunk)))
+                                     (cdr (magit--state)))))')"
+
+# the whole point: the first hunk stays in the working tree
+assert_eq "staging the hunk under the cursor stages only that hunk" \
+    '(10 "@@ -7,4 +7,4 @@ six" 1)' \
+    "$(magit_run '(begin
+                    (magit-diff-unstaged)
+                    (let ((at (git--line-start-offset 12)))
+                      (set-selections (list (list at at))))
+                    (let* ((hunk (magit--hunk-at-cursor))
+                           (staged (begin (handle-key "s")
+                                          (git--split-lines (git-run "diff --cached")))))
+                      (list (car hunk) (list-ref staged 4)
+                            (length (cdr (magit--state))))))')"
+
+assert_eq "unstaging reverses the same patch against the index" '("" "staged")' \
+    "$(magit_run '(begin
+                    (magit-diff-unstaged)
+                    (let ((at (git--line-start-offset 12)))
+                      (set-selections (list (list at at))))
+                    (handle-key "s")
+                    (magit-diff-staged)
+                    (let ((at (git--line-start-offset
+                                (+ 2 (car (car (cdr (magit--state))))))))
+                      (set-selections (list (list at at))))
+                    (handle-key "u")
+                    (list (git-run "diff --cached") (car (magit--state))))')"
+
+assert_eq "n and p walk hunk to hunk" '(4 10 #f 4)' \
+    "$(magit_run '(begin
+                    (magit-diff-unstaged)
+                    (list (magit--move-hunk 1) (magit--move-hunk 1)
+                          (magit--move-hunk 1) (magit--move-hunk -1)))')"
+
+# a blank message must not become a commit, and a successful commit must empty
+# the buffer -- otherwise the next commit silently reuses the last message
+assert_eq "the message buffer commits, refuses blank, and empties on success" \
+    '(#f #t "a real message" "" "git-status")' \
+    "$(magit_run '(begin
+                    (git-run "add -A")
+                    (git-status)
+                    (magit-commit-start)
+                    (let ((blank (magit-commit-finish)))
+                      (insert-text "a real message")
+                      (let ((done (magit-commit-finish)))
+                        (list blank done
+                              (git--chomp (git-run "log --format=%s -1"))
+                              (begin (switch-buffer "*git-commit*") (core-buffer-text))
+                              (begin (switch-buffer "*git-status*") (mode))))))')"
+
+# a cancelled message survives, because changing your mind about what to stage
+# must not cost the writing
+assert_eq "cancelling keeps the draft and returns to the status buffer" \
+    '("kept" ("*git-status*" "git-status"))' \
+    "$(magit_run '(begin
+                    (git-status)
+                    (magit-commit-start)
+                    (insert-text "kept")
+                    (magit-commit-abort)
+                    (magit-commit-start)
+                    (let ((draft (core-buffer-text)))
+                      (magit-commit-abort)
+                      (list draft (list (core-buffer-name) (mode)))))')"
+
+# history is not the index: a diff read out of `git show` has no hunks to stage
+assert_eq "a committed diff offers nothing to stage" '("commit" 0 #f)' \
+    "$(magit_run '(begin
+                    (magit-log)
+                    (let ((at (git--line-start-offset 2)))
+                      (set-selections (list (list at at))))
+                    (handle-key "\r")
+                    (list (car (magit--state)) (length (cdr (magit--state)))
+                          (magit--stage-hunk #f)))')"
+rm -rf "$magit_repo"
+
 printf 'phase2 scheme editor: ok\n'
