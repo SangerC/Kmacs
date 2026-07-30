@@ -62,4 +62,8 @@
 ;; The config module above only defines the loader; the user's init file is
 ;; READ last, after every stock module and signature, so it can redefine any of
 ;; them. Its errors are contained, so a broken init cannot unset readiness.
+;; The hook table is snapshotted first, so a later reload can discard whatever
+;; the user's files added rather than doubling it.
+(remember-stock-hooks)
 (load-user-config)
+(load-user-plugins)

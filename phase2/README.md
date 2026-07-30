@@ -1021,6 +1021,55 @@ matches are (read authority, so a readonly agent may locate text) and
 asserts the composition with `delete`, both wraparound directions, selection
 scoping, multibyte bytes, the `n`/`N` recall, and that confinement split.
 
+### Extensions are trusted, deliberately
+
+An extension runs with the full authority of the image: it can redefine any
+command, wrap any procedure, and call anything the editor can call. That is a
+**decision, not an omission** — the Emacs position, and the reason `.emacs` is
+worth having.
+
+It sits beside a capability system that confines clients to the byte, which
+looks like an inconsistency and is not. They guard different boundaries. An
+agent arriving over a socket is *not you*: it gets `readonly` or `editor`, an
+allowlist-complement sweep denies everything ungranted, and arbitrary shell
+stays out of reach. A file in your own configuration directory *is* you, and
+asking you to grant yourself permission to edit your own editor would be
+security theatre. Confining extensions would also be self-defeating: the
+sandbox would have to grant essentially everything for a plugin to be useful,
+at which point it protects nobody and only makes plugins harder to write.
+
+The practical consequence is worth stating plainly: **installing a Kmacs plugin
+is running arbitrary code**, exactly as installing an Emacs or Vim plugin is.
+Read what you install.
+
+### Plugins are a directory
+
+`plugins/` beside the init file; every `.scm` in it is loaded in **name order**
+after the init file itself. That ordering is the entire mechanism — a plugin
+can rely on the init file's options being set, and numeric prefixes
+(`10-foo.scm`, `20-bar.scm`) order plugins against each other without inventing
+a dependency system for a problem nobody has yet. Non-`.scm` files are ignored,
+so a README beside them is fine.
+
+One plugin's failure stops neither the others nor the editor: each load is
+contained and reported through the ordinary message surface.
+
+`reload-config` re-reads the init file and every plugin without restarting,
+which matters more here than in a single-process editor — this is a persistent
+server with clients attached to it.
+
+Reload has one hazard worth naming. `add-hook` **appends**, so re-running a
+config that adds hooks would double them every time, and a handler that fires
+twice per save is a worse bug than needing a restart. The hook table as it
+stood when the stock image finished loading is therefore snapshotted, and a
+reload restores that snapshot before re-reading anything; a test reloads three
+times and asserts the handler count is still one.
+
+What reload does *not* do is undo a definition. A command or binding you have
+since deleted from your file stays until the session restarts, because nothing
+records that the config was what created it. Emacs behaves the same way, and
+pretending otherwise would be worse than saying so.
+
 ### Hooks are declared
 
 Attaching to a hook that does not exist used to be **accepted and then never

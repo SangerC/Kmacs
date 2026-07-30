@@ -1510,6 +1510,62 @@ assert_eq "U redoes what u undid" '("abc" "bc")' \
                         (let ((undone (core-buffer-text))) (handle-key "U")
                           (list undone (core-buffer-text))))')"
 
+# Plugins are the directory beside the init file, every .scm in it loaded in
+# NAME order after the init file itself. That ordering is the whole mechanism:
+# a plugin can rely on the init file's options, and numeric prefixes order
+# plugins against each other without inventing a dependency system.
+plugin_tmp=$(mktemp -d)
+mkdir -p "$plugin_tmp/plugins"
+cat > "$plugin_tmp/init.scm" <<'INIT'
+(define *load-order* '())
+(set! *load-order* (cons "init" *load-order*))
+(define *config-saves* 0)
+(add-hook "buffer-saved" (lambda (name path) (set! *config-saves* (+ *config-saves* 1))))
+INIT
+printf '%s\n' '(set! *load-order* (cons "second" *load-order*))' \
+    > "$plugin_tmp/plugins/20-second.scm"
+printf '%s\n' '(set! *load-order* (cons "first" *load-order*))' \
+    > "$plugin_tmp/plugins/10-first.scm"
+printf '%s\n' '(this-procedure-does-not-exist 1)' \
+    > "$plugin_tmp/plugins/30-broken.scm"
+printf '%s\n' '(set! *load-order* (cons "after-broken" *load-order*))' \
+    > "$plugin_tmp/plugins/40-after.scm"
+printf '%s\n' 'not scheme at all' > "$plugin_tmp/plugins/README.txt"
+
+assert_eq "plugins load after the init file, in name order" \
+    '("init" "first" "second" "after-broken")' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x '(reverse *load-order*)')"
+
+# one plugin's failure must not stop the others, or the editor
+assert_eq "a broken plugin is contained and reported" '(#t 1)' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        '(list (and (member "after-broken" *load-order*) #t) (length (messages)))')"
+
+assert_eq "only .scm files are treated as plugins" '4' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x '(length (user-plugin-files))')"
+
+# Reloading has one hazard: add-hook APPENDS, so re-running a config that adds
+# hooks would double them every time, and a handler running twice per save is a
+# worse bug than needing a restart. The hook table as it stood when the stock
+# image finished loading is snapshotted, and a reload restores it first.
+assert_eq "reloading does not accumulate duplicate hooks" '(1 1)' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        '(let ((count (lambda () (length (or (get-entry "buffer-saved" *hooks*) (list))))))
+           (let ((before (count)))
+             (reload-config) (reload-config) (reload-config)
+             (list before (count))))')"
+
+# and a reload actually re-reads: the point of the command
+printf '%s\n' '(define-command "added-late" (lambda () 1) "Added while running.")' \
+    > "$plugin_tmp/late.scm"
+assert_eq "a reload picks up a file written since startup" '(#f #t)' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        "(let ((before (and (member \"added-late\" (command-names)) #t)))
+           (system \"cp $plugin_tmp/late.scm $plugin_tmp/plugins/50-late.scm\")
+           (reload-config)
+           (list before (and (member \"added-late\" (command-names)) #t)))")"
+rm -rf "$plugin_tmp"
+
 # Hooks are DECLARED, so attaching to one that does not exist is an error
 # rather than silence. An extension registering a plausible-sounding hook used
 # to be accepted and then never called -- the worst way for an extension point
