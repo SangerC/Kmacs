@@ -3872,4 +3872,47 @@ assert_eq "a committed diff offers nothing to stage" '("commit" 0 #f)' \
                           (magit--stage-hunk #f)))')"
 rm -rf "$magit_repo"
 
+# The ACP client's whole protocol loop needs a live session and lives in
+# acp-test.sh. What can be tested here is the piece with the sharp edge: an
+# agent sends a whole new file, and that has to become the smallest correct
+# edit. Trimming the common prefix and suffix must never cut a multibyte
+# character in half -- an edit whose boundaries fall inside a UTF-8 sequence
+# renders as mojibake and corrupts the file when accepted.
+assert_eq "a whole-file rewrite reduces to the changed span" '(6 12 "MIDDLE")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(acp-replacement-edit "first
+middle
+last
+" "first
+MIDDLE
+last
+")')"
+
+assert_eq "an unchanged rewrite proposes nothing" '#f' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(acp-replacement-edit "same" "same")')"
+
+# x <2-byte e-acute> y -> x <2-byte e-grave> y: the differing byte is the
+# SECOND of the sequence, so a naive prefix stops in the middle of it
+assert_eq "the reduction lands on character boundaries" '(1 3 2)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(let ((edit (acp-replacement-edit "xéy" "xèy")))
+           (list (car edit) (cadr edit) (core-byte-length (caddr edit))))')"
+
+assert_eq "an append reduces to an insertion at the end" '(4 4 "!")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(acp-replacement-edit "abcd" "abcd!")')"
+
+assert_eq "a deletion reduces to an empty replacement" '(2 5 "")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(acp-replacement-edit "abXYZcd" "abcd")')"
+
+# an agent message arrives as one block or as a vector of them
+assert_eq "streamed content joins whatever shape it arrives in" '("hi" "hi there" "")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(list (acp--content-text (list (cons "type" "text") (cons "text" "hi")))
+               (acp--content-text (vector (list (cons "text" "hi"))
+                                          (list (cons "text" " there"))))
+               (acp--content-text (quote null)))')"
+
 printf 'phase2 scheme editor: ok\n'

@@ -1084,6 +1084,7 @@ copy it to `~/.config/kmacs/`.
 | `40-lines-bulk.scm` | `sort-lines`, `reverse-lines`, `deduplicate-lines` |
 | `50-dired.scm` | a directory editor: navigate, descend, open — `space e` |
 | `60-magit.scm` | diff viewing, **hunk-level** staging, commit, log — `space g` |
+| `70-acp.scm` | an Agent Client Protocol client; agent writes arrive as proposals — `space a` |
 
 They are all compositions over existing pieces rather than new operations, so
 they inherit multicursor behaviour and undo grouping without asking for it, and
@@ -1164,6 +1165,93 @@ writing.
 The invariant the suite holds is the one that separates this from `git add`: a
 file edited in two places ten lines apart produces two hunks, and staging the
 one under the cursor leaves the other in the working tree.
+
+### An agent client, as a plugin
+
+`70-acp.scm` speaks the [Agent Client Protocol](https://agentclientprotocol.com):
+JSON-RPC 2.0 over a subprocess's stdio, which is the LSP client wearing
+different clothes. Three things differ, and only three: messages are
+**newline-delimited** rather than `Content-Length` framed, the agent *asks the
+editor for things* rather than only answering, and the interesting traffic is
+streamed notifications rather than request/response pairs.
+
+None of that needed the core, and it did not need the image either — it is a
+plugin. `core-spawn-process` already gives a long-lived child with a writable
+stdin whose output arrives on the `job-output` hook; framing is a line split;
+JSON is `json.scm`; the conversation is an ordinary buffer written through an
+ordinary transaction, so it participates in history, the change stream, and
+viewer updates, and can be searched and yanked from like any other text. It
+uses `core-spawn-process` directly rather than `spawn-process` for the same
+reason `lsp-frame.scm` does: an agent session runs for an hour, and the raw
+bytes must not also accumulate in `*jobs*`.
+
+Two decisions give it its shape.
+
+**Reads are served from buffers, not from disk.** An agent asking for a file
+gets what *you* are looking at, unsaved edits included. That is the entire
+reason to run an agent inside an editor rather than beside it in a terminal;
+serving from disk would make this a worse CLI. Serving a read also *opens* the
+file, because the core has no read primitive separate from a buffer — and it
+should not: a file the agent has looked at becoming one you can look at too is
+the behaviour you want.
+
+**Writes become proposals, never writes.** `fs/write_text_file` does not touch
+the file and does not touch the buffer's text. It opens the file, reduces the
+whole-file replacement to the changed span, and creates a **proposal branch** —
+inert ghost text you accept with `space a a` or reject with `space a r`. An
+agent cannot change your buffer, only ask to.
+
+That closed a hole rather than adding a feature. The proposal machinery had
+existed since the first phase-2 milestone, reachable from MCP and from agent
+capabilities and **from nothing a person could press**: there was no binding
+for `accept-proposals` or `reject-proposals` anywhere in the image. A proposal
+model no human can answer is a model that does nothing. `space a a` / `space a
+r` are part of this plugin because this is what produced the first proposals a
+user would actually see.
+
+The reduction is prefix/suffix trimming, not a line differ: one edit spanning
+the changed middle. That is coarse — a change at the top and the bottom of a
+file yields one span covering everything between — but it is *correct*, which a
+line differ guessing at alignment is not. Both boundaries are pulled back onto
+a character boundary, because s7 strings are byte strings and an edit whose
+ends fall inside a UTF-8 sequence renders as mojibake and corrupts the file the
+moment it is accepted. `test.sh` holds exactly that case: `xéy` → `xèy`, where
+the differing byte is the *second* of the two-byte sequence, so a naive prefix
+stops in the middle of a character.
+
+Permission requests are answered by policy — `acp-permission` is `ask`, `allow`
+or `deny`. `ask` puts the agent's own option list into the ordinary picker,
+which is why the reply can be sent from a callback minutes later: nothing
+blocks, and the connection is not waiting on a Scheme stack.
+
+| key | does |
+|---|---|
+| `space a s` | start an agent (a picker when more than one is registered) |
+| `space a p` / `space a RET` | prompt the running agent |
+| `space a t` | show the transcript |
+| `space a a` / `space a r` | accept / reject the pending proposals |
+| `space a q` | stop the agent |
+
+Register one from your init file — `acp-register-agent` is trusted, like
+registering a language server or a clipboard provider:
+
+```scheme
+(acp-register-agent "claude" "claude-code-acp")
+```
+
+Confinement is unaffected by any of this. `capability-environment` sweeps the
+rootlet **at the moment it is called**, so procedures a plugin defined after
+the image loaded are denied to confined profiles exactly like the stock ones. A
+plugin cannot widen an agent's authority by existing.
+
+`acp-test.sh` runs the whole loop against `fake-acp.py`, a deterministic peer
+in the shape of `fake-lsp.py`: handshake, a streamed reply, a file read served
+from the buffer, a permission request, and a write. It asserts the write
+arrives as a proposal with the buffer's text *unchanged*, that the proposal is
+one edit over the changed span, that accepting is what applies it, and that a
+denied permission ends the turn with no proposal at all. It needs a live
+session rather than the batch host, because every one of those messages
+arrives from the event loop while the prompt request is still open.
 
 ### Hooks are declared
 

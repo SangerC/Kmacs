@@ -40,6 +40,7 @@ test: $(BIN)
 	./disk-test.sh
 	./merge-test.sh
 	./lsp-test.sh
+	./acp-test.sh
 
 clean:
 	rm -rf bin
