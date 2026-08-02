@@ -198,7 +198,21 @@ def mouse_event(body):
     return None
 
 
-def offset_at_cell(text, target_row, target_column, width, wrap):
+def fold_skip(folds, index):
+    """Where a fold starting at this newline resumes, or None.
+
+    A fold is (start, end) where `start` is the last byte still painted, so it
+    is the newline ending the visible line. Jumping the walk to `end` is all
+    that folding costs the cell arithmetic: the row still advances by one,
+    because the hidden lines occupy no rows.
+    """
+    for start, end in folds:
+        if start == index and end > index:
+            return end
+    return None
+
+
+def offset_at_cell(text, target_row, target_column, width, wrap, folds=()):
     """Byte offset of a screen cell within a rendered slice.
 
     The inverse of how the slice was laid out, walked a character at a time:
@@ -215,7 +229,8 @@ def offset_at_cell(text, target_row, target_column, width, wrap):
                 return index
             row += 1
             column = 0
-            index += 1
+            resume = fold_skip(folds, index)
+            index = index + 1 if resume is None else resume
             continue
         index += utf8_length(encoded[index])
         column += 1
@@ -238,7 +253,8 @@ def resolve_cell(frame, row, column):
         visual = window["top"] + (row - top)
         inside = column - window["x"] - window["gutter"]
         offset = offset_at_cell(window["text"], visual, max(0, inside),
-                                window["content"], window["wrap"])
+                                window["content"], window["wrap"],
+                                window.get("folds", ()))
         return window["window"], window["start"] + offset
     return None
 
@@ -427,6 +443,39 @@ def row_starts(text):
     return starts
 
 
+# What replaces a folded subtree on its heading's row. Dim, and a single
+# character, because it has to fit on a line that is already as long as its
+# author made it.
+FOLD_MARKER = "\x1b[2m…\x1b[0m"
+
+
+def fold_layout(starts, folds):
+    """Which logical lines a fold hides, and which carry the marker.
+
+    Folding is applied at LINE granularity — the row list is filtered, the text
+    is not spliced. That keeps every byte offset the viewer works with (wrap,
+    the caret, a mouse click) meaning what it meant before, which byte-level
+    elision would not: it would need a coordinate mapping threaded through all
+    of them. An outline fold is whole lines anyway.
+    """
+    hidden, marked = set(), set()
+    for start, end in folds:
+        if end <= start:
+            continue
+        head = 0
+        for index, line_start in enumerate(starts):
+            if line_start <= start:
+                head = index
+            else:
+                break
+        marked.add(head)
+        for index, line_start in enumerate(starts):
+            if start < line_start < end:
+                hidden.add(index)
+    # a fold nested inside another one has no row to mark
+    return hidden, marked - hidden
+
+
 def cursor_offset(model):
     """The byte the editor centred its slice on, local to that slice.
 
@@ -503,7 +552,7 @@ class Viewports:
         return line, sub
 
     def clip(self, key, rows, text, text_start, cursor, height, width,
-             recenter=False, wrap=True, first_line=None):
+             recenter=False, wrap=True, first_line=None, folds=()):
         """Lay a slice out into at most `height` screen rows.
 
         Returns the painted rows, the gutter width, and where the caret goes
@@ -514,6 +563,7 @@ class Viewports:
         if recenter:
             self.tops.pop(key, None)
         starts = row_starts(text)
+        hidden, marked = fold_layout(starts, folds)
         line, column = cursor_cell(text, cursor)
         line = max(0, min(len(rows) - 1, line))
 
@@ -526,13 +576,30 @@ class Viewports:
             gutter = len(str(first_line + previous + height)) + 1
         content = max(1, width - gutter)
 
-        # screen rows, each remembering the logical line it came from
+        # screen rows, each remembering the logical line it came from. Line
+        # numbers stay ABSOLUTE across a fold because the index travels with
+        # the row: what a fold removes is rows, never the count.
         visual, first_of = [], {}
         for index, row in enumerate(rows):
+            if index in hidden:
+                continue
             first_of[index] = len(visual)
+            if index in marked:
+                row = row + FOLD_MARKER
             pieces = wrap_styled(row, content) if wrap else [clip_row(row, content)]
             visual.extend((index, piece) for piece in pieces)
+        if not visual:                      # everything folded away
+            visual = [(0, "")]
+            first_of = {0: 0}
 
+        # A cursor inside a fold has no row of its own; it belongs on the
+        # heading that swallowed it, which is the nearest line still painted.
+        def visible_line(index):
+            while index > 0 and index not in first_of:
+                index -= 1
+            return index if index in first_of else min(first_of)
+
+        line = visible_line(line)
         sub = column // content if wrap else 0
         here = min(first_of[line] + sub, len(visual) - 1)
         caret = column % content if wrap else min(column, content - 1)
@@ -542,7 +609,8 @@ class Viewports:
         else:
             start_line, start_sub = self.logical_top(key, starts, text_start,
                                                      line - height // 2)
-            top = min(first_of.get(start_line, 0) + start_sub, len(visual) - 1)
+            top = min(first_of.get(visible_line(max(0, start_line)), 0) + start_sub,
+                      len(visual) - 1)
             # A cursor that has landed more than a screenful away did not walk
             # there, it jumped -- to a search hit, a definition, a mark -- so
             # recentre rather than scrolling it just far enough to be visible
@@ -626,12 +694,14 @@ def split_rows(model, windows, size=None, viewports=None):
             cursor_offset(window), max(1, height - 1), width,
             viewports.recenter_requested(key, windows.get("recenterSerial")),
             windows.get("wrap", True),
-            window.get("textLine", 0) if windows.get("lineNumbers") else None)
+            window.get("textLine", 0) if windows.get("lineNumbers") else None,
+            window.get("folds", []))
         viewports.frame.append(
             {"window": index, "x": x, "y": y, "width": width, "height": height,
              "header": 1, "gutter": gutter, "top": top, "content": content,
              "text": window["text"], "start": window.get("textStart", 0),
-             "wrap": windows.get("wrap", True)})
+             "wrap": windows.get("wrap", True),
+             "folds": window.get("folds", [])})
         painted += body
         if active:
             viewports.cursor = (y + 1 + caret_row,
@@ -707,12 +777,13 @@ def screen_rows(model, windows=None, size=None, viewports=None):
         cursor_offset(model), budget, columns,
         viewports.recenter_requested(key, model.get("recenterSerial")),
         model.get("wrap", True),
-        model.get("textLine", 0) if model.get("lineNumbers") else None)
+        model.get("textLine", 0) if model.get("lineNumbers") else None,
+        model.get("folds", []))
     viewports.frame = [
         {"window": 0, "x": 0, "y": 0, "width": columns, "height": len(body),
          "header": 0, "gutter": gutter, "top": top, "content": content,
          "text": model["text"], "start": model.get("textStart", 0),
-         "wrap": model.get("wrap", True)}]
+         "wrap": model.get("wrap", True), "folds": model.get("folds", [])}]
     viewports.cursor = (caret_row, gutter + caret_column)
     return body + ["\x1b[7m" + status + "\x1b[0m"] + trailer
 

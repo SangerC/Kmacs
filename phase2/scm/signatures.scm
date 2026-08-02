@@ -384,6 +384,18 @@
 (define-signature "only-window" "Close every window but the active one." 'integer #f 'edit)
 (define-signature "next-window" "Move to the next window." 'any #f 'edit)
 (define-signature "previous-window" "Move to the previous window." 'any #f 'edit)
+(define-signature "buffer-folds" "Return the current buffer's folded byte ranges." 'list #f 'read)
+(define-signature "folded?" "Report whether a byte offset is hidden inside a fold." 'boolean #f 'read
+  '(offset integer "Byte offset into the current buffer."))
+(define-signature "fold-at" "Return the fold containing a byte offset, or #f." 'any #f 'read
+  '(offset integer "Byte offset into the current buffer."))
+(define-signature "set-folds" "Replace the current buffer's fold list." 'list #f 'edit
+  '(ranges list "Folds as (start end) byte ranges; overlapping ranges are merged."))
+(define-signature "add-fold" "Fold a byte range; the line holding `start` stays visible." 'list #f 'edit
+  '(start integer "Last byte still painted.") '(end integer "First byte painted again."))
+(define-signature "unfold-at" "Remove the fold containing a byte offset." 'any #f 'edit
+  '(offset integer "Byte offset into the current buffer."))
+(define-signature "clear-folds" "Unfold everything in the current buffer." 'list #f 'edit)
 (define-signature "search-buffer" "Return every non-overlapping literal match in the current buffer as (start end) byte ranges." 'list #f 'read
   '(pattern string "Literal text to find."))
 (define-signature "replace-all" "Replace every literal match in the buffer; returns the number replaced." 'integer #f 'edit

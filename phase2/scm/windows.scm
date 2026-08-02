@@ -251,7 +251,8 @@
       "\"selections\":[" (join (map selection-json
                                      (view-window-selections start end)) ",") "],"
       "\"highlights\":[" (join (map highlight-json
-                                    (view-window-highlights start end)) ",") "]}")))
+                                    (view-window-highlights start end)) ",") "],"
+      "\"folds\":[" (join (map fold-json (window-folds start end)) ",") "]}")))
 
 ;; Each window is rendered by making it active in turn, because the core can
 ;; only present one buffer at a time. The client's live state is restored

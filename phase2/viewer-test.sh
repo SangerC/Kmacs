@@ -570,6 +570,41 @@ rows = visible(viewer.screen_rows(base, pair, (40, 13), viewer.Viewports()))
 assert "line 10" in "\n".join(rows[:6]), rows[:6]
 assert "line 400" in "\n".join(rows[6:]), rows[6:]
 assert "line 400" not in "\n".join(rows[:6]), rows[:6]
+
+# Folding. The render model had no concept of a hidden region, so this is the
+# one place the viewer is allowed to paint less than it was given. It is done
+# by filtering ROWS, never by splicing the text, so every byte offset the
+# viewer works with keeps meaning what it meant: the caret, wrapping, and a
+# mouse click all still index the slice the editor sent.
+outline = dict(base, text="hello\nworld\ndeep\ntail", textStart=0, textLine=0,
+               buffer="outline.org", selections=[[0, 0]])
+folded = dict(outline, folds=[[5, 17]])
+assert visible(viewer.screen_rows(folded, None, (40, 8),
+                                  viewer.Viewports()))[:2] == ["hello…", "tail"]
+assert visible(viewer.screen_rows(outline, None, (40, 8),
+                                  viewer.Viewports()))[:4] == \
+    ["hello", "world", "deep", "tail"]
+
+# line numbers stay ABSOLUTE across a fold: what a fold removes is rows, not
+# lines, and renumbering them would misreport where you are in the file
+numbered = dict(folded, lineNumbers=True)
+assert visible(viewer.screen_rows(numbered, None, (40, 8),
+                                  viewer.Viewports()))[:2] == ["1 hello…", "4 tail"]
+
+# a click below a fold must land past the hidden text, not in it
+assert viewer.offset_at_cell(outline["text"], 1, 0, 40, True, [[5, 17]]) == 17
+assert viewer.offset_at_cell(outline["text"], 1, 2, 40, True, [[5, 17]]) == 19
+assert viewer.offset_at_cell(outline["text"], 1, 0, 40, True, []) == 6
+
+# a cursor inside a fold has no row of its own and belongs on the heading that
+# swallowed it -- the alternative is a caret painted somewhere it is not
+inside = viewer.Viewports()
+viewer.screen_rows(dict(folded, selections=[[8, 8]]), None, (40, 8), inside)
+assert inside.cursor[0] == 0, inside.cursor
+
+# folding everything must still leave the heading, not an empty screen
+assert visible(viewer.screen_rows(dict(outline, folds=[[5, 99]]), None, (40, 8),
+                                  viewer.Viewports()))[:1] == ["hello…"]
 PY
 
 # A keyboard-only editing session through the real viewer, end to end: the

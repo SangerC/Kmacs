@@ -77,6 +77,7 @@
     macro-keys macro-recording?
     window-count active-window-index window-buffers render-windows
     recenter recenter-serial line-index-at
+    buffer-folds folded? fold-at
     clipboard-text clipboard-providers modified-buffers
     hook-names hook-documentation
     key-bindings all-key-bindings describe-key
@@ -126,6 +127,7 @@
     macro-keys macro-recording?
     window-count active-window-index window-buffers render-windows
     recenter recenter-serial line-index-at
+    buffer-folds folded? fold-at set-folds add-fold unfold-at clear-folds
     clipboard-copy clipboard-paste clipboard-text clipboard-providers
     handle-mouse activate-window
     modified-buffers write-all hook-names hook-documentation

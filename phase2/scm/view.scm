@@ -103,6 +103,7 @@
     "\"diagnostics\":" (diagnostics-view-json) ","
     "\"inlayHints\":" (inlay-hints-view-json) ","
     "\"highlights\":" (highlights-view-json) ","
+    "\"folds\":[" (join (map fold-json (buffer-folds)) ",") "],"
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
     (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))
@@ -227,6 +228,7 @@
                                     (view-window-inlay-hints start end)) ",") "],"
       "\"highlights\":[" (join (map highlight-json
                                     (view-window-highlights start end)) ",") "],"
+      "\"folds\":[" (join (map fold-json (window-folds start end)) ",") "],"
       "\"windowCount\":" (number->string (window-count)) ","
       "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
       "\"messages\":["

@@ -173,6 +173,8 @@ relocatable bootstrap for modules in `scm/`:
 - `stock.scm` defines the initial normal/insert mode commands and mappings;
 - `jobs.scm` owns asynchronous job state and output hooks;
 - `journal.scm` owns trusted journal lifecycle and recovery commands;
+- `folds.scm` stores the byte ranges the viewer paints as a marker; what is
+  worth folding is the owner's policy, not the image's.
 - `proposals.scm` owns proposal branch lifecycle and acceptance policy;
 - `marks.scm` owns global named and unnamed selection marks, transaction-based
   anchor mapping, and typed register/mark picker policy;
@@ -2188,6 +2190,58 @@ loop keeps; the older two-model `paint` remains, rebuilding the old frame first
 so the state it leaves behind is the one now on screen. Each frame ends by
 moving the terminal caret onto the selection — in raw mode it would otherwise
 sit wherever the last row happened to end.
+
+### Folding
+
+The render model had no concept of a hidden region. The editor emits a byte
+slice and the viewer paints all of it, which is exactly the property that makes
+the model simple — and it meant outline folding, the thing org mode *is*, had
+nowhere to live.
+
+Folding is the one place the viewer paints **less** than it was given. It is
+done by filtering **rows**, never by splicing the text, and that choice is the
+whole design. Byte-level elision would need a coordinate mapping threaded
+through every offset the viewer works with — wrapping, the caret, a mouse
+click, the remembered viewport top — and each of those is somewhere a bug would
+be invisible until it wasn't. Filtering rows leaves every one of those offsets
+meaning what it meant. An outline fold is whole lines anyway.
+
+A fold is `(start end)`: `start` is the last byte still **painted**, so the line
+containing it stays visible and carries a dim `…`; `end` is where painting
+resumes. Every line starting strictly between them is dropped. For an outline
+that means `start` is the newline ending the heading and `end` is where the
+subtree stops, which is why folding a subtree leaves its heading on screen.
+
+Three consequences worth stating, because each is a decision:
+
+**Line numbers stay absolute across a fold.** What a fold removes is rows, not
+lines. The logical index travels with each row, so a fold between line 1 and
+line 40 shows `1` and `40`, not `1` and `2`. Renumbering would misreport where
+you are in the file.
+
+**A click below a fold lands past the hidden text.** The cell walk jumps from
+the fold's `start` straight to its `end` — one line of arithmetic, because the
+hidden lines occupy no rows.
+
+**A cursor inside a fold is painted on the heading that swallowed it.** It has
+no row of its own, and the alternative is a caret drawn somewhere it is not.
+
+The image side is deliberately dumb: `scm/folds.scm` stores ranges per buffer,
+merges overlaps, clamps them to the buffer when read, and clips them into the
+render window in local coordinates. It knows nothing about what makes a range
+worth folding — outline structure is org's business, a function body is a
+language server's, and neither belongs in the image.
+
+Folds are held per **buffer**, not per client. Two viewers on one buffer showing
+different text at the same offsets would make every shared coordinate in the
+protocol — selections, proposals, diagnostics, clicks — mean two things at
+once. Per-client folding is a real feature and this is not it.
+
+They are **stored, not derived**. Offsets go stale when text before them moves,
+so the owner re-derives them: `set-folds` replaces the whole list, and a
+`buffer-changed` handler recomputing the outline is the intended pattern.
+Anything the owner does not re-assert is dropped — which fails toward "things
+unfolded" rather than "the viewer hid the wrong lines".
 
 ### Collecting a list under construction
 

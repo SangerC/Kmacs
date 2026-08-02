@@ -2917,6 +2917,60 @@ assert_eq "render windows preserve multibyte UTF-8 inside JSON" \
                    (core-byte-length (jget model "text"))
                    (map vector->list (vector->list (jget model "selections"))))))')"
 
+# Folding. The image stores ranges and clips them into the render window; what
+# makes a range worth folding is not its business, which is why an outline
+# plugin can own the policy without the core learning what a heading is.
+assert_eq "folds normalise, merge, and report what is hidden" \
+    '(((5 17)) #f #t #f (5 17) #f)' \
+    "$(run 'hello
+world
+deep
+tail' \
+        '(begin
+           (set-folds (list (list 11 17) (list 5 12)))
+           (list (buffer-folds) (folded? 5) (folded? 9) (folded? 17)
+                 (fold-at 5) (fold-at 17)))')"
+
+# a fold reaching past the end of a shrunken buffer would hide text that is not
+# there, so the range is clamped when it is read rather than when it is set
+assert_eq "a fold is clamped to the buffer it is read against" '(((2 5)) ())' \
+    "$(run 'abcdefgh' \
+        '(begin
+           (set-folds (list (list 2 400)))
+           (set-selections (list (list 5 8)))
+           (replace-selections "")
+           (let ((clamped (buffer-folds)))
+             (set-selections (list (list 0 5)))
+             (replace-selections "")
+             (list clamped (buffer-folds)))))')"
+
+# a fold reaching outside the slice is clipped to it: the lines it hides still
+# vanish, even though its marker then lands on the first painted row
+assert_eq "the render window carries folds in local coordinates" '(((5 17)) ((1 8)))' \
+    "$(run 'hello
+world
+deep
+tail' \
+        '(begin
+           (set-folds (list (list 5 17)))
+           (set-selections (list (list 8 8)))
+           (map (lambda (radius)
+                  (map vector->list
+                       (vector->list (jget (json-parse (render-view-window radius))
+                                           "folds"))))
+                (list 16 4)))')"
+
+assert_eq "unfolding removes the one fold under the offset" '((5 17) ((20 24)))' \
+    "$(run 'hello
+world
+deep
+tail
+more
+here' \
+        '(begin
+           (set-folds (list (list 5 17) (list 20 24)))
+           (list (unfold-at 8) (buffer-folds)))')"
+
 assert_eq "render windows execute syntax queries only inside the byte window" \
     '(28 #t)' \
     "$(run x \
