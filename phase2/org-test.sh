@@ -1,0 +1,104 @@
+#!/bin/sh
+set -eu
+
+# Org folding through the REAL stack: a profiled client, the shipped
+# configuration, the actual keymap, and the actual viewer painting actual rows.
+#
+# The batch suite covers the outline, the fold ranges, and the agenda, but it
+# cannot cover two things. Batch code runs trusted, so it never proves a
+# confined client can reach a plugin's commands at all — the keymap dispatches
+# through `handle-key`, and whether the command behind a key is reachable from
+# an `editor` profile is a different question from whether it works. And the
+# fold ranges the editor computes are only useful if the viewer paints fewer
+# rows because of them, which nothing short of rendering can show.
+
+cd "$(dirname "$0")"
+test_tmp=$(mktemp -d)
+socket_path=$test_tmp/session.sock
+capability_map=$test_tmp/capabilities
+server_log=$test_tmp/server.log
+notes=$test_tmp/notes.org
+server_pid=
+
+cleanup() {
+    if [ -n "$server_pid" ] && kill -0 "$server_pid" 2>/dev/null; then
+        kill "$server_pid" 2>/dev/null || true
+        wait "$server_pid" 2>/dev/null || true
+    fi
+    rm -rf "$test_tmp"
+}
+trap cleanup EXIT HUP INT TERM
+
+cat > "$notes" <<'ORG'
+* Project alpha
+Some text under alpha.
+** TODO write the parser
+* Project beta
+** TODO buy milk
+ORG
+
+printf '%s\n' 'folder editor' >"$capability_map"
+KMACS_INIT=$PWD/config/init.scm \
+    bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
+    >"$server_log" 2>&1 &
+server_pid=$!
+attempt=0
+while [ ! -S "$socket_path" ] && [ "$attempt" -lt 200 ]; do
+    sleep 0.01
+    attempt=$((attempt + 1))
+done
+test -S "$socket_path"
+
+# Every step is a key a person presses: `:edit <path>` to open the file, then
+# space m c -- the extension leader, the org leader, and cycle. A client's
+# current buffer is its own, so the file has to be opened by THIS client; that
+# is also what makes this a test of reachability from an `editor` profile
+# rather than of the commands in isolation.
+fold_keys=$(python3 -c '
+import json, sys
+keys = [":"] + list("edit " + sys.argv[1]) + ["\r"]
+keys += [" ", "m", "c"]
+print(json.dumps(keys))' "$notes")
+./kmacs-view.py --client folder --keys-json "$fold_keys" \
+    "$socket_path" >"$test_tmp/model.json"
+
+python3 - "$test_tmp/model.json" ./kmacs-view.py <<'PY'
+import importlib.util
+import json
+import sys
+
+model = json.load(open(sys.argv[1]))
+assert model["folds"] == [[15, 64]], model["folds"]
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[2])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+visible = lambda rows: [viewer.ANSI.sub("", row) for row in rows]
+
+# the shipped config turns line numbers on, so this also shows them staying
+# ABSOLUTE across the fold: 1, then 4 -- what a fold removes is rows, not lines
+rows = visible(viewer.screen_rows(model, None, (40, 10), viewer.Viewports()))
+assert rows[:3] == ["1 * Project alpha…", "4 * Project beta",
+                    "5 ** TODO buy milk"], rows
+assert "write the parser" not in "\n".join(rows), rows
+
+# and with no folds the same model paints every line, so what changed is the
+# folding and not the fixture
+rows = visible(viewer.screen_rows(dict(model, folds=[]), None, (40, 10),
+                                  viewer.Viewports()))
+assert rows[:5] == ["1 * Project alpha", "2 Some text under alpha.",
+                    "3 ** TODO write the parser", "4 * Project beta",
+                    "5 ** TODO buy milk"], rows
+PY
+
+# unfolding through the same path returns every row
+unfold_keys=$(python3 -c '
+import json, sys
+print(json.dumps([":"] + list("edit " + sys.argv[1]) + ["\r", " ", "m", "s"]))' "$notes")
+./kmacs-view.py --client folder --keys-json "$unfold_keys" \
+    "$socket_path" >"$test_tmp/open.json"
+test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["folds"])' \
+    "$test_tmp/open.json")" = "[]"
+
+printf 'phase2 org folding: ok\n'

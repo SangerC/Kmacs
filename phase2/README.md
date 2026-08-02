@@ -1087,6 +1087,7 @@ copy it to `~/.config/kmacs/`.
 | `50-dired.scm` | a directory editor: navigate, descend, open — `space e` |
 | `60-magit.scm` | diff viewing, **hunk-level** staging, commit, log — `space g` |
 | `70-acp.scm` | an Agent Client Protocol client; agent writes arrive as proposals — `space a` |
+| `80-org.scm` | org mode: outline folding, TODO keywords, an agenda — `space m` |
 
 They are all compositions over existing pieces rather than new operations, so
 they inherit multicursor behaviour and undo grouping without asking for it, and
@@ -1254,6 +1255,73 @@ one edit over the changed span, that accepting is what applies it, and that a
 denied permission ends the turn with no proposal at all. It needs a live
 session rather than the batch host, because every one of those messages
 arrives from the event loop while the prompt request is still open.
+
+### org mode
+
+`80-org.scm` is the plugin folding was built for. Almost all of it is string
+work over lines — org's file format is deliberately the kind of thing you can
+parse in an afternoon — but collapsing a subtree needs the viewer to paint less
+than it was given, and until `scm/folds.scm` existed there was no way to say
+that at all.
+
+Structure is **re-derived from the text** every time it is needed rather than
+maintained as an index. An outline parse is one pass over the lines, org files
+are small, and an incremental index would be a cache to invalidate in exchange
+for nothing measurable.
+
+What *is* kept is the set of collapsed headings — and how they are kept is the
+one interesting decision here. A collapsed heading is remembered as **(offset,
+heading text)**, not as an offset. Text inserted above a fold moves every
+offset below it, and a stale offset that happens to land on a *different*
+heading would fold the wrong subtree silently. Carrying the heading line and
+requiring it to still match turns that into "the fold vanished", which you can
+see and undo with one key. A test inserts a line at the top of the file and
+asserts the fold below it is dropped rather than relocated.
+
+Recomputing runs from `buffer-changed`, but only when something is actually
+folded. Otherwise an outline parse would run on every keystroke in a large
+file, which is the exact cost the movement rewrite existed to remove; a fully
+expanded org file being typed into pays one alist lookup per key.
+
+A `.org` buffer is detected by its **file extension**, not its filetype.
+Filetypes exist only where a tree-sitter grammar is registered, so a `.org`
+file reports `""` — the same trap that once made trim-on-save eat Markdown hard
+breaks.
+
+| key | does |
+|---|---|
+| `tab` (normal mode) | fold or unfold the subtree under the cursor |
+| `space m c` / `o` / `i` / `s` | cycle · overview · contents · show all |
+| `space m t` | cycle the TODO keyword on this heading |
+| `space m n` / `p` / `u` | next · previous · parent heading |
+| `space m a` | the agenda |
+
+The agenda is the listing pattern the status buffer, ibuffer and dired already
+use — render rows, own a mode, map the cursor line back to the thing it names —
+with the one difference that its rows come from several files. Reading a file
+means opening it, because the core has no read primitive separate from a
+buffer; the same conclusion the agent client reached. It lists what is *left*:
+`org-done-keywords` says which keywords mean finished, and finished items are
+off the list unless `org-agenda-show-done` is on. Visiting a heading **unfolds
+whatever hid it**, because arriving at a line that is not painted is the same
+as not arriving.
+
+`tab` is bound in normal mode, where it was free, because cycling is what tab
+*means* in an outline. The command refuses politely outside an org buffer
+rather than being bound conditionally: a keymap that changes under you is worse
+than a message. The org leader is `space m` rather than the obvious `space o`,
+which the stock image already gives to the jump picker — a plugin's `map-key`
+silently replaces whatever was there, which is exactly what a config should be
+able to do and exactly what you do not want to do by accident.
+
+`org-test.sh` drives folding through the whole stack: a real `editor`-profile
+client, the shipped configuration, `:edit` to open the file and then `space m
+c`, and the actual viewer painting actual rows. Two things the batch suite
+cannot reach live there. Batch code runs trusted, so it never shows that a
+confined client can reach a *plugin's* commands — dispatch goes through
+`handle-key`, and reachability from a profile is a different question from
+whether the command works. And fold ranges are only useful if the viewer paints
+fewer rows for them, which nothing short of rendering can show.
 
 ### Hooks are declared
 

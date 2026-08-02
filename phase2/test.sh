@@ -3926,6 +3926,94 @@ assert_eq "a committed diff offers nothing to stage" '("commit" 0 #f)' \
                           (magit--stage-hunk #f)))')"
 rm -rf "$magit_repo"
 
+# org mode: the plugin folding was built for. Structure is re-derived from the
+# text every time rather than indexed, so the tests are over a real buffer.
+org_tmp=$(mktemp -d)
+cat > "$org_tmp/notes.org" <<'ORG'
+* Project alpha
+Some text under alpha.
+** TODO write the parser :code:urgent:
+More detail.
+** DONE ship it
+* Project beta
+** TODO buy milk
+ORG
+
+org_run() {
+    (cd "$org_tmp" && KMACS_INIT=$plugin_config \
+        "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' "$1")
+}
+
+assert_eq "an outline parses into headings with levels and subtree ends" \
+    '((1 2 2 1 2) (107 91 107 139 139))' \
+    "$(org_run '(begin (open-file "notes.org")
+                       (let ((headings (org-headlines)))
+                         (list (map cadr headings)
+                               (map org-subtree-end headings))))')"
+
+assert_eq "a heading splits into keyword, title, and tags" \
+    '((#f "TODO" "DONE" #f "TODO") ("Project alpha" "write the parser") ("code" "urgent"))' \
+    "$(org_run '(begin (open-file "notes.org")
+                       (let ((headings (org-headlines)))
+                         (list (map org-headline-keyword headings)
+                               (list (org-headline-title (car headings))
+                                     (org-headline-title (cadr headings)))
+                               (org-headline-tags (cadr headings)))))')"
+
+# folding a subtree leaves its heading painted, which is why the range starts
+# at the heading's newline rather than at its first byte
+assert_eq "cycling a heading folds and unfolds its subtree" '(((15 107)) () ((15 107) (121 139)))' \
+    "$(org_run '(begin (open-file "notes.org")
+                       (set-selections (list (list 0 0)))
+                       (org-cycle)
+                       (let ((folded (buffer-folds)))
+                         (org-cycle)
+                         (let ((open (buffer-folds)))
+                           (org-overview)
+                           (list folded open (buffer-folds)))))')"
+
+# THE staleness case: text inserted above a fold moves every offset below it.
+# A stale offset landing on a different heading would fold the wrong subtree
+# silently, so the heading line is carried alongside and has to still match.
+assert_eq "an edit above a fold drops it rather than folding the wrong subtree" \
+    '(((121 139)) ())' \
+    "$(org_run '(begin (open-file "notes.org")
+                       (set-selections (list (list 107 107)))
+                       (org-cycle)
+                       (let ((before (buffer-folds)))
+                         (set-selections (list (list 0 0)))
+                         (insert-text "* New first\n")
+                         (list before (buffer-folds))))')"
+
+assert_eq "the TODO keyword cycles round to nothing and back" \
+    '("DONE" "" "TODO" "** TODO write the parser :code:urgent:")' \
+    "$(org_run '(begin (open-file "notes.org")
+                       (set-selections (list (list 39 39)))
+                       (let* ((a (org-todo)) (b (org-todo)) (c (org-todo)))
+                         (list a b c (core-buffer-slice 39 77))))')"
+
+# the agenda is a list of what is LEFT, so a done item is not on it
+assert_eq "the agenda collects unfinished headings across files" \
+    '(2 ("write the parser" "buy milk") 3)' \
+    "$(org_run '(list (org-agenda)
+                      (map (lambda (row) (org-headline-title
+                                           (begin (open-file (car row))
+                                                  (org--headline-at (cadr row)))))
+                           (get-entry "batch" *org-agenda-rows*))
+                      (begin (set-option "org-agenda-show-done" #t) (org-agenda)))')"
+
+# arriving at a line that is not painted is the same as not arriving
+assert_eq "visiting from the agenda unfolds what hid the heading" \
+    '(((15 107) (121 139)) ((122 122)) ((15 107)))' \
+    "$(org_run '(begin (open-file "notes.org") (org-overview)
+                       (let ((folded (buffer-folds)))
+                         (org-agenda) (handle-key "j") (handle-key "\r")
+                         (list folded (selections) (buffer-folds))))')"
+
+assert_eq "org commands refuse politely outside an org buffer" '("normal" ("not an org buffer"))' \
+    "$(org_run '(begin (handle-key "tab") (list (mode) (messages)))')"
+rm -rf "$org_tmp"
+
 # The ACP client's whole protocol loop needs a live session and lives in
 # acp-test.sh. What can be tested here is the piece with the sharp edge: an
 # agent sends a whole new file, and that has to become the smallest correct
