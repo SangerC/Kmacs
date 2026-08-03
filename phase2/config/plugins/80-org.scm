@@ -511,6 +511,8 @@
 ;; want to do by accident.
 (map-key "extension-leader" "m" "org-leader-prefix")
 
+(add-hint-mode "org-leader")
+
 (map-key "org-leader" "tab" "org-cycle")
 (map-key "org-leader" "c" "org-cycle")
 (map-key "org-leader" "o" "org-overview")

@@ -9,6 +9,7 @@
 (kmacs-load "editor")
 (kmacs-load "shared-registers")
 (kmacs-load "editing")
+(kmacs-load "decorations")
 (kmacs-load "activity")
 (kmacs-load "movement")
 (kmacs-load "regex")

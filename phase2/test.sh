@@ -4144,6 +4144,86 @@ assert_eq "the built-in path carries the limit and the tool does not" \
                (set-option "diff-tool" "auto")
                (list built-in refused (ediff-compute "A" "B")))))')"
 
+# Decorations: colouring text no grammar knows about. Until this the only thing
+# that could tint a byte was tree-sitter, which blocked search matches, TODO
+# keywords and spelling all at once -- none of them syntax, all of them the
+# same shape as syntax.
+# THE contract: a provider sees the render window, not the buffer. One that
+# read the whole buffer would put a scan of it on every keystroke, which is the
+# cost the movement rewrite and the highlight cache were built to remove.
+assert_eq "a provider is called with the window bounds, not the buffer" '("10 20")' \
+    "$(run 'abcdefghijklmnopqrstuvwxyz' \
+        '(begin
+           (register-decoration "spy"
+             (lambda (start end)
+               (set-register "seen" (list (string-append (number->string start)
+                                                         " " (number->string end))))
+               (list)))
+           (view-window-highlights 10 20)
+           (register "seen"))')"
+
+assert_eq "spans join the syntax channel, and a window bounds them" \
+    '(((0 5 "match" "search") (11 16 "match" "search") (23 28 "match" "search")) ((11 16 "match" "search")) ())' \
+    "$(run 'alpha beta alpha gamma alpha' \
+        '(begin (search-next "alpha")
+                (list (search--window-matches 0 28)
+                      (search--window-matches 6 20)
+                      (begin (handle-key "escape") (search--window-matches 0 28))))')"
+
+# a provider that raises must not cost the frame its syntax colouring, and one
+# returning nonsense must not reach the viewer as a malformed span: a render
+# that throws is a black screen
+assert_eq "a broken provider is contained and a malformed span dropped" \
+    '(("search" "todo") ((10 14 "warning" "todo")) ((10 14 "warning" "todo") (1 2 "x" "y")))' \
+    "$(run 'int x; // TODO fix' \
+        '(begin
+           (register-decoration "todo"
+             (lambda (start end)
+               (let* ((text (core-buffer-slice start end))
+                      (at (string-position "TODO" text)))
+                 (if at (list (list (+ start at) (+ start at 4) "warning" "todo")) (list)))))
+           (let ((named (decoration-names))
+                 (clean (decorations 0 (core-buffer-length))))
+             (register-decoration "raises" (lambda (start end) (error (quote boom))))
+             (register-decoration "junk" (lambda (start end)
+                                           (list "nonsense" (list 1 2 "x" "y"))))
+             (list named clean (decorations 0 (core-buffer-length)))))')"
+
+assert_eq "removing a decoration stops it" '(1 0)' \
+    "$(run abc '(begin
+                  (register-decoration "one" (lambda (s e) (list (list 0 1 "match" "x"))))
+                  (let ((before (length (decorations 0 3))))
+                    (remove-decoration "one")
+                    (list before (length (decorations 0 3)))))')"
+
+# which-key. A prefix you have to remember is a prefix you do not use, and the
+# keymaps are ordinary data, so the hint is a query answered on the frame the
+# mode changes. There is no delay: it is shown only for modes that are declared
+# hint modes, which are exactly the ones you are stuck in and want the list for.
+assert_eq "hints appear for a prefix mode and nowhere else" '(0 #t 0)' \
+    "$(run abc '(list (length (key-hints))
+                      (begin (set-mode "extension-leader") (> (length (key-hints)) 10))
+                      (begin (set-mode "insert") (length (key-hints))))')"
+
+assert_eq "a hint is the key label and the command, not the prose" '("\"" "copy-register-picker")' \
+    "$(run abc '(begin (set-mode "extension-leader") (car (key-hints)))')"
+
+assert_eq "the option turns them off without unbinding anything" '(#t 0 #t)' \
+    "$(run abc '(begin
+                  (set-mode "extension-leader")
+                  (let ((on (> (length (key-hints)) 0)))
+                    (set-option "which-key" #f)
+                    (let ((off (length (key-hints))))
+                      (set-option "which-key" #t)
+                      (list on off (if (key-binding "extension-leader" "?") #t #f)))))')"
+
+# a plugin declaring its own leader adds one line, the same shape as anything
+# else registered here
+assert_eq "plugin leaders declare themselves as hint modes" '(#t #t #t #t)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(map (lambda (name) (hint-mode? name))
+              (list "git-leader" "agent-leader" "org-leader" "roam-leader"))')"
+
 # Notifying you when you are not looking at the editor. The prompt is already a
 # global overlay and the status line already carries a standing count; what
 # neither can do is reach you in a browser. That is `notify-send`'s job, so this

@@ -708,6 +708,8 @@
 
 (map-key "extension-leader" "r" "roam-leader-prefix")
 
+(add-hint-mode "roam-leader")
+
 (map-key "roam-leader" "f" "org-roam-find")
 (map-key "roam-leader" "i" "org-roam-insert")
 (map-key "roam-leader" "c" "org-roam-capture")

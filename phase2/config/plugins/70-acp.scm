@@ -554,6 +554,8 @@
 
 (map-key "extension-leader" "a" "agent-leader-prefix")
 
+(add-hint-mode "agent-leader")
+
 (map-key "agent-leader" "s" "acp-start")
 (map-key "agent-leader" "p" "acp-prompt")
 (map-key "agent-leader" "ret" "acp-prompt")

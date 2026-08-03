@@ -175,6 +175,8 @@ relocatable bootstrap for modules in `scm/`:
 - `journal.scm` owns trusted journal lifecycle and recovery commands;
 - `folds.scm` stores the byte ranges the viewer paints as a marker; what is
   worth folding is the owner's policy, not the image's.
+- `decorations.scm` lets things that are not syntax colour text — search
+  matches, TODO keywords, spelling — as window-bounded providers;
 - `proposals.scm` owns proposal branch lifecycle and acceptance policy;
 - `marks.scm` owns global named and unnamed selection marks, transaction-based
   anchor mapping, and typed register/mark picker policy;
@@ -924,6 +926,79 @@ it probes for `notify-send`, `terminal-notifier` or `osascript`, and fires one
 as a **background job** rather than a capture, because a wedged notifier must
 not hold the event loop the agent and the human are both waiting on. The editor
 does not grow a notification subsystem when three of them are already installed.
+
+### Colouring what a grammar has no word for
+
+Until this, the only thing that could tint a byte was tree-sitter: the render
+model's `highlights` came from `ts-current-highlight-spans` and from nowhere
+else. That one restriction blocked four unrelated things at once — search
+matches, TODO keywords, spelling, matching-bracket emphasis — none of them
+syntax, all of them the same *shape* as syntax.
+
+A decoration is a **provider**, not a stored span list: a procedure called with
+the render window's byte bounds, returning `(start end face capture)` spans
+inside them. Storing spans instead would need invalidating on every edit, which
+is the trap `folds.scm` had to make the owner solve by re-asserting. Computing
+on demand has no such problem — and it is affordable for exactly one reason:
+the window is small and bounded, so a provider scans a few kilobytes rather
+than a buffer.
+
+That reason is also the contract, and it is worth stating as a rule: **a
+provider runs on every frame**, so it must be window-bounded. One that reads
+`core-buffer-text` has reintroduced the cost the movement rewrite and the
+highlight window cache were built to remove, and it will be felt as latency on
+every keystroke. A test asserts a provider is handed the window bounds and not
+the buffer.
+
+Measured on a 468 KB C buffer at the radius a normal terminal asks for: 4 ms a
+frame with the decoration active and 4 ms without — indistinguishable. At the
+32 KiB maximum radius, with a pathological pattern matching on every line (769
+spans in one window), it costs 7 ms on top of 29.
+
+Two things are contained rather than trusted: a provider that raises loses its
+own spans and not the frame's syntax colouring, and a span of the wrong shape
+is dropped rather than reaching the viewer. A render that throws is a black
+screen, which is the worst possible way to find out a plugin is wrong.
+
+The viewer needed one change beyond the faces: where several spans cover a
+byte, the **narrowest** wins. Sorted order gave the widest, which is exactly
+backwards — a TODO inside a comment, or a search match inside a string, is the
+more specific thing to say and is the whole reason the decoration was asked
+for.
+
+**Search matches are the first consumer**, and the reason it was built.
+Searching without seeing where the other matches are is the most missed thing
+about a search: `n` walks a list you cannot see. `escape` in normal mode clears
+the pattern, because leaving the buffer stippled long after you stopped caring
+is its own annoyance. `hl-todo`, spell-check squiggles and `rainbow-delimiters`
+are now ordinary plugins rather than blocked work.
+
+### which-key
+
+A prefix you have to remember is a prefix you do not use. This costs almost
+nothing here, because the keymaps are ordinary data and `key-bindings` already
+reads them — the hint is a query answered on the frame the mode changes, and
+the viewer paints as many `key command` columns as fit, dimmed, below the
+buffer.
+
+Keys and command names only, no documentation: a leader has twenty bindings and
+the screen has room for the keys. `space ?` is still there for the prose.
+
+There is **no delay**, which is a deliberate difference from Emacs. Emacs waits
+half a second because its popup also fires for prefixes you know by heart and
+would flicker; here it appears only for modes declared as *hint modes*, which
+are exactly the ones you are stuck in and want the list for. A delay would also
+want a timer in an event loop that has none, and adding one in order to make an
+answer arrive more slowly is a poor trade.
+
+Hint modes are declared rather than guessed, because "a mode with a keymap and
+no default" would also match `dired` and `git-status`, which are places you
+live rather than prefixes you are passing through. The stock prefixes register
+themselves and a plugin's leader adds one line:
+
+```scheme
+(add-hint-mode "git-leader")
+```
 
 ### Discoverability
 

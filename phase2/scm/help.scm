@@ -99,5 +99,47 @@
                     (string-append (key-label key) " is unbound in " current)))))))))
   "Prompt for a key and report what it does.")
 
+;; --- which-key ----------------------------------------------------------------
+;; A prefix you have to remember is a prefix you do not use. Doom's which-key is
+;; the single largest reason its leader is usable at all, and it costs almost
+;; nothing here: the keymaps are ordinary data and `key-bindings` already reads
+;; them, so the hint is a query answered on the frame the mode changes.
+;;
+;; There is no DELAY, which is a deliberate difference. Emacs waits half a
+;; second because the popup is also shown for prefixes you know by heart and it
+;; would flicker; here it is shown only for modes that are explicitly hint
+;; modes, which are exactly the ones you are stuck in and want the list for.
+;; A delay would also want a timer in an event loop that has none, and adding
+;; one to avoid an answer arriving too fast is a poor trade.
+
+(define-option "which-key" #t boolean?)
+
+(define *hint-modes* '())
+
+(define (add-hint-mode name)
+  (let ((key (canonical-name name)))
+    (unless (member key *hint-modes*)
+      (set! *hint-modes* (append *hint-modes* (list key))))
+    key))
+
+(define (hint-modes) *hint-modes*)
+
+(define (hint-mode? name) (and (member (canonical-name name) *hint-modes*) #t))
+
+;; (key command) for the mode the requesting client is in, or '() when it is not
+;; a hint mode. The documentation is left out on purpose: a leader has twenty
+;; bindings and the screen has room for the keys, not the prose. `space ?`
+;; is still there for the prose.
+(define (key-hints)
+  (if (and (option "which-key") (hint-mode? (mode)))
+      (map (lambda (binding) (list (key-label (car binding)) (cadr binding)))
+           (key-bindings (mode)))
+      '()))
+
+;; The stock prefixes. A plugin defining its own leader adds one line, which is
+;; the same shape as registering anything else here.
+(for-each add-hint-mode
+          '("extension-leader" "mark-register" "macro-register" "goto" "window"))
+
 (map-key "extension-leader" "?" "help-keys")
 (map-key "extension-leader" "h" "describe-key-prompt")

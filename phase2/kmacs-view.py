@@ -274,7 +274,11 @@ def utf8_length(lead):
 FACE_STYLES = {"keyword": "\x1b[35m", "type": "\x1b[36m",
                "string": "\x1b[32m", "value": "\x1b[33m",
                "comment": "\x1b[2m", "meta": "\x1b[34m",
-               "function": "\x1b[1;34m"}
+               "function": "\x1b[1;34m",
+               # faces for decorations rather than syntax: things the editor
+               # wants to point at, which a grammar has no word for
+               "match": "\x1b[43;30m", "warning": "\x1b[1;33m",
+               "error": "\x1b[1;31m", "hint": "\x1b[4m"}
 
 
 def styled_source(encoded, start, end, ranges, highlights=()):
@@ -291,8 +295,14 @@ def styled_source(encoded, start, end, ranges, highlights=()):
     for left, right in zip(points, points[1:]):
         piece = encoded[left:right].decode(errors="replace")
         selected = any(a <= left and right <= b for a, b in ranges)
-        highlight = next((item for item in highlights
-                          if item["start"] <= left and right <= item["end"]), None)
+        # The NARROWEST span covering this piece wins. Sorted order would give
+        # the widest, which is exactly backwards: a TODO inside a comment, or a
+        # search match inside a string, is the more specific thing to say and
+        # is the reason the decoration was asked for at all.
+        covering = [item for item in highlights
+                    if item["start"] <= left and right <= item["end"]]
+        highlight = (min(covering, key=lambda item: item["end"] - item["start"])
+                     if covering else None)
         style = "\x1b[7m" if selected else (
             FACE_STYLES.get(highlight["face"], "") if highlight else "")
         if style:
@@ -759,6 +769,19 @@ def screen_rows(model, windows=None, size=None, viewports=None):
             marker = "> " if index == completion["index"] else "  "
             style = "\x1b[7m" if index == completion["index"] else "\x1b[2m"
             trailer.append(f"{style}{marker}{label}\x1b[0m")
+    # which-key: the bindings of the prefix you are stuck in, in as many columns
+    # as fit. Keys only, not documentation -- a leader has twenty bindings and
+    # the screen has room for the keys; `space ?` is still there for the prose.
+    hints = model.get("hints") or []
+    if hints:
+        labelled = [f"{key} {command}" for key, command in hints]
+        widest = max(len(item) for item in labelled) + 2
+        columns_available = max(1, (size or terminal_size())[0] // widest)
+        for index in range(0, len(labelled), columns_available):
+            row = labelled[index:index + columns_available]
+            trailer.append("\x1b[2m"
+                           + "".join(item.ljust(widest) for item in row).rstrip()
+                           + "\x1b[0m")
     # the picker is a menu with an optional fuzzy query line; without painting
     # it the terminal user cannot see what a picker is offering at all
     picker = model.get("picker")

@@ -324,6 +324,8 @@
 (map-key "extension-leader" "g" "git-leader-prefix")
 (map-key "insert" "\x07" "git-leader-prefix")   ; ctrl-g, for the commit buffer
 
+(add-hint-mode "git-leader")
+
 (map-key "git-leader" "s" "git-status")
 (map-key "git-leader" "d" "git-diff-unstaged")
 (map-key "git-leader" "D" "git-diff-staged")

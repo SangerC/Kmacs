@@ -50,8 +50,15 @@
     "\"face\":\"" (json-escape (caddr highlight)) "\","
     "\"capture\":\"" (json-escape (cadddr highlight)) "\"}"))
 
+;; Syntax and decorations reach the viewer through one channel, because they are
+;; the same thing to it: a byte range and a face. The whole-buffer view has no
+;; window to bound a provider with, so it passes the buffer -- that path is for
+;; tests and MCP, never for a keystroke.
 (define (highlights-view-json)
-  (string-append "[" (join (map highlight-json (ts-current-highlight-spans)) ",") "]"))
+  (string-append "["
+    (join (map highlight-json
+               (append (ts-current-highlight-spans)
+                       (decorations 0 (core-buffer-length)))) ",") "]"))
 
 ;; a picker is null when none is open for the requesting client, else its
 ;; labels and highlighted index — the viewer paints the menu from this alone
@@ -150,7 +157,9 @@
           (loop (cdr rest) (if local (cons local out) out))))))
 
 (define (view-window-highlights start end)
-  (let loop ((rest (ts-highlight-spans-range start end)) (out '()))
+  (let loop ((rest (append (ts-highlight-spans-range start end)
+                           (decorations start end)))
+             (out '()))
     (if (null? rest) (reverse out)
         (let ((local (view-local-range (car rest) start end)))
           (loop (cdr rest)
@@ -231,6 +240,10 @@
                                     (view-window-highlights start end)) ",") "],"
       "\"folds\":[" (join (map fold-json (window-folds start end)) ",") "],"
       "\"approvals\":" (number->string (permission-pending-count)) ","
+      "\"hints\":[" (join (map (lambda (hint)
+                                (string-append "[\"" (json-escape (car hint))
+                                               "\",\"" (json-escape (cadr hint)) "\"]"))
+                              (key-hints)) ",") "],"
       "\"windowCount\":" (number->string (window-count)) ","
       "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
       "\"messages\":["

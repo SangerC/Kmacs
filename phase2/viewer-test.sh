@@ -188,6 +188,18 @@ status = viewer.ANSI.sub("", viewer.screen_rows(dict(base, approvals=2), None,
                                                 (60, 6), viewer.Viewports())[-1])
 assert status.endswith("\u29d7 2 waiting"), status
 
+# which-key: as many columns of "key command" as fit, dimmed, below the buffer.
+# Keys only -- a leader has twenty bindings and the screen has room for the
+# keys; `space ?` is still there for the documentation.
+hinted = dict(base, mode="git-leader", hints=[["s", "git-status"],
+                                              ["d", "git-diff-unstaged"],
+                                              ["D", "git-diff-staged"],
+                                              ["l", "git-log"]])
+rows = [viewer.ANSI.sub("", row) for row in
+        viewer.screen_rows(hinted, None, (78, 12), viewer.Viewports())]
+assert rows[-2] == "s git-status         d git-diff-unstaged  D git-diff-staged", rows
+assert rows[-1] == "l git-log", rows
+
 completion = dict(base, completion={"items": ["apple", "maple"],
                                     "index": 1, "query": "ap"})
 rows = viewer.screen_rows(completion)
@@ -200,6 +212,18 @@ syntax = dict(base, text="int main", highlights=[
     selections=[])
 rows = viewer.styled_rows(syntax)
 assert rows == ["\x1b[36mint\x1b[0m \x1b[1;34mmain\x1b[0m"]
+
+# Where several spans cover a byte the NARROWEST wins. Sorted order would give
+# the widest, which is exactly backwards: a TODO inside a comment, or a search
+# match inside a string, is the more specific thing to say and is the reason
+# the decoration was asked for at all.
+nested = dict(base, text="int x; // TODO fix", selections=[], highlights=[
+    {"start": 0, "end": 3, "face": "type", "capture": "type"},
+    {"start": 7, "end": 18, "face": "comment", "capture": "comment"},
+    {"start": 10, "end": 14, "face": "warning", "capture": "todo"}])
+row = viewer.styled_rows(nested)[0]
+assert "\x1b[1;33mTODO\x1b[0m" in row, row
+assert row.startswith("\x1b[36mint\x1b[0m"), row
 
 selected_syntax = dict(syntax, selections=[[4, 8]])
 rows = viewer.styled_rows(selected_syntax)

@@ -267,6 +267,43 @@
             (search-next pattern)))))
   "Prompt for a pattern and select the next match.")
 
+;; --- showing the matches -------------------------------------------------------
+;; Searching without seeing where the other matches are is the single most
+;; missed thing about a search: `n` walks a list you cannot see. This is the
+;; first consumer of `decorations.scm` and the reason it exists -- a match is
+;; not syntax, so tree-sitter could never have coloured it, and until there was
+;; a second source of spans there was nowhere for this to live.
+;;
+;; The provider is bounded by the WINDOW, so it scans a few kilobytes per frame
+;; rather than the buffer. That is not an optimisation, it is the contract: a
+;; provider that read the whole buffer would put a scan of it on every
+;; keystroke.
+
+(define-option "search-highlight" #t boolean?)
+
+(define (search--window-matches start end)
+  (let ((pattern (last-search-pattern)))
+    (if (or (not pattern) (string=? pattern "")
+            (not (option "search-highlight")))
+        '()
+        (map (lambda (range)
+               (list (+ start (car range)) (+ start (cadr range))
+                     "match" "search"))
+             (search-matches (core-buffer-slice start end) pattern)))))
+
+(register-decoration "search" search--window-matches)
+
+;; Leaving the pattern set forever would leave the buffer stippled long after
+;; you stopped caring, so escape in normal mode clears it as well as doing
+;; whatever else it did.
+(define (search-clear-highlight)
+  (set! *search-patterns* (remove-key (search-owner) *search-patterns*))
+  #t)
+
+(define-command "search-clear" (lambda () (search-clear-highlight))
+  "Stop highlighting the last search pattern.")
+
+(map-key "normal" "escape" "search-clear")
 (map-key "normal" "n" "search-next")
 (map-key "normal" "N" "search-previous")
 (map-key "normal" "/" "search-prompt")
