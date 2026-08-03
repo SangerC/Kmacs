@@ -134,5 +134,24 @@ grep -q '^#+title: End to end note$' "$vault/$created" || {
     exit 1
 }
 
+# a daily note is idempotent: pressing the key twice on the same day opens the
+# note rather than making a second one
+./kmacs-view.py --client folder --keys-json '[" ","r","d"]' \
+    "$socket_path" >/dev/null
+./kmacs-view.py --client folder --keys-json '[" ","r","d"]' \
+    "$socket_path" >/dev/null
+daily_count=$(ls "$vault/daily" | wc -l)
+test "$daily_count" -eq 1 || {
+    printf 'FAIL: expected one daily note, found %s\n' "$daily_count" >&2
+    ls -la "$vault/daily" >&2
+    exit 1
+}
+grep -q '^#+title: [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$' \
+    "$vault/daily/$(ls "$vault/daily" | head -1)" || {
+    printf 'FAIL: the daily note is not titled with its date\n' >&2
+    cat "$vault/daily"/* >&2
+    exit 1
+}
+
 printf 'phase2 org folding and roam capture: ok\n'
 

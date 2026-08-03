@@ -265,12 +265,33 @@
 ;; filenames sort chronologically is worth one subprocess a note; the fallback
 ;; is a counter, which keeps names unique without keeping them ordered.
 
-(define (org-roam--timestamp)
-  (let ((result (core-capture "date -u +%Y%m%d%H%M%S")))
+;; One `date` call yields every field a template can want, because three calls
+;; for one note could also straddle a second boundary and disagree with each
+;; other about what day it is.
+(define (org-roam-clock)
+  (let ((result (core-capture "date -u +%Y%m%d%H%M%S,%Y-%m-%d,%H:%M,%A")))
     (set! *org-roam-sequence* (+ *org-roam-sequence* 1))
-    (if (and (= 0 (car result)) (> (string-length (cadr result)) 8))
-        (org-roam--trim (cadr result))
-        (string-append "note" (number->string *org-roam-sequence*)))))
+    (let ((fields (and (= 0 (car result))
+                       (org-roam--split (org-roam--trim (cadr result)) #\,))))
+      (if (and fields (= (length fields) 4) (> (string-length (car fields)) 8))
+          (list (cons "timestamp" (car fields))
+                (cons "date" (cadr fields))
+                (cons "time" (caddr fields))
+                (cons "weekday" (cadddr fields)))
+          (let ((fallback (string-append "note"
+                                         (number->string *org-roam-sequence*))))
+            (list (cons "timestamp" fallback) (cons "date" fallback)
+                  (cons "time" "") (cons "weekday" "")))))))
+
+(define (org-roam--split text separator)
+  (let loop ((chars (string->list text)) (current '()) (out '()))
+    (cond ((null? chars)
+           (reverse (cons (list->string (reverse current)) out)))
+          ((char=? (car chars) separator)
+           (loop (cdr chars) '() (cons (list->string (reverse current)) out)))
+          (else (loop (cdr chars) (cons (car chars) current) out)))))
+
+(define (org-roam--timestamp) (get-entry "timestamp" (org-roam-clock)))
 
 (define (org-roam--hex digits)
   (let loop ((left digits) (out ""))
@@ -310,26 +331,133 @@
       path)
     (lambda failure #f)))
 
-;; The header Emacs writes, so a note made here opens as a node there.
-(define (org-roam-note-text id title)
-  (string-append ":PROPERTIES:\n:ID:       " id "\n:END:\n#+title: " title "\n\n"))
+;; --- templates ------------------------------------------------------------------
+;; A template is a filename pattern and a body pattern over the same field set,
+;; substituted with `${name}`. Emacs's templates are a small language of their
+;; own -- `%<%Y>` time formats, `%?` for where the cursor lands, capture into an
+;; existing heading -- and most of that exists because Emacs capture predates
+;; org-roam and had to be general. What people actually configure is the
+;; filename, the header, and where the point ends up, so that is what this is.
+;;
+;; Fields: title, slug, id, timestamp, date, time, weekday. A filename pattern
+;; may contain slashes; the directories are created.
+;;
+;; Registering one is TRUSTED, like registering a clipboard provider or a
+;; language server: it is a config-file operation, and a template writes files.
 
-(define (org-roam-create title)
-  (let* ((clean (org-roam--trim title)))
-    (if (string=? clean "")
-        (begin (message "a note needs a title") #f)
-        (let* ((stamp (org-roam--timestamp))
-               (id (org-roam-new-id stamp))
-               (path (string-append (org-roam-directory) "/" stamp "-"
-                                    (org-roam-slug clean) ".org")))
-          (if (not (org-roam--write path (org-roam-note-text id clean)))
-              (begin (message (string-append "could not write " path)) #f)
-              (begin
-                (open-file path)
-                (set-selections (list (list (core-buffer-length)
-                                            (core-buffer-length))))
-                (message (string-append "new note: " (org-roam--basename path)))
-                (list id clean path 0 0)))))))
+(define *org-roam-templates* '())       ; name -> (filename body)
+(define *org-roam-template-order* '())
+
+;; A template may be registered without being OFFERED. The daily template is
+;; the case: its filename is the date, so a title typed at the capture prompt
+;; would be silently discarded, and a prompt whose answer goes nowhere is worse
+;; than one key fewer. It is reachable by its own command instead.
+(define (org-roam-register-template name filename body . rest)
+  (unless (and (string? name) (string? filename) (string? body))
+    (error 'wrong-type-arg "a template needs a name, a filename, and a body"))
+  (let ((offered (if (null? rest) #t (car rest))))
+    (set! *org-roam-templates*
+          (put-entry name (list filename body) *org-roam-templates*))
+    (if offered
+        (unless (member name *org-roam-template-order*)
+          (set! *org-roam-template-order*
+                (append *org-roam-template-order* (list name))))
+        (set! *org-roam-template-order*
+              (remove-value name *org-roam-template-order*)))
+    name))
+
+;; The templates capture offers, in registration order.
+(define (org-roam-templates) *org-roam-template-order*)
+
+(define (org-roam-template-names) (reverse (map car *org-roam-templates*)))
+
+(define (org-roam-template name) (get-entry name *org-roam-templates*))
+
+;; `${name}` and nothing else. An unknown field expands to nothing rather than
+;; raising: a typo in a config file should give you a note with a gap in it,
+;; not an editor that refuses to capture.
+(define (org-roam-expand pattern fields)
+  (let ((size (string-length pattern)))
+    (let loop ((at 0) (pieces '()))
+      (let ((found (string-position "${" pattern at)))
+        (if (not found)
+            (apply string-append
+                   (reverse (cons (substring pattern at size) pieces)))
+            (let ((stop (string-position "}" pattern found)))
+              (if (not stop)
+                  (apply string-append
+                         (reverse (cons (substring pattern at size) pieces)))
+                  (loop (+ stop 1)
+                        (cons (or (get-entry (substring pattern (+ found 2) stop)
+                                             fields)
+                                  "")
+                              (cons (substring pattern at found) pieces))))))))))
+
+;; The header Emacs writes, so a note made here opens as a node there.
+(define *org-roam-default-body*
+  ":PROPERTIES:\n:ID:       ${id}\n:END:\n#+title: ${title}\n\n")
+
+(org-roam-register-template "default" "${timestamp}-${slug}.org"
+                            *org-roam-default-body*)
+
+(define (org-roam--parent path)
+  (let loop ((at (- (string-length path) 1)))
+    (cond ((< at 0) #f)
+          ((char=? (string-ref path at) #\/) (substring path 0 at))
+          (else (loop (- at 1))))))
+
+;; A filename pattern may name a subdirectory, so it may need one. There is no
+;; mkdir in the image's Scheme and inventing a primitive for a once-per-note
+;; action would be the wrong trade.
+(define (org-roam--ensure-directory path)
+  (let ((parent (org-roam--parent path)))
+    (when (and parent (not (file-exists? parent)))
+      (core-capture (string-append "mkdir -p " (pipe--shell-quote parent))))
+    parent))
+
+(define (org-roam-fields title)
+  (let* ((clock (org-roam-clock))
+         (id (org-roam-new-id (get-entry "timestamp" clock))))
+    (append (list (cons "title" title)
+                  (cons "slug" (org-roam-slug title))
+                  (cons "id" id))
+            clock)))
+
+;; Capturing onto a path that already exists OPENS it rather than overwriting:
+;; that is what makes a daily note idempotent, and overwriting a note because
+;; its name collided would be the worst bug this file could have.
+(define (org-roam-capture-into template title)
+  (let ((entry (org-roam-template template))
+        (clean (org-roam--trim title)))
+    (cond ((not entry)
+           (message (string-append "no such template: " template)) #f)
+          ((string=? clean "") (message "a note needs a title") #f)
+          (else
+           (let* ((fields (org-roam-fields clean))
+                  (path (string-append (org-roam-directory) "/"
+                                       (org-roam-expand (car entry) fields))))
+             (org-roam--ensure-directory path)
+             (let ((existed (file-exists? path)))
+               (if (and (not existed)
+                        (not (org-roam--write
+                               path (org-roam-expand (cadr entry) fields))))
+                   (begin (message (string-append "could not write " path)) #f)
+                   (begin
+                     (org-roam-forget path)
+                     (open-file path)
+                     (set-selections (list (list (core-buffer-length)
+                                                 (core-buffer-length))))
+                     (message (string-append "note: " (org-roam--basename path)))
+                     ;; An existing note keeps ITS id. Returning the freshly
+                     ;; generated one would be a lie about a file this call did
+                     ;; not write, and the id is what a caller links to.
+                     (if existed
+                         (let ((nodes (or (org-roam-buffer-nodes) '())))
+                           (if (pair? nodes) (car nodes)
+                               (list (get-entry "id" fields) clean path 0 0)))
+                         (list (get-entry "id" fields) clean path 0 0))))))))))
+
+(define (org-roam-create title) (org-roam-capture-into "default" title))
 
 ;; --- finding, inserting, following ---------------------------------------------
 
@@ -372,8 +500,21 @@
                                                      (cadr node) "]]")))))
                nodes)))))
 
+;; The template is chosen BEFORE the title, as it is in Emacs, and the choice
+;; is skipped entirely when there is only the default -- a picker with one item
+;; is a keystroke that teaches nothing.
+(define (org-roam-capture-template template)
+  (open-prompt (string-append template " title")
+               (lambda (title) (org-roam-capture-into template title))))
+
 (define (org-roam-capture)
-  (open-prompt "note title" (lambda (title) (org-roam-create title))))
+  (let ((names (org-roam-templates)))
+    (if (null? (cdr names))
+        (org-roam-capture-template (car names))
+        (open-picker-for (org-roam-owner)
+          (map (lambda (name)
+                 (list name (lambda () (org-roam-capture-template name))))
+               names)))))
 
 ;; The link under the cursor, found within its own line: a link cannot span
 ;; one, and scanning the buffer for the nearest bracket would happily match a

@@ -4132,6 +4132,63 @@ assert_eq "giving a file an id makes it a node immediately" '(#t 1 #f)' \
                        (list (string? id) (- (length (org-roam-nodes)) before)
                              (org-roam-id-create)))))')"
 
+# Templates. Emacs's capture templates are a small language of their own; what
+# people actually configure is the filename, the header, and where point lands,
+# so a template here is two patterns over one field set.
+assert_eq "an unknown field expands to nothing rather than raising" \
+    '("a T b  c" "books/dune.org")' \
+    "$(roam_run '(list (org-roam-expand "a ${title} b ${nope} c"
+                                        (list (cons "title" "T")))
+                       (org-roam-expand "books/${slug}.org"
+                                        (list (cons "slug" "dune"))))')"
+
+# a filename pattern may name a subdirectory, and the directory has to appear
+assert_eq "a template writes its own subdirectory" '(#t #t)' \
+    "$(roam_run '(begin
+                   (org-roam-register-template "book" "books/${slug}.org"
+                     ":PROPERTIES:\n:ID:       ${id}\n:END:\n#+title: ${title}\n#+filetags: :book:\n")
+                   (let ((node (org-roam-capture-into "book" "Dune")))
+                     (list (and (string-position "/books/dune.org" (caddr node)) #t)
+                           (and (string-position "#+filetags: :book:"
+                                                 (core-buffer-text)) #t))))')"
+
+# THE property that makes a daily note a daily note: capturing onto a path that
+# exists opens it, and the note keeps ITS id rather than the one this call
+# generated and did not write
+assert_eq "capturing onto an existing note opens it and keeps its id" '(#t 1)' \
+    "$(roam_run '(let* ((first (org-roam-dailies-today))
+                        (again (org-roam-dailies-today)))
+                   (list (equal? first again)
+                         (length (org-roam-dailies-files))))')"
+
+assert_eq "a daily note is titled and filed by its date" '(#t #t)' \
+    "$(roam_run '(let ((node (org-roam-dailies-today)))
+                   (list (and (string-position "/daily/" (caddr node)) #t)
+                         (and (string-position (string-append "#+title: " (cadr node))
+                                               (core-buffer-text)) #t)))')"
+
+# walking is over the notes that EXIST, not over the calendar: browsing a
+# journal means going to the previous entry, not to a day that may be empty
+assert_eq "stepping walks the dailies that exist and stops at the ends" \
+    '("2026-07-15.org" "2026-07-01.org" #f "2026-07-15.org")' \
+    "$(roam_run '(begin
+                   (org-roam-dailies-today)
+                   (for-each (lambda (day)
+                               (call-with-output-file
+                                 (string-append (org-roam-dailies-directory) "/" day ".org")
+                                 (lambda (port) (display (string-append "#+title: " day "\n") port))))
+                             (list "2026-07-01" "2026-07-15"))
+                   (list (org-roam--basename (org-roam-dailies-step -1))
+                         (org-roam--basename (org-roam-dailies-step -1))
+                         (org-roam-dailies-step -1)
+                         (org-roam--basename (org-roam-dailies-step 1))))')"
+
+# a template whose filename is the date would silently discard a typed title,
+# so it is registered without being offered at the capture prompt
+assert_eq "the daily template is registered but not offered" '(("default") #t)' \
+    "$(roam_run '(list (org-roam-templates)
+                       (and (member "daily" (org-roam-template-names)) #t))')"
+
 assert_eq "a heading under the cursor gets its own id" '(("Plain" 0) ("A heading" 1))' \
     "$(roam_run '(begin
                    (call-with-output-file (string-append (org-roam-directory) "/heads.org")

@@ -1089,6 +1089,7 @@ copy it to `~/.config/kmacs/`.
 | `70-acp.scm` | an Agent Client Protocol client; agent writes arrive as proposals — `space a` |
 | `80-org.scm` | org mode: outline folding, TODO keywords, an agenda — `space m` |
 | `90-org-roam.scm` | a Zettelkasten over those files: nodes, links, backlinks — `space r` |
+| `91-org-roam-dailies.scm` | one note per day, as a capture template — `space r d` |
 
 They are all compositions over existing pieces rather than new operations, so
 they inherit multicursor behaviour and undo grouping without asking for it, and
@@ -1353,11 +1354,13 @@ buffers to build one would be absurd.
 |---|---|
 | `space r f` | find a note by title (fuzzy) |
 | `space r i` | insert a link to a note at the cursor |
-| `space r c` | capture: prompt for a title, create the note |
+| `space r c` | capture: choose a template, prompt for a title, create the note |
 | `space r RET` | follow the link under the cursor |
 | `space r b` | backlinks — what points *here* |
 | `space r I` | give this file, or this heading, an id |
 | `space r s` | re-read the whole vault |
+| `space r d` / `D` | today's daily note · choose one, newest first |
+| `space r [` / `]` | the previous · next daily note that exists |
 
 Four things in it are decisions rather than defaults:
 
@@ -1393,6 +1396,64 @@ shape as the `join` bug the render path had.
 how `space r I` knows which heading to give an id to), and plugins load in name
 order. That ordering is the whole dependency mechanism, and this is the first
 place it carries weight.
+
+### Capture templates, and dailies as one of them
+
+A template is a **filename pattern and a body pattern** over one field set,
+substituted with `${name}`: `title`, `slug`, `id`, `timestamp`, `date`, `time`,
+`weekday`. Emacs's capture templates are a small language of their own — `%<%Y>`
+time formats, `%?` for where point lands, capture into an existing heading —
+and most of that generality exists because Emacs capture predates org-roam and
+had to serve everything. What people actually configure is the filename, the
+header, and where the cursor ends up.
+
+```scheme
+(org-roam-register-template "book" "books/${slug}.org"
+  ":PROPERTIES:\n:ID:       ${id}\n:END:\n#+title: ${title}\n#+filetags: :book:\n\n* Notes\n")
+```
+
+Registering is trusted, like registering a clipboard provider or a language
+server — a template writes files. A filename pattern may name a subdirectory
+and the directory is created; there is no mkdir in the image's Scheme, and
+inventing a primitive for a once-per-note action would be the wrong trade. An
+unknown field expands to **nothing** rather than raising: a typo in a config
+file should give you a note with a gap in it, not an editor that refuses to
+capture.
+
+One `date` call produces every clock field at once, because three calls for one
+note could straddle a second boundary and disagree with each other about what
+day it is.
+
+**Dailies are a template, not a feature.** `91-org-roam-dailies.scm` registers
+one whose filename is `${dailies}/${date}.org`, and everything else follows
+from a property capture already had: capturing onto a path that **already
+exists opens it** rather than overwriting. That is what makes pressing `space r
+d` twice on the same day idempotent, and overwriting a note because its name
+collided would be the worst bug this file could have. An existing note also
+keeps *its* id — returning the freshly generated one would be a lie about a
+file the call did not write, and the id is what a caller links to.
+
+Two decisions in the dailies plugin are worth naming.
+
+**Walking is over the notes that exist, not over the calendar.** "Yesterday" as
+date arithmetic needs a date library or GNU `date -d`, and neither is worth
+depending on for a question you never actually ask: browsing a journal means
+going to the previous *entry*, not to a day that may well be empty. `[` and `]`
+step through what is there, and the walk starts from the daily you are looking
+at — or from today when you are not, so the first `[` lands on the most recent
+entry rather than the oldest.
+
+**The daily template is registered without being offered.** Its filename is the
+date, so a title typed at the capture prompt would be silently discarded, and a
+prompt whose answer goes nowhere is worse than one key fewer. `space r d`
+reaches it instead. `org-roam-templates` is what capture offers;
+`org-roam-template-names` is everything registered.
+
+The plugin adds `${dailies}` to the field set by **redefining**
+`org-roam-fields`, which is the ordinary extension mechanism here — dispatch is
+late-bound, and `reload-config` re-reads `90-` before `91-`, so the wrap is
+applied to a fresh base each time rather than stacking on the previous wrap.
+That last part is the kind of thing advice-style extension usually gets wrong.
 
 ### Hooks are declared
 
