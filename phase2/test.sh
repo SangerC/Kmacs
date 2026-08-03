@@ -4014,6 +4014,89 @@ assert_eq "org commands refuse politely outside an org buffer" '("normal" ("not 
     "$(org_run '(begin (handle-key "tab") (list (mode) (messages)))')"
 rm -rf "$org_tmp"
 
+# ediff: two buffers side by side and a key that moves a hunk between them.
+# Emacs needs a control frame because it has nowhere else to put a keymap that
+# belongs to neither buffer; a client's MODE is already that place.
+ediff_setup='(core-buffer-create "A" "one\ntwo\nthree\nfour\nfive\n")
+  (core-buffer-create "B" "one\nTWO\nthree\nfour\nFIVE\nsix\n")'
+
+# a hunk carries BOTH sides' line ranges; merge.scm's three-way walk only
+# needs the base's, which is why the walk is redone rather than reused
+assert_eq "a two-sided diff gives both line ranges per hunk" '((1 2 1 2) (4 5 4 6))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(ediff-hunks (merge-lines "one\ntwo\nthree\nfour\nfive\n")
+                      (merge-lines "one\nTWO\nthree\nfour\nFIVE\nsix\n"))')"
+
+# a pure insertion is an empty range on the side that lacks it
+assert_eq "an insertion is an empty range on one side" '((1 1 1 3))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(ediff-hunks (merge-lines "a\nb\n") (merge-lines "a\nx\ny\nb\n"))')"
+
+assert_eq "starting lays out both buffers side by side and enters ediff mode" \
+    '(2 "ediff" ("A" "B") 0)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin $ediff_setup
+           (let ((count (ediff-start \"A\" \"B\")))
+             (list count (mode) (window-buffers) (cadddr (ediff-session)))))")"
+
+# both windows move, because a side-by-side diff whose halves are looking at
+# different parts of their files is not showing a comparison
+assert_eq "the cursor moves in both windows" '(("A" (4 4)) ("B" (4 4)))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin $ediff_setup
+           (ediff-start \"A\" \"B\")
+           (let ((left (list (core-buffer-name) (car (selection-ranges)))))
+             (activate-window 1)
+             (list left (list (core-buffer-name) (car (selection-ranges))))))")"
+
+# copying is an ordinary transaction, and the hunk list is RECOMPUTED rather
+# than patched: a copy can merge two neighbouring hunks into none
+assert_eq "copying a hunk rewrites the other buffer and re-diffs" \
+    '("one
+TWO
+three
+four
+five
+" ((1 2 1 2)))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin $ediff_setup
+           (ediff-start \"A\" \"B\")
+           (handle-key \"n\")
+           (handle-key \"a\")
+           (list (ediff--with-buffer \"B\" (lambda () (core-buffer-text)))
+                 (caddr (ediff-session))))")"
+
+assert_eq "b copies the other way and quitting collapses the split" \
+    '("one
+TWO
+three
+four
+FIVE
+six
+" 1 "normal" #f)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        "(begin $ediff_setup
+           (ediff-start \"A\" \"B\")
+           (handle-key \"b\")
+           (handle-key \"n\")
+           (handle-key \"b\")
+           (let ((text (ediff--with-buffer \"A\" (lambda () (core-buffer-text)))))
+             (handle-key \"q\")
+             (list text (window-count) (mode) (ediff-session))))")"
+
+# the LCS is quadratic, so it refuses rather than hanging: a wedged editor with
+# no explanation is a worse answer than "too big"
+assert_eq "the guards refuse rather than hang or lie" \
+    '(#f #f #f #f ("a buffer is not different from itself" "the buffers are identical" "no such buffer" "too large to diff: over 10 lines"))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin
+           (core-buffer-create "S" "same\n")
+           (core-buffer-create "T" "same\n")
+           (core-buffer-create "Big" (apply string-append (repeat "x\n" 30)))
+           (list (ediff-start "S" "S") (ediff-start "S" "T") (ediff-start "S" "gone")
+                 (begin (set-option "ediff-line-limit" 10) (ediff-start "S" "Big"))
+                 (messages)))')"
+
 # org-roam: a Zettelkasten with no database. Emacs's version keeps a SQLite
 # index and the index is most of the package; here the files ARE the record and
 # a per-file mtime cache is the only thing standing in for a database.

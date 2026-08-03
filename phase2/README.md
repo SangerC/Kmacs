@@ -1085,6 +1085,7 @@ copy it to `~/.config/kmacs/`.
 | `30-on-save.scm` | trim trailing whitespace on save; optional LSP format |
 | `40-lines-bulk.scm` | `sort-lines`, `reverse-lines`, `deduplicate-lines` |
 | `50-dired.scm` | a directory editor: navigate, descend, open — `space e` |
+| `55-ediff.scm` | two buffers side by side, copying hunks either way — `space =` |
 | `60-magit.scm` | diff viewing, **hunk-level** staging, commit, log — `space g` |
 | `70-acp.scm` | an Agent Client Protocol client; agent writes arrive as proposals — `space a` |
 | `80-org.scm` | org mode: outline folding, TODO keywords, an agenda — `space m` |
@@ -1117,6 +1118,45 @@ first version of the trim-on-save exemption was keyed on filetype and therefore
 ate Markdown hard breaks — two trailing spaces, which are significant — while
 appearing to have an exemption for exactly that. It matches on the file
 extension instead.
+
+### ediff
+
+Emacs's ediff is a control frame driving two or three windows. The control
+frame exists because Emacs needs somewhere to put a keymap belonging to neither
+buffer — and here a client's **mode** is already that place, so the apparatus
+reduces to a per-client session record, the split the editor already has, and
+single keys acting on the current hunk. As in ediff the cursor *follows* the
+hunk rather than choosing it, which is what makes `n a n a` a sensible way to
+work through a file.
+
+`space =` picks another open buffer to compare the current one against. Then
+`n`/`p` move, `a` puts the left pane's version in the right, `b` the reverse,
+`g` re-diffs, `q` ends it. `a` and `b` name the **panes**, not directions, which
+is how ediff reads them.
+
+The diff is the LCS already in `merge.scm`, written for three-way disk reloads.
+What that walk does not produce is *both* sides' line ranges — a three-way merge
+only needs the base's — so the walk is redone here over the same matrix, giving
+`(left-start left-end right-start right-end)` per hunk, with a pure insertion
+as an empty range on one side.
+
+Three things follow from how it is built:
+
+**Both windows move together.** A side-by-side diff whose two halves are
+looking at different parts of their files is not showing you a comparison.
+
+**Copying is an ordinary transaction**, so undo, the change stream, and every
+other client's view work without this knowing they exist. It edits the
+**buffer**, not the file — saving is still yours. The hunk list is then
+*recomputed* rather than patched, because a copy can merge two neighbouring
+hunks into none, and guessing at that is how a diff view starts lying.
+
+**The LCS is O(n·m) and it refuses rather than hanging.** Measured here: 500
+lines a side is imperceptible, 2000 is 200 ms, 4000 is a second, and it keeps
+squaring. `ediff-line-limit` defaults to 4000 and over it you get "too big" — a
+wedged editor with no explanation is a worse answer. Fixing that properly means
+a real diff algorithm (Myers), which is a worthwhile thing to want and not a
+thing to smuggle in under a plugin.
 
 ### magit, as string work
 
@@ -1316,7 +1356,7 @@ which the stock image already gives to the jump picker — a plugin's `map-key`
 silently replaces whatever was there, which is exactly what a config should be
 able to do and exactly what you do not want to do by accident.
 
-`org-test.sh` drives folding through the whole stack: a real `editor`-profile
+`config-test.sh` drives folding through the whole stack: a real `editor`-profile
 client, the shipped configuration, `:edit` to open the file and then `space m
 c`, and the actual viewer painting actual rows. It also captures a roam note
 the same way — `space r c`, a typed title, and a file that has to actually

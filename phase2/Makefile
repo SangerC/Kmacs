@@ -41,7 +41,7 @@ test: $(BIN)
 	./merge-test.sh
 	./lsp-test.sh
 	./acp-test.sh
-	./org-test.sh
+	./config-test.sh
 
 clean:
 	rm -rf bin

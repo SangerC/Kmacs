@@ -1,16 +1,16 @@
 #!/bin/sh
 set -eu
 
-# Org folding through the REAL stack: a profiled client, the shipped
-# configuration, the actual keymap, and the actual viewer painting actual rows.
+# The shipped configuration through the REAL stack: a profiled client, the
+# actual keymap, and the actual viewer painting actual rows.
 #
-# The batch suite covers the outline, the fold ranges, and the agenda, but it
-# cannot cover two things. Batch code runs trusted, so it never proves a
-# confined client can reach a plugin's commands at all — the keymap dispatches
-# through `handle-key`, and whether the command behind a key is reachable from
-# an `editor` profile is a different question from whether it works. And the
-# fold ranges the editor computes are only useful if the viewer paints fewer
-# rows because of them, which nothing short of rendering can show.
+# The batch suite covers what these plugins compute. It cannot cover two
+# things. Batch code runs trusted, so it never proves a confined client can
+# reach a PLUGIN's commands at all — the keymap dispatches through
+# `handle-key`, and whether the command behind a key is reachable from an
+# `editor` profile is a different question from whether it works. And a fold
+# range is only useful if the viewer paints fewer rows for it, which nothing
+# short of rendering can show.
 
 cd "$(dirname "$0")"
 test_tmp=$(mktemp -d)
@@ -153,5 +153,43 @@ grep -q '^#+title: [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$' \
     exit 1
 }
 
-printf 'phase2 org folding and roam capture: ok\n'
+# ediff through the same path. Splitting, moving between windows and copying a
+# hunk are all editor-profile operations, and the session is per client -- none
+# of which a batch run exercises.
+ediff_keys=$(python3 -c '
+import json, sys
+keys = [":"] + list("edit " + sys.argv[1]) + ["\r"]
+keys += [":"] + list("edit " + sys.argv[2]) + ["\r"]
+keys += [" ", "="] + list("left") + ["\r"]        # pick the other buffer
+keys += ["a"]                                      # copy the left hunk rightwards
+print(json.dumps(keys))' "$test_tmp/left.txt" "$test_tmp/right.txt")
+printf 'one\ntwo\nthree\n' > "$test_tmp/left.txt"
+printf 'one\nTWO\nthree\n' > "$test_tmp/right.txt"
+./kmacs-view.py --client folder --keys-json "$ediff_keys" \
+    "$socket_path" >"$test_tmp/ediff.json"
 
+test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["windowCount"])' \
+    "$test_tmp/ediff.json")" = 2 || {
+    printf 'FAIL: ediff did not lay out two windows\n' >&2
+    exit 1
+}
+# The copy lands in the BUFFERS, not on disk -- ediff edits, saving is still
+# yours -- so the check has to read the buffers. Both panes now hold the
+# version that was copied, and neither file has been written.
+# Read with granted primitives only. `ediff--with-buffer` is a plugin helper
+# and the sweep denies it to a confined profile -- which is the confinement
+# working, and a reminder that a test client is a real client.
+agreed=$(./kmacs-client.py --client setup "$socket_path" \
+    "(let ((a (begin (switch-buffer \"$test_tmp/left.txt\") (core-buffer-text)))
+           (b (begin (switch-buffer \"$test_tmp/right.txt\") (core-buffer-text))))
+       (list (equal? a b) (equal? a \"one\nTWO\nthree\n\")))")
+test "$agreed" = '(#t #t)' || {
+    printf 'FAIL: copying a hunk did not make the buffers agree (got %s)\n' "$agreed" >&2
+    exit 1
+}
+test "$(cat "$test_tmp/left.txt")" = "$(printf 'one\ntwo\nthree\n')" || {
+    printf 'FAIL: ediff wrote to disk; it should only edit the buffer\n' >&2
+    exit 1
+}
+
+printf 'phase2 shipped configuration: ok\n'
