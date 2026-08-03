@@ -57,44 +57,11 @@
 (define-option "acp-show-thoughts" #f boolean?)
 
 ;; --- transport: newline-delimited JSON over a long-lived child ---------------
-;; `core-spawn-process` directly rather than `spawn-process`, so the raw bytes
-;; are not ALSO accumulated in *jobs*: an agent session runs for an hour and
-;; would grow an unbounded string there. lsp-frame.scm avoids the same trap.
+;; `spawn-line-process` is the shared framing this and tmux control mode both
+;; want; the JSON is the only part that is ACP's.
 
-(define (acp--deliver handler payload)
-  (catch #t
-    (lambda () (handler payload))
-    (lambda failure (message "acp handler error") 'acp-handler-error)))
-
-(define (acp--dispatch-lines id chunk done status)
-  (let ((state (get-entry id *acp-lines*)))
-    (when state
-      (let ((handler (car state)))
-        (let loop ((buffer (string-append (cdr state) chunk)))
-          (let ((cut (string-position "\n" buffer)))
-            (cond (cut (acp--deliver handler (substring buffer 0 cut))
-                       (loop (substring buffer (+ cut 1))))
-                  (done
-                   (set! *acp-lines* (remove-key id *acp-lines*))
-                   (unless (string=? buffer "") (acp--deliver handler buffer))
-                   (acp--deliver handler 'closed))
-                  (else
-                   (set! *acp-lines*
-                         (put-entry id (cons handler buffer) *acp-lines*))))))))))
-
-(add-hook "job-output" acp--dispatch-lines)
-
-;; The handler needs the id the spawn is about to return, so it reads it out of
-;; a cell filled in immediately afterwards. Nothing can arrive in between —
-;; output is delivered from the event loop, not from inside the spawn.
 (define (acp--spawn command)
-  (let ((slot (list #f)))
-    (let ((id (core-spawn-process command)))
-      (set! *acp-lines*
-            (put-entry id (cons (lambda (payload) (acp--receive (car slot) payload)) "")
-                       *acp-lines*))
-      (set-car! slot id)
-      id)))
+  (spawn-line-process command acp--receive))
 
 (define (acp--send id message)
   (core-job-write id (string-append (json-serialize message) "\n")))

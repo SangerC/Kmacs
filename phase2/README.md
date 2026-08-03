@@ -1430,6 +1430,7 @@ copy it to `~/.config/kmacs/`.
 | `55-ediff.scm` | two buffers side by side, copying hunks either way — `space =` |
 | `60-magit.scm` | diff viewing, **hunk-level** staging, commit, log — `space g` |
 | `70-acp.scm` | an Agent Client Protocol client; agent writes arrive as proposals — `space a` |
+| `75-tmux.scm` | a terminal, by viewing a tmux pane rather than emulating one — `space t` |
 | `80-org.scm` | org mode: outline folding, TODO keywords, an agenda — `space m` |
 | `90-org-roam.scm` | a Zettelkasten over those files: nodes, links, backlinks — `space r` |
 | `91-org-roam-dailies.scm` | one note per day, as a capture template — `space r d` |
@@ -1676,6 +1677,67 @@ one edit over the changed span, that accepting is what applies it, and that a
 denied permission ends the turn with no proposal at all. It needs a live
 session rather than the batch host, because every one of those messages
 arrives from the event loop while the prompt request is still open.
+
+### A terminal, by not writing one
+
+The expensive way to put a shell in an editor is to implement a terminal: a pty
+in the core, then a state machine for cursor addressing, scroll regions,
+alternate screens, SGR, and the twenty years of xterm behaviour every real
+program assumes. That is a lot of native code to own forever, and somebody else
+has already written it better.
+
+tmux is that somebody, and `tmux -C` is the door. **Control mode** turns tmux
+into a server you speak a line protocol to over stdio — the same transport as
+ACP and LSP, which is why this is a plugin and not a subsystem:
+
+```
+%begin <time> <n> <flags>     a command's reply starts
+...lines...                   the reply
+%end <time> <n> <flags>       and ends
+%output %0 <escaped bytes>    a pane produced output
+```
+
+The thing that keeps the emulator out is `capture-pane -p`, which hands back
+the pane's **rendered** screen as plain text. So the loop is: tmux says a pane
+produced output, we ask for the screen, we put the screen in a buffer. Not one
+escape sequence is interpreted on this side — a test asserts the buffer
+contains none. iTerm2's tmux integration is the same idea.
+
+This was the third newline-framed protocol client, so the framing moved into
+`jobs.scm` as `spawn-line-process` and the ACP plugin now uses it too — twenty
+lines of duplicated buffering gone, with the ACP suite as the check.
+
+**What the protocol does not tell you**, and a real tmux does: a client
+attaching gets a `%begin/%end` block of tmux's *own*, before it has asked
+anything. The first version queued the pane query's continuation at spawn time,
+so that empty block consumed it and the pane id was never learned — a blank
+view and no error. Nothing is sent now until `%session-changed` reports the
+attach is done, and a block arriving with an empty queue is discarded rather
+than matched to whatever comes next. That is exactly why `tmux-test.sh` drives
+real tmux instead of a fake peer: a fake would have implemented my reading of
+the protocol, which was wrong.
+
+Captures are **coalesced** to at most one in flight. Output arrives in bursts —
+a build prints thousands of lines — and asking for the screen once per burst
+rather than once per line is the difference between a view and a load
+generator. A burst arriving while a capture is out sets the flag again, so the
+state that gets skipped is never the last one.
+
+Two things are deliberate rather than incidental. The session is **named** and
+attached with `-A`, so restarting the editor reattaches instead of creating a
+second one; without that a crash-restart loop leaves a drift of detached
+sessions nobody will ever look at. And detaching kills **our client only** — the
+server, the shells, and whatever they are running carry on. A tmux server
+outliving its client is the feature, and it is the exact opposite of the
+lifecycle worry an agent creates.
+
+What you get is a **view** of a terminal, not a terminal buffer with editor
+semantics: scrollback, selection and the cursor belong to tmux. Copying out
+works because the screen is ordinary buffer text; editing it does nothing,
+because the pane is the truth and the next capture overwrites it. Every key
+goes to the pane, so leaving needs a key the pane will never want — `ctrl-]`,
+the telnet convention, which leaves `escape` available to whatever is running
+inside.
 
 ### org mode
 

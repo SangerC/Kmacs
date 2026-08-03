@@ -52,6 +52,52 @@
             (set! *line-jobs* (remove-key id *line-jobs*))
             (set! *line-jobs* (put-entry id (list handler pending) *line-jobs*)))))))
 
+;; A long-lived child whose stdout is delivered LINE BY LINE, for the protocols
+;; that are newline-framed rather than length-framed: ACP, tmux control mode.
+;; `core-spawn-process` directly rather than `spawn-process`, so the raw bytes
+;; are not also accumulated in *jobs* -- these connections run for hours and
+;; would grow an unbounded string there. The handler receives each line, and
+;; the symbol 'closed when the child exits.
+(define *line-processes* '())           ; job id -> (handler . pending bytes)
+
+(define (deliver-process-line handler payload)
+  (catch #t
+    (lambda () (handler payload))
+    (lambda failure (message "line process handler error") 'line-handler-error)))
+
+(define (dispatch-process-lines id chunk done status)
+  (let ((state (get-entry id *line-processes*)))
+    (when state
+      (let ((handler (car state)))
+        (let loop ((buffer (string-append (cdr state) chunk)))
+          (let ((cut (string-position "\n" buffer)))
+            (cond (cut (deliver-process-line handler (substring buffer 0 cut))
+                       (loop (substring buffer (+ cut 1))))
+                  (done
+                   (set! *line-processes* (remove-key id *line-processes*))
+                   (unless (string=? buffer "")
+                     (deliver-process-line handler buffer))
+                   (deliver-process-line handler 'closed))
+                  (else
+                   (set! *line-processes*
+                         (put-entry id (cons handler buffer) *line-processes*))))))))))
+
+(add-hook "job-output" dispatch-process-lines)
+
+;; The handler needs the id the spawn is about to return, so it reads it out of
+;; a cell filled in immediately afterwards. Nothing can arrive in between --
+;; output is delivered from the event loop, not from inside the spawn.
+(define (spawn-line-process command handler)
+  (unless (procedure? handler)
+    (error 'wrong-type-arg "a line process handler must be a procedure"))
+  (let ((slot (list #f)))
+    (let ((id (core-spawn-process command)))
+      (set! *line-processes*
+            (put-entry id (cons (lambda (payload) (handler (car slot) payload)) "")
+                       *line-processes*))
+      (set-car! slot id)
+      id)))
+
 (define (spawn-line-job command handler)
   (unless (procedure? handler) (error 'wrong-type-arg "line handler must be a procedure"))
   (let ((id (spawn-job command)))
