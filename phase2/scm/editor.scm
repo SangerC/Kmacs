@@ -293,11 +293,23 @@
               (else key)))
       key))
 
+;; Whether we are inside key dispatch, as a DEPTH rather than a flag: a macro
+;; replaying keys calls handle-key from inside handle-key, and a flag cleared on
+;; the inner return would report the outer one as no longer a keystroke. The
+;; permission broker reads this to tell a person at a keyboard from a program
+;; naming a procedure — see permissions.scm.
+(define *key-dispatch-depth* 0)
+
 (define (handle-key raw-key)
-  (let ((key (normalize-key raw-key)))
-  (when *key-observer* (*key-observer* key))
-  (let* ((current-mode (mode))
-         (command (key-binding current-mode key)))
-    (cond (command (execute-command command))
-          ((mode-default current-mode) => (lambda (fallback) (execute-command fallback key)))
-          (else (message (string-append "unbound key: " key)))))))
+  (dynamic-wind
+    (lambda () (set! *key-dispatch-depth* (+ *key-dispatch-depth* 1)))
+    (lambda ()
+      (let ((key (normalize-key raw-key)))
+        (when *key-observer* (*key-observer* key))
+        (let* ((current-mode (mode))
+               (command (key-binding current-mode key)))
+          (cond (command (execute-command command))
+                ((mode-default current-mode)
+                 => (lambda (fallback) (execute-command fallback key)))
+                (else (message (string-append "unbound key: " key)))))))
+    (lambda () (set! *key-dispatch-depth* (- *key-dispatch-depth* 1)))))

@@ -2117,16 +2117,20 @@ assert_eq "an apostrophe in the selection survives the round trip" '#t' \
                  (pipe-selections "cat")
                  (string=? (core-buffer-text) (string-append "it" quote-char "s here")))')"
 
-# unlike git, which only runs specific subcommands, this runs ARBITRARY shell,
-# so no confined profile may reach it
-assert_eq "piping is denied to both confined profiles" '("denied" "denied")' \
+# The editor profile may NAME the pipe -- whether the call proceeds is the
+# broker's business, and a batch run cannot test that: `core-current-profile`
+# reports the process's own authority, not the injected environment's, so a
+# batch caller is trusted however it is wrapped. That is what permission-test.sh
+# is for. Readonly cannot name it at all: an agent that only reads has no
+# business running commands, brokered or not.
+assert_eq "the editor profile may name the pipe; readonly may not" '("allowed" "denied")' \
     "$(run abc \
         '(list (catch #t (lambda ()
-                           (eval-string "(pipe-selections \"tr a-z A-Z\")" (capability-environment "editor"))
+                           (eval-string "(pipe-selections \"cat\")" (capability-environment "editor"))
                            "allowed")
                          (lambda error "denied"))
                (catch #t (lambda ()
-                           (eval-string "(pipe-selections \"tr a-z A-Z\")" (capability-environment "readonly"))
+                           (eval-string "(pipe-selections \"cat\")" (capability-environment "readonly"))
                            "allowed")
                          (lambda error "denied")))')"
 
@@ -2167,6 +2171,36 @@ assert_eq "a failing pipe-to reports and changes nothing" '("abc" 1)' \
                         (pipe-to-selections "exit 3")
                         (list (core-buffer-text) (length (messages))))')"
 rm -rf "$pipe_to_tmp"
+
+# The permission broker's pure logic. The interesting half needs two clients
+# and lives in permission-test.sh; what a batch run can hold is the decision
+# table, since a batch caller is trusted and is therefore never brokered.
+assert_eq "a trusted caller is never brokered" '(#t #t)' \
+    "$(run abc '(list (require-permission "pipe" "rm -rf /")
+                      (not (permission-brokered?)))')"
+
+# a remembered rule answers before the mode does, which is what makes "always"
+# mean always rather than "until you change your mind about the mode"
+assert_eq "rules outrank the mode, and a one-shot grant is consumed once" \
+    '(deny allow allow deny)' \
+    "$(run abc '(begin
+                  (permission--remember "pipe" "id" "deny")
+                  (permission--grant "pipe" "date" "batch")
+                  (set-option "permission-mode" "allow")
+                  (let ((ruled (request-permission "pipe" "id")))
+                    (set-option "permission-mode" "deny")
+                    (let ((granted (request-permission "pipe" "date"))
+                          (ruled-allow (begin (permission--remember "pipe" "id" "allow")
+                                              (request-permission "pipe" "id"))))
+                      (list ruled ruled-allow granted
+                            (request-permission "pipe" "date")))))')"
+
+assert_eq "the mode decides when no rule does" '(allow deny)' \
+    "$(run abc '(begin (permission-forget-rules)
+                        (set-option "permission-mode" "allow")
+                        (let ((yes (request-permission "pipe" "ls")))
+                          (set-option "permission-mode" "deny")
+                          (list yes (request-permission "pipe" "ls"))))')"
 
 # Tier A, so neither pipe projects to an agent tool schema either
 assert_eq "piping is absent from the projected tool schemas" '(#f #f #t)' \

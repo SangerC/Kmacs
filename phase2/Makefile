@@ -42,6 +42,7 @@ test: $(BIN)
 	./lsp-test.sh
 	./acp-test.sh
 	./config-test.sh
+	./permission-test.sh
 
 clean:
 	rm -rf bin

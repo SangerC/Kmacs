@@ -129,6 +129,7 @@
     recenter recenter-serial line-index-at
     buffer-folds folded? fold-at set-folds add-fold unfold-at clear-folds
     handle-mouse activate-window
+    pipe-selections pipe-to-selections
     modified-buffers write-all hook-names hook-documentation
     split-window split-window-beside close-window only-window next-window previous-window
     upcase-selections downcase-selections swap-case-selections

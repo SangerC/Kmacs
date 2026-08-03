@@ -54,6 +54,7 @@
 ;; exit status is reported rather than silently substituting an error message.
 (define (pipe-selections command)
   (unless (string? command) (error 'wrong-type-arg "a pipe needs a command string"))
+  (require-permission "pipe" command)
   (let* ((texts (selected-texts))
          (outputs (map (lambda (text) (pipe--filter command text)) texts)))
     (replace-selections outputs)
@@ -79,6 +80,7 @@
 ;; with newlines is also what makes a multicursor copy paste back as lines.
 (define (pipe-to-selections command)
   (unless (string? command) (error 'wrong-type-arg "a pipe needs a command string"))
+  (require-permission "pipe" command)
   (let* ((text (join (selected-texts) "\n"))
          (result (core-capture (string-append "printf '%s' " (pipe--shell-quote text)
                                               " | " command))))

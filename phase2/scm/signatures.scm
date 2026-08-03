@@ -314,9 +314,9 @@
   '(pattern string "Regular expression."))
 (define-signature "remove-selections" "Drop the selections containing a match." 'any #f 'edit
   '(pattern string "Regular expression."))
-(define-signature "pipe-to-selections" "Send the selections to a shell command and keep them; returns the bytes sent." 'integer #t 'trusted
+(define-signature "pipe-to-selections" "Send the selections to a shell command and keep them; returns the bytes sent." 'integer #t 'edit
   '(command string "Shell command receiving the selections on stdin."))
-(define-signature "pipe-selections" "Filter each selection through a shell command; returns the count." 'integer #t 'trusted
+(define-signature "pipe-selections" "Filter each selection through a shell command; returns the count." 'integer #t 'edit
   '(command string "Shell command receiving each selection on stdin."))
 (define-signature "key-bindings" "Return a mode's (key command documentation) bindings, ordered by key." 'list #f 'read
   '(mode string "Mode name."))
