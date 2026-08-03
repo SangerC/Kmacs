@@ -33,6 +33,19 @@
 ;;; denied to confined profiles exactly like the stock ones — a plugin cannot
 ;;; widen an agent's authority by existing.
 
+;; What an extension can attach to. `agent-needs-input` is the one worth having
+;; by name: it fires the moment a human becomes the bottleneck, which is exactly
+;; when something outside the editor -- a desktop notification, a phone, a light
+;; on a shelf -- should say so. The editor does not grow a notification
+;; subsystem for that; `notify-send` already exists and this is where you reach
+;; it from.
+(define-hook "agent-needs-input"
+  "An agent is waiting on a human. Receives the agent name, the request kind, and its title.")
+(define-hook "agent-turn-ended"
+  "An agent finished a turn. Receives the agent name and the stop reason.")
+(define-hook "agent-message"
+  "An agent produced visible output. Receives the agent name and the text.")
+
 (define *acp-agents* '())               ; name -> command
 (define *acp-connections* '())          ; job id -> state alist
 (define *acp-current* '())              ; client -> job id
@@ -40,11 +53,6 @@
 (define *acp-proposal-sequence* 0)
 
 (define (acp-owner) (or (core-current-client) "batch"))
-
-(define-option "acp-permission" "ask"
-  (lambda (value)
-    (and (string? value)
-         (if (member value '("ask" "allow" "deny")) #t #f))))
 
 (define-option "acp-show-thoughts" #f boolean?)
 
@@ -209,7 +217,9 @@
       (let* ((update (jget params "update"))
              (kind (jget update "sessionUpdate")))
         (cond ((equal? kind "agent_message_chunk")
-               (acp--append id (acp--content-text (jget update "content"))))
+               (let ((text (acp--content-text (jget update "content"))))
+                 (run-hook "agent-message" (acp-get id "agent") text)
+                 (acp--append id text)))
               ((equal? kind "agent_thought_chunk")
                (if (option "acp-show-thoughts")
                    (acp--append id (acp--content-text (jget update "content")))
@@ -355,9 +365,25 @@
            (acp--respond id rid '())))))
 
 ;; --- permission --------------------------------------------------------------
-;; "ask" is the default and puts the agent's own option list in the ordinary
-;; picker, which is why the reply can be sent from a callback minutes later:
-;; nothing here blocks, and the connection is not waiting on a Scheme stack.
+;; ACP's `session/request_permission` IS the integration point: under this
+;; protocol the agent does not own the decision, it hands it to the client. So
+;; there is one permission system here, not two -- this routes straight into
+;; `scm/permissions.scm`, and `permission-mode`, the remembered rules and the
+;; prompt are the same ones a pipe or anything else goes through.
+;;
+;; It is also the case the broker is BEST at. A socket EVAL cannot wait for an
+;; answer, because its reply is owed on the one event loop the human needs in
+;; order to answer, which is why that path retries. ACP is asynchronous: the
+;; JSON-RPC request simply goes unanswered until a human decides. The
+;; continuation this passes is that deferral.
+;;
+;; PIGGYBACKING THE AGENT'S CLASSIFIER. `toolCall.kind` -- read, edit, execute,
+;; fetch, delete, move, search -- is the agent's own classification of what it
+;; is about to do, and it is exactly the grain "always" wants. Keying a rule on
+;; the title instead would make "always" nearly useless, since every call's
+;; title differs; keying on the kind gives "allow every read" as one keystroke.
+;; Rebuilding that classification from the title would be inventing a worse
+;; copy of something the asker already told us.
 
 (define (acp--option-list params)
   (let ((options (jget params "options")))
@@ -377,28 +403,31 @@
                           (cons "optionId" (jget option "optionId")))
                     (list (cons "outcome" "cancelled")))))))
 
+;; A decision is expressed back in the AGENT'S vocabulary, by choosing from the
+;; option list it sent. Answering with an id it did not offer would be a
+;; protocol error dressed up as an answer.
+(define (acp--decide id rid options decision title)
+  (if (eq? decision 'allow)
+      (begin
+        (acp--append id (string-append "  · allowed: " title "\n"))
+        (acp--answer-permission id rid
+          (or (acp--option-of-kind options '("allow_once" "allow_always"))
+              (and (pair? options) (car options)))))
+      (begin
+        (acp--append id (string-append "  · denied: " title "\n"))
+        (acp--answer-permission id rid
+          (acp--option-of-kind options '("reject_once" "reject_always"))))))
+
 (define (acp--serve-permission id rid params)
   (let* ((options (acp--option-list params))
-         (policy (option "acp-permission"))
-         (title (or (jref params "toolCall" "title") "a tool call")))
-    (cond ((string=? policy "allow")
-           (acp--append id (string-append "  · allowed: " title "\n"))
-           (acp--answer-permission id rid
-             (or (acp--option-of-kind options '("allow_always" "allow_once"))
-                 (and (pair? options) (car options)))))
-          ((string=? policy "deny")
-           (acp--append id (string-append "  · denied: " title "\n"))
-           (acp--answer-permission id rid
-             (acp--option-of-kind options '("reject_always" "reject_once"))))
-          ((null? options)
-           (acp--answer-permission id rid #f))
-          (else
-           (acp--append id (string-append "  · asking: " title "\n"))
-           (open-picker-for (or (acp-get id "owner") "batch")
-             (map (lambda (option)
-                    (list (or (jget option "name") (jget option "optionId"))
-                          (lambda () (acp--answer-permission id rid option))))
-                  options))))))
+         (title (or (jref params "toolCall" "title") "a tool call"))
+         (kind (string-append "agent " (or (jref params "toolCall" "kind") "call")))
+         (owner (or (acp-get id "owner") "batch")))
+    (acp--append id (string-append "  · asking: " title "\n"))
+    (run-hook "agent-needs-input" (acp-get id "agent") kind title)
+    (let ((decision (request-permission kind title
+                      (lambda (answer) (acp--decide id rid options answer title)))))
+      decision)))
 
 ;; --- starting and prompting --------------------------------------------------
 
@@ -455,9 +484,9 @@
                    (cons "prompt" (vector (list (cons "type" "text")
                                                 (cons "text" text)))))
              (lambda (result)
-               (acp--append id (string-append "\n* "
-                                              (or (jget result "stopReason") "done")
-                                              "\n"))))
+               (let ((reason (or (jget result "stopReason") "done")))
+                 (acp--append id (string-append "\n* " reason "\n"))
+                 (run-hook "agent-turn-ended" (acp-get id "agent") reason))))
            id))))
 
 (define (acp-prompt)

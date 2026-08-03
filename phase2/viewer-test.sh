@@ -178,6 +178,16 @@ rows = viewer.styled_rows(multiline)
 assert rows[1] == "\x1b[2;36mTWO\x1b[0m"
 assert rows[2].startswith("\x1b[2;36mMORE\x1b[0m")
 
+# An approval waiting behind a dismissed prompt is the thing an editor must not
+# lose track of, so it is a standing mark on the status line rather than a
+# message that scrolls away.
+status = viewer.ANSI.sub("", viewer.screen_rows(base, None, (60, 6),
+                                                viewer.Viewports())[-1])
+assert status.endswith("(editor)"), status
+status = viewer.ANSI.sub("", viewer.screen_rows(dict(base, approvals=2), None,
+                                                (60, 6), viewer.Viewports())[-1])
+assert status.endswith("\u29d7 2 waiting"), status
+
 completion = dict(base, completion={"items": ["apple", "maple"],
                                     "index": 1, "query": "ap"})
 rows = viewer.screen_rows(completion)

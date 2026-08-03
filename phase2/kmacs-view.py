@@ -737,6 +737,12 @@ def screen_rows(model, windows=None, size=None, viewports=None):
               f"{model['client']} ({model['profile']})")
     if diagnostics:
         status += f"  ⚠ {len(diagnostics)}"
+    # An approval waiting behind a dismissed prompt is the thing an editor must
+    # not lose track of, so it is a standing mark on the status line rather than
+    # a message that scrolls away. space P answers whatever is in the queue.
+    approvals = model.get("approvals", 0)
+    if approvals:
+        status += f"  \x1b[33m⧗ {approvals} waiting\x1b[0m\x1b[7m"
     # Everything below the buffer is built first, because it is what the body
     # has to fit around: a file longer than the terminal must not push the
     # status line, the diagnostics or an open prompt off the bottom.

@@ -23,7 +23,8 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-printf '%s\n' 'human editor' 'agent editor' 'lone editor' >"$capability_map"
+printf '%s\n' 'human editor' 'agent editor' 'lone editor' 'boss trusted' \
+    >"$capability_map"
 bin/kmacs-core --server kmacs.scm 'hello world' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
 server_pid=$!
@@ -95,9 +96,12 @@ check("an agent's pipe is brokered, not refused", "ERR", response)
 check("pending is distinguishable from denied",
       '(permission-pending ("pipe awaiting approval, try again: tr a-z A-Z"))', detail)
 
-# ...and the human is looking at the four answers a person actually has
-check("the supervisor is asked, with the four answers",
-      ('OK', '("picker" ("allow once: agent: pipe tr a-z A-Z" "allow always" "deny" "deny always"))'),
+# ...and the human is looking at the answers a person actually has. The two
+# "every <kind>" entries are the grain that makes "always" useful against an
+# agent, where the detail differs on every call and the KIND does not.
+check("the supervisor is asked, at both grains",
+      ('OK', '("picker" ("allow once: agent: pipe tr a-z A-Z" "allow always"'
+              ' "allow every pipe" "deny" "deny always" "deny every pipe"))'),
       evaluate(human, '(list (mode) (picker-items))'))
 
 key("\\r")                                  # allow once
@@ -119,11 +123,12 @@ check("...and is not asked again", ("OK", "1"), pipe("cat"))
 check("the supervisor is left alone", ("OK", '"normal"'), evaluate(human, "(mode)"))
 
 pipe("id")
-for _ in range(3):
+for _ in range(4):
     key("j")
 key("\\r")                                  # deny always
 check("deny always refuses without asking again",
       ('ERR', '(permission-denied ("pipe denied: id"))'), pipe("id"))
+
 
 # the auto mode every agent client has, and its opposite
 evaluate(agent, '(set-option "permission-mode" "allow")')
@@ -152,8 +157,27 @@ check("...nor read the queue",
       ('ERR', '(capability-denied ("permission-requests is not granted"))'),
       evaluate(agent, "(permission-requests)"))
 
+# The kind grain, done LAST because a kind-wide allow would otherwise answer
+# every case after it. One answer covers a whole class of request, which is how
+# "let it get on with it" stays one keystroke rather than one per command --
+# and it is the grain an agent's own classifier hands us.
+pipe("tr a-z a-z")
+for _ in range(2):
+    key("j")
+key("\\r")                                  # allow every pipe
+check("allow every <kind> covers a command never seen before",
+      ("OK", "1"), pipe("tr A-Z A-Z"))
+check("...and an exact deny still outranks it",
+      ('ERR', '(permission-denied ("pipe denied: id"))'), pipe("id"))
+
 human.close()
 agent.close()
+
+# Clearing the rules is a TRUSTED operation -- a client that could forget them
+# could forget a "deny always" someone meant. Only a trusted profile can.
+boss = connect("boss")
+evaluate(boss, "(permission-forget-rules)")
+boss.close()
 
 # Nobody to ask is not the same as nobody objecting. The lone client is its own
 # requester, so there is no supervisor, and the answer is no.

@@ -832,6 +832,16 @@ is no such client, the answer is **no**: nobody to ask is not the same as
 nobody objecting, and a lone agent must not be able to approve its own request
 by being alone.
 
+**Rules come in two grains, because the request does.** An exact rule answers
+one request; a **kind** rule answers a whole class of them. That second grain
+is not a convenience — keying "always" on a free-text detail alone makes it
+nearly useless against an agent, where every call differs: "always allow `git
+status --short`" will not cover `git status`. The picker therefore offers *allow
+every read* beside *allow always*, and an exact rule outranks a kind rule, so
+"never this one" survives "allow everything of this sort".
+
+Where the kind comes from is the interesting part — see below.
+
 **Answering is granted to nobody.** `permission-answer` and
 `permission-requests` are in no profile's grant list. The supervisor reaches
 them through the picker and the keymap, both of which run the stored rootlet
@@ -847,6 +857,73 @@ lone-client denial. The pure decision table is in `test.sh`, where a batch
 caller is trusted however it is wrapped — `core-current-profile` reports the
 process's authority, not the injected environment's, which is precisely why the
 live test has to exist.
+
+### One permission system, and the agent's own classifier
+
+ACP's `session/request_permission` **is** the integration point: under that
+protocol the agent does not own the decision, it hands it to the client. So
+there is one permission system here and not two. The first version of the ACP
+plugin got this wrong — it had its own `acp-permission` option, its own
+ask/allow/deny, and its own picker, none of which knew about the broker. Two
+things to configure, two prompts, and only one of them could remember anything.
+That option is gone; `acp--serve-permission` calls `request-permission` like
+everything else.
+
+**ACP is the case the broker is best at.** The awkward part of the broker is
+that a socket `EVAL` cannot wait for an answer — its reply is owed on the one
+event loop the human needs *in order to* answer — so that path returns
+`pending` and retries. ACP is asynchronous, so there is nothing to work around:
+the JSON-RPC request simply goes unanswered until a human decides. The
+continuation argument to `request-permission` is that deferral, and the retry
+dance disappears.
+
+**The kind comes from the agent.** `toolCall.kind` — read, edit, execute,
+fetch, delete, move, search — is the agent's own classification of what it is
+about to do, and it is exactly the grain "always" wants:
+
+```
+allow once: batch: agent edit write /tmp/notes.txt
+allow always
+allow every agent edit
+deny
+deny always
+deny every agent edit
+```
+
+Rebuilding that classification by pattern-matching the title would be inventing
+a worse copy of something the asker already told us. Answering is expressed
+back in the agent's own vocabulary too, by choosing from the option list it
+sent — replying with an `optionId` it never offered would be a protocol error
+dressed up as an answer.
+
+One caveat that stays true: an agent may apply its own configuration *before*
+asking. If a tool is pre-approved in the agent's own settings it never reaches
+us. We cannot see that and arguably should not — so "one approval point" holds
+for everything the agent chooses to ask about, which is not a guarantee that it
+asks about everything.
+
+### Knowing without looking
+
+Three surfaces, in increasing order of how far away you are.
+
+The **prompt** is already a global overlay: `screen_rows` paints the picker
+below whatever buffer you are in, so an approval never requires navigating to
+the agent's transcript.
+
+The **status line** carries a standing count — `⧗ 2 waiting` — beside the
+diagnostics mark. That exists because a message scrolls away and a dismissed
+picker leaves nothing behind; an approval waiting in the queue is precisely the
+thing an editor must not lose track of. `space P` answers whatever is in it.
+
+Anything **outside the editor** is a hook, not a feature. The ACP plugin
+declares `agent-needs-input`, `agent-turn-ended`, and `agent-message`, and the
+broker declares `permission-requested` and `permission-answered`.
+`agent-needs-input` is the one worth having by name: it fires the moment a
+human becomes the bottleneck. `95-agent-notify.scm` is the shipped example —
+it probes for `notify-send`, `terminal-notifier` or `osascript`, and fires one
+as a **background job** rather than a capture, because a wedged notifier must
+not hold the event loop the agent and the human are both waiting on. The editor
+does not grow a notification subsystem when three of them are already installed.
 
 ### Discoverability
 
@@ -1182,6 +1259,7 @@ copy it to `~/.config/kmacs/`.
 | `80-org.scm` | org mode: outline folding, TODO keywords, an agenda — `space m` |
 | `90-org-roam.scm` | a Zettelkasten over those files: nodes, links, backlinks — `space r` |
 | `91-org-roam-dailies.scm` | one note per day, as a capture template — `space r d` |
+| `95-agent-notify.scm` | desktop notification when an agent is waiting on you |
 
 They are all compositions over existing pieces rather than new operations, so
 they inherit multicursor behaviour and undo grouping without asking for it, and

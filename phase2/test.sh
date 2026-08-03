@@ -4144,6 +4144,24 @@ assert_eq "the built-in path carries the limit and the tool does not" \
                (set-option "diff-tool" "auto")
                (list built-in refused (ediff-compute "A" "B")))))')"
 
+# Notifying you when you are not looking at the editor. The prompt is already a
+# global overlay and the status line already carries a standing count; what
+# neither can do is reach you in a browser. That is `notify-send`'s job, so this
+# is a hook and a shipped example rather than a notification subsystem.
+assert_eq "a configured notifier wins, and a missing one is reported not raised" \
+    '("my-notifier --urgent" #f #f)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin (set-option "notify-command" "my-notifier --urgent")
+                (let ((configured (notify-command)))
+                  (set-option "notify-command" "")
+                  (list configured (notify-command) (notify "nobody home"))))')"
+
+assert_eq "the agent hooks exist and are attached" '(#t #t #t)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(list (and (member "agent-needs-input" (hook-names)) #t)
+               (and (member "agent-turn-ended" (hook-names)) #t)
+               (pair? (get-entry "agent-needs-input" *hooks*)))')"
+
 # org-roam: a Zettelkasten with no database. Emacs's version keeps a SQLite
 # index and the index is most of the package; here the files ARE the record and
 # a per-file mtime cache is the only thing standing in for a database.

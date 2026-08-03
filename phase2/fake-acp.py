@@ -73,7 +73,8 @@ def handle_prompt(session, request_id):
 
     decision = call("session/request_permission", {
         "sessionId": session,
-        "toolCall": {"toolCallId": "t2", "title": "write " + TARGET},
+        "toolCall": {"toolCallId": "t2", "kind": "edit",
+                     "title": "write " + TARGET},
         "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
                     {"optionId": "no", "name": "Reject", "kind": "reject_once"}],
     })

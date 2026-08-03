@@ -104,6 +104,7 @@
     "\"inlayHints\":" (inlay-hints-view-json) ","
     "\"highlights\":" (highlights-view-json) ","
     "\"folds\":[" (join (map fold-json (buffer-folds)) ",") "],"
+    "\"approvals\":" (number->string (permission-pending-count)) ","
     "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
     "\"messages\":["
     (join (map (lambda (item) (string-append "\"" (json-escape item) "\""))
@@ -229,6 +230,7 @@
       "\"highlights\":[" (join (map highlight-json
                                     (view-window-highlights start end)) ",") "],"
       "\"folds\":[" (join (map fold-json (window-folds start end)) ",") "],"
+      "\"approvals\":" (number->string (permission-pending-count)) ","
       "\"windowCount\":" (number->string (window-count)) ","
       "\"activity\":[" (join (map activity-json (client-activity)) ",") "],"
       "\"messages\":["

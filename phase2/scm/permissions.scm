@@ -35,9 +35,17 @@
     (and (string? value)
          (if (member value '("ask" "allow" "deny")) #t #f))))
 
-(define *permission-rules* '())         ; (kind detail) -> allow | deny, kept
+;; Rules come in two grains, because the request does. An exact rule answers one
+;; request; a KIND rule answers a whole class of them -- every read, every
+;; execute -- and that grain exists because the asker already classified the
+;; call. Keying "always" on a free-text detail alone makes it nearly useless
+;; against an agent, where every call differs: "always allow `git status
+;; --short`" will not cover `git status`. Trusting the classification the asker
+;; already did is better than inventing a matcher to recover it.
+(define *permission-rules* '())         ; kind\ndetail -> allow | deny
+(define *permission-kind-rules* '())    ; kind -> allow | deny
 (define *permission-grants* '())        ; (kind detail client), one shot
-(define *permission-pending* '())       ; (id kind detail client)
+(define *permission-pending* '())       ; (id kind detail client continuations)
 (define *permission-sequence* 0)
 
 (define (permission--key kind detail) (string-append kind "\n" detail))
@@ -47,17 +55,34 @@
 
 (define (permission-forget-rules)
   (set! *permission-rules* '())
+  (set! *permission-kind-rules* '())
   (set! *permission-grants* '())
   #t)
 
+;; The exact rule wins over the kind rule, so "never this one" survives "allow
+;; everything of this sort" -- the specific answer is the more recent thought.
 (define (permission--rule kind detail)
-  (let ((entry (get-entry (permission--key kind detail) *permission-rules*)))
-    (and entry (string->symbol entry))))
+  (let ((exact (get-entry (permission--key kind detail) *permission-rules*))
+        (broad (get-entry kind *permission-kind-rules*)))
+    (cond (exact (string->symbol exact))
+          (broad (string->symbol broad))
+          (else #f))))
 
 (define (permission--remember kind detail decision)
   (set! *permission-rules*
         (put-entry (permission--key kind detail) decision *permission-rules*))
   decision)
+
+(define (permission--remember-kind kind decision)
+  (set! *permission-kind-rules*
+        (put-entry kind decision *permission-kind-rules*))
+  decision)
+
+(define (permission-kind-rules) (reverse *permission-kind-rules*))
+
+;; What the status line counts. An approval waiting behind a dismissed picker
+;; is the thing an editor must not lose track of.
+(define (permission-pending-count) (length *permission-pending*))
 
 ;; A one-shot grant is what "allow once" leaves behind for the retry to consume.
 ;; It is keyed on the CLIENT as well as the request, so approving something for
@@ -109,6 +134,19 @@
            (car rest))
           (else (loop (cdr rest))))))
 
+;; A second asker for the same pending thing joins the queue behind the same
+;; question rather than raising a second one; both are answered at once.
+(define (permission--attach entry continuation)
+  (when continuation
+    (set! *permission-pending*
+          (map (lambda (item)
+                 (if (= (car item) (car entry))
+                     (list (car item) (cadr item) (caddr item) (cadddr item)
+                           (cons continuation (list-ref item 4)))
+                     item))
+               *permission-pending*)))
+  'pending)
+
 ;; The four answers every agent client offers, because they are the four a
 ;; person actually has: yes, yes and stop asking, no, no and stop asking.
 (define (permission--prompt entry)
@@ -120,48 +158,76 @@
            (list (list (string-append "allow once: " client ": " kind " " detail)
                        (lambda () (permission-answer id "once")))
                  (list "allow always" (lambda () (permission-answer id "always")))
+                 (list (string-append "allow every " kind)
+                       (lambda () (permission-answer id "kind")))
                  (list "deny" (lambda () (permission-answer id "deny")))
-                 (list "deny always" (lambda () (permission-answer id "never"))))))))
+                 (list "deny always" (lambda () (permission-answer id "never")))
+                 (list (string-append "deny every " kind)
+                       (lambda () (permission-answer id "never-kind"))))))))
 
-(define (permission--enqueue kind detail client)
-  (if (permission--already-pending kind detail client)
-      'pending
-      (let ((entry (begin (set! *permission-sequence* (+ *permission-sequence* 1))
-                          (list *permission-sequence* kind detail client))))
-        (set! *permission-pending* (cons entry *permission-pending*))
-        (if (not (permission--prompt entry))
-            ;; nobody to ask is not the same as nobody objecting
-            (begin (permission--drop (car entry))
-                   (message-for #f (string-append "no one to approve " kind
-                                                  " for " client))
-                   'deny)
-            (begin (message-for #f (string-append client " is asking to " kind
-                                                  ": " detail))
-                   (run-hook "permission-requested" kind detail client)
-                   'pending)))))
+(define (permission--enqueue kind detail client continuation)
+  (let ((existing (permission--already-pending kind detail client)))
+    (if existing
+        (permission--attach existing continuation)
+        (let ((entry (begin (set! *permission-sequence* (+ *permission-sequence* 1))
+                            (list *permission-sequence* kind detail client
+                                  (if continuation (list continuation) '())))))
+          (set! *permission-pending* (cons entry *permission-pending*))
+          (if (not (permission--prompt entry))
+              ;; nobody to ask is not the same as nobody objecting
+              (begin (permission--drop (car entry))
+                     (message-for #f (string-append "no one to approve " kind
+                                                    " for " client))
+                     (permission--settle (if continuation (list continuation) '())
+                                         'deny))
+              (begin (message-for #f (string-append client " is asking to " kind
+                                                    ": " detail))
+                     (notify-all-views)
+                     (run-hook "permission-requested" kind detail client)
+                     'pending))))))
+
+;; Every waiting caller gets the same answer, and a handler that raises must not
+;; stop the others from being told.
+(define (permission--settle continuations decision)
+  (for-each (lambda (continuation)
+              (catch #t
+                (lambda () (continuation decision))
+                (lambda failure (message "permission continuation error"))))
+            continuations)
+  decision)
 
 (define-hook "permission-requested"
   "A confined client asked for something guarded. Receives the kind, the detail, and the client.")
 
 ;; allow | deny | pending. `pending` means a human is being asked; the caller
 ;; should report that and be tried again, not spin.
-(define (request-permission kind detail)
+;; An optional CONTINUATION is what lets an asynchronous caller wait properly
+;; rather than retry. A socket EVAL cannot: its answer is the reply to a request
+;; already in flight on the one event loop the human also needs. An ACP agent
+;; can, because its protocol is asynchronous -- so it simply does not get its
+;; JSON-RPC reply until a human answers, which is what a person expects and
+;; what the retry dance was standing in for.
+(define (request-permission kind detail . rest)
   (unless (and (string? kind) (string? detail))
     (error 'wrong-type-arg "a permission request needs a kind and a detail"))
-  (let ((client (or (core-current-client) "batch"))
-        (rule (permission--rule kind detail))
-        (mode (option "permission-mode")))
-    (cond (rule rule)
-          ((permission--take-grant kind detail client) 'allow)
-          ((string=? mode "allow") 'allow)
-          ((string=? mode "deny") 'deny)
-          (else (permission--enqueue kind detail client)))))
+  (let* ((continuation (if (null? rest) #f (car rest)))
+         (waiting (if continuation (list continuation) '()))
+         (client (or (core-current-client) "batch"))
+         (rule (permission--rule kind detail))
+         (mode (option "permission-mode")))
+    (cond (rule (permission--settle waiting rule))
+          ((permission--take-grant kind detail client)
+           (permission--settle waiting 'allow))
+          ((string=? mode "allow") (permission--settle waiting 'allow))
+          ((string=? mode "deny") (permission--settle waiting 'deny))
+          (else (permission--enqueue kind detail client continuation)))))
 
 (define (permission-answer id answer)
   (let ((entry (permission--find (if (string? id) (string->number id) id))))
     (if (not entry)
         (begin (message "no such permission request") #f)
-        (let ((kind (cadr entry)) (detail (caddr entry)) (client (cadddr entry)))
+        (let ((kind (cadr entry)) (detail (caddr entry)) (client (cadddr entry))
+              (waiting (list-ref entry 4)))
           (permission--drop (car entry))
           (cond ((string=? answer "once")
                  (permission--grant kind detail client)
@@ -169,10 +235,20 @@
                 ((string=? answer "always")
                  (permission--remember kind detail "allow")
                  (message (string-append "allowed always: " kind " " detail)))
+                ((string=? answer "kind")
+                 (permission--remember-kind kind "allow")
+                 (message (string-append "allowed every " kind)))
                 ((string=? answer "never")
                  (permission--remember kind detail "deny")
                  (message (string-append "denied always: " kind " " detail)))
+                ((string=? answer "never-kind")
+                 (permission--remember-kind kind "deny")
+                 (message (string-append "denied every " kind)))
                 (else (message (string-append "denied: " kind " " detail))))
+          (permission--settle waiting
+                              (if (member answer '("once" "always" "kind"))
+                                  'allow 'deny))
+          (notify-all-views)
           (run-hook "permission-answered" kind detail client)
           answer))))
 
