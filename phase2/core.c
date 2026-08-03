@@ -14,6 +14,9 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -140,7 +143,12 @@ static s7_pointer core_all_views_changed(s7_scheme *sc, s7_pointer args);
 #define log_capacity (active_buffer->history_space)
 #define buffer_version (active_buffer->version)
 #define initial_buffer_length (active_buffer->initial_length)
-static bool server_running = true;
+/* Set from a signal handler, so it must be sig_atomic_t and volatile and
+   nothing else may happen there: the handler's whole job is to let the event
+   loop notice and run the ordinary shutdown, which is what kills the children.
+   Without it a plain SIGTERM -- closing the terminal, a service manager, ^C --
+   killed the editor outright and every subprocess it had started survived. */
+static volatile sig_atomic_t server_running = 1;
 static const char *current_client_name;
 static const char *current_client_profile;
 
@@ -2379,7 +2387,7 @@ static s7_pointer core_journal_recover(s7_scheme *sc, s7_pointer args)
 static s7_pointer core_stop(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
-    server_running = false;
+    server_running = 0;
     return s7_t(sc);
 }
 
@@ -2918,6 +2926,32 @@ static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t lengt
                         done ? s7_make_integer(sc, status) : s7_f(sc)));
 }
 
+/* What a spawned child does before exec, and the reason it is worth doing.
+
+   A job is `sh -c <command>`, so a pipeline or a command the shell does not
+   exec into is TWO processes or more. Signalling only the pid we forked kills
+   the shell and orphans everything it started -- which is why the child leads
+   its own PROCESS GROUP here and every kill below targets the group.
+
+   PR_SET_PDEATHSIG is the only mechanism that survives the editor being
+   SIGKILLed or segfaulting: no handler of ours can run then, so the kernel has
+   to do it. It is Linux-only and it applies to this child alone, not to a
+   pipeline it may go on to build, so it is a floor and not a guarantee -- see
+   stop_jobs for the part that covers the rest. The getppid check closes the
+   race where the parent dies between the fork and the prctl, in which case the
+   signal would never be armed and this child would already be an orphan. */
+static void prepare_child(pid_t parent)
+{
+    setpgid(0, 0);
+#ifdef __linux__
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    if (getppid() != parent)
+        _exit(0);
+#else
+    (void)parent;
+#endif
+}
+
 static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
 {
     s7_pointer command = s7_car(args);
@@ -2931,6 +2965,7 @@ static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
     int descriptors[2];
     if (pipe(descriptors) < 0)
         return core_error(sc, "process-error", strerror(errno));
+    pid_t parent = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         int saved = errno;
@@ -2939,6 +2974,7 @@ static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "process-error", strerror(saved));
     }
     if (pid == 0) {
+        prepare_child(parent);
         close(descriptors[0]);
         dup2(descriptors[1], STDOUT_FILENO);
         dup2(descriptors[1], STDERR_FILENO);
@@ -2946,6 +2982,7 @@ static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
         execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
         _exit(127);
     }
+    setpgid(pid, pid);                  /* also here; the child races us */
     close(descriptors[1]);
     int flags = fcntl(descriptors[0], F_GETFL, 0);
     if (flags >= 0)
@@ -2982,6 +3019,7 @@ static s7_pointer core_spawn_process(s7_scheme *sc, s7_pointer args)
         close(out_pipe[1]);
         return core_error(sc, "process-error", strerror(saved));
     }
+    pid_t parent = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         int saved = errno;
@@ -2992,6 +3030,7 @@ static s7_pointer core_spawn_process(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "process-error", strerror(saved));
     }
     if (pid == 0) {
+        prepare_child(parent);
         dup2(in_pipe[0], STDIN_FILENO);
         dup2(out_pipe[1], STDOUT_FILENO);
         close(in_pipe[0]);
@@ -3001,6 +3040,7 @@ static s7_pointer core_spawn_process(s7_scheme *sc, s7_pointer args)
         execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
         _exit(127);
     }
+    setpgid(pid, pid);                  /* also here; the child races us */
     close(out_pipe[1]);
     close(in_pipe[0]);
     int flags = fcntl(out_pipe[0], F_GETFL, 0);
@@ -3086,6 +3126,9 @@ static s7_pointer core_job_kill(s7_scheme *sc, s7_pointer args)
     AsyncJob *job = find_job(s7_integer(id_value));
     if (!job)
         return s7_f(sc);
+    /* the GROUP: `sh -c` may not have exec'd into the command, and a pipeline
+       is several processes -- signalling the shell alone orphans the rest */
+    kill(-job->pid, SIGTERM);
     kill(job->pid, SIGTERM);
     return s7_t(sc);
 }
@@ -3852,11 +3895,16 @@ static void reap_jobs(s7_scheme *sc)
     }
 }
 
+/* Every child, by process group, on the way out. PR_SET_PDEATHSIG covers the
+   direct child when the editor is killed outright; this covers everything that
+   child started, which nothing in the kernel will do for us. */
 static void stop_jobs(void)
 {
     for (size_t i = 0; i < MAX_JOBS; ++i)
-        if (jobs[i].pid > 0)
+        if (jobs[i].pid > 0) {
+            kill(-jobs[i].pid, SIGTERM);
             kill(jobs[i].pid, SIGTERM);
+        }
     for (size_t i = 0; i < MAX_JOBS; ++i) {
         if (jobs[i].pid <= 0)
             continue;
@@ -4076,9 +4124,30 @@ static int run_server(const char *image, const char *initial_text, const char *s
     return 0;
 }
 
+static void request_shutdown(int signal_number)
+{
+    (void)signal_number;
+    server_running = 0;
+}
+
+/* SA_RESETHAND so a second signal takes the default action: if the ordinary
+   shutdown is itself wedged, the user's second ^C must still work rather than
+   being swallowed by a handler that already ran. */
+static void install_shutdown_handlers(void)
+{
+    struct sigaction action = {0};
+    action.sa_handler = request_shutdown;
+    action.sa_flags = SA_RESETHAND;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGTERM, &action, NULL);
+    sigaction(SIGINT, &action, NULL);
+    sigaction(SIGHUP, &action, NULL);
+}
+
 int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN);
+    install_shutdown_handlers();
     if (argc == 4)
         return run_batch(argv[1], argv[2], argv[3]);
     if (argc == 5 && strcmp(argv[1], "--server") == 0)

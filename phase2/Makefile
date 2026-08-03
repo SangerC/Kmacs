@@ -43,6 +43,7 @@ test: $(BIN)
 	./acp-test.sh
 	./config-test.sh
 	./permission-test.sh
+	./lifecycle-test.sh
 
 clean:
 	rm -rf bin

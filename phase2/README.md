@@ -2763,6 +2763,66 @@ so the owner re-derives them: `set-folds` replaces the whole list, and a
 Anything the owner does not re-assert is dropped — which fails toward "things
 unfolded" rather than "the viewer hid the wrong lines".
 
+### Subprocesses outliving the editor
+
+A long-lived child stopped being hypothetical some time ago: a language server,
+an ACP agent, a `tmux -CC` client. An agent that survives the editor is not
+just a stray process — it holds a model session open and keeps costing money,
+and nothing will ever tell it to stop.
+
+Three defects, found by testing rather than by reasoning:
+
+**There were no signal handlers at all.** `stop_jobs` ran only at the end of a
+clean `run_server`, so a plain `SIGTERM` — closing the terminal, a service
+manager, `^C` — killed the editor outright and every subprocess it had started
+survived. A handler now sets a flag the event loop notices, so the ordinary
+shutdown runs. `SA_RESETHAND`, so a second signal takes the default action: if
+shutdown is itself wedged, the user's second `^C` must still work.
+
+**Killing a job killed the shell, not the job.** A job is `sh -c <command>`, so
+a pipeline is several processes and dash does not always exec into the first
+one. Signalling the pid we forked orphaned everything it started — including
+through `job-kill`, which looked like it worked. Each child now leads its own
+**process group** and every kill targets the group, which is what `core-capture`
+had been doing all along for its timeouts.
+
+**A SIGKILLed editor can run nothing**, so the kernel has to do it:
+`PR_SET_PDEATHSIG` (Linux) makes the child receive `SIGTERM` when we die. There
+is a race — if the editor dies between the fork and the prctl the signal is
+never armed — closed by re-checking `getppid` and exiting if it already moved.
+
+What that leaves is exact, and `lifecycle-test.sh` asserts it rather than
+hoping:
+
+| editor ends by | the shell we forked | what it forked |
+|---|---|---|
+| clean exit | killed, by group | killed, by group |
+| `SIGTERM` / `INT` / `HUP` | killed, by group | killed, by group |
+| `SIGKILL`, segfault | killed, by `PDEATHSIG` | **survives** |
+
+The residue is real: `PDEATHSIG` reaches the process we forked and not what
+that process went on to fork. The obvious patch — wrapping every command in
+`trap "kill 0" TERM` — does not work, because a shell defers a trap until the
+foreground command finishes, and the usual `cmd & wait` workaround redirects a
+background job's stdin from `/dev/null`, which breaks every stdio protocol
+child. Papering over the gap with something that breaks the main case is worse
+than naming it.
+
+And the main case is covered anyway, by the protocol rather than by us: **an
+LSP or ACP agent reads stdin**, so when the editor dies its end of the pipe
+closes, the agent reads EOF, and it exits. That is asserted too — a real child
+blocked on `stdin.read()` is reaped after the editor is `SIGKILL`ed. The test
+also fails if the *shell* ever survives, which would mean `PDEATHSIG` had
+silently stopped working, and it fails loudly if grandchildren ever *stop*
+leaking, so an improvement cannot rot into a stale paragraph here.
+
+**tmux is the opposite case, deliberately.** A `tmux -CC` client is our child
+and dies with us; the tmux *server* is designed to outlive its clients, and
+that is the feature — your shells keep running and you reattach. So the thing
+to be careful about there is not orphaning but the reverse: attach to a *named*
+session rather than creating a new one each time, or a crash-and-restart loop
+leaves a drift of detached sessions nobody will ever look at again.
+
 ### Collecting a list under construction
 
 A native primitive that builds a list must keep its accumulator somewhere the
