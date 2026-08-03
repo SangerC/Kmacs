@@ -4084,18 +4084,63 @@ six
              (handle-key \"q\")
              (list text (window-count) (mode) (ediff-session))))")"
 
-# the LCS is quadratic, so it refuses rather than hanging: a wedged editor with
-# no explanation is a worse answer than "too big"
-assert_eq "the guards refuse rather than hang or lie" \
-    '(#f #f #f #f ("a buffer is not different from itself" "the buffers are identical" "no such buffer" "too large to diff: over 10 lines"))' \
+assert_eq "the guards refuse rather than lie" \
+    '(#f #f #f ("a buffer is not different from itself" "the buffers are identical" "no such buffer"))' \
     "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
         '(begin
            (core-buffer-create "S" "same\n")
            (core-buffer-create "T" "same\n")
-           (core-buffer-create "Big" (apply string-append (repeat "x\n" 30)))
            (list (ediff-start "S" "S") (ediff-start "S" "T") (ediff-start "S" "gone")
-                 (begin (set-option "ediff-line-limit" 10) (ediff-start "S" "Big"))
                  (messages)))')"
+
+# diff'"'"'s DEFAULT output is already a two-sided hunk list -- `2c2`, `5c5,6`,
+# `1a2,3`, `2,3d1` -- which is what makes an external tool a better fit here
+# than unified output, where the ranges are padded with context.
+assert_eq "diff's own output format parses straight into hunks" \
+    '(((1 2 1 2) (4 5 4 6)) ((1 1 1 3)) ((1 3 1 1)) ())' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(list (ediff-parse-diff "2c2\n< two\n---\n> TWO\n5c5,6\n< five\n---\n> FIVE\n> six\n")
+               (ediff-parse-diff "1a2,3\n> x\n> y\n")
+               (ediff-parse-diff "2,3d1\n< x\n< y\n")
+               (ediff-parse-diff ""))')"
+
+# Differential test: the tool and the built-in walk on the same inputs. This is
+# what holds the parser honest -- diff is the reference implementation, and a
+# range converted wrongly shows up here rather than as a corrupted copy. It is
+# NOT a claim that the two must agree on everything: where several shortest
+# edit scripts exist either may pick a different one, so these are the cases
+# checked rather than a property asserted.
+assert_eq "the external and built-in diffs agree on these" \
+    '(#t #t #t #t #t #t #t #t)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(map (lambda (pair)
+                (equal? (ediff-external (car pair) (cadr pair))
+                        (ediff-hunks (merge-lines (car pair))
+                                     (merge-lines (cadr pair)))))
+              (list (list "one\ntwo\nthree\nfour\nfive\n"
+                          "one\nTWO\nthree\nfour\nFIVE\nsix\n")
+                    (list "a\nb\n" "a\nx\ny\nb\n")
+                    (list "a\nx\ny\nb\n" "a\nb\n")
+                    (list "" "a\nb\n")
+                    (list "a\nb\n" "")
+                    (list "same\n" "same\n")
+                    (list "no trailing" "no trailing\n")
+                    (list "1\n2\n3\n4\n5\n6\n" "1\n3\n5\n")))')"
+
+# The line limit belongs to the FALLBACK alone. Applying it when a real diff is
+# available would refuse work that would have taken milliseconds.
+assert_eq "the built-in path carries the limit and the tool does not" \
+    '(((1 2 1 2)) #f ((1 2 1 2)))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin
+           (core-buffer-create "A" "one\ntwo\nthree\n")
+           (core-buffer-create "B" "one\nTWO\nthree\n")
+           (set-option "diff-tool" "none")
+           (let ((built-in (ediff-compute "A" "B")))
+             (set-option "ediff-line-limit" 2)
+             (let ((refused (ediff-compute "A" "B")))
+               (set-option "diff-tool" "auto")
+               (list built-in refused (ediff-compute "A" "B")))))')"
 
 # org-roam: a Zettelkasten with no database. Emacs's version keeps a SQLite
 # index and the index is most of the package; here the files ARE the record and

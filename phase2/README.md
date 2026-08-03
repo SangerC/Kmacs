@@ -1134,13 +1134,57 @@ work through a file.
 `g` re-diffs, `q` ends it. `a` and `b` name the **panes**, not directions, which
 is how ediff reads them.
 
-The diff is the LCS already in `merge.scm`, written for three-way disk reloads.
-What that walk does not produce is *both* sides' line ranges — a three-way merge
-only needs the base's — so the walk is redone here over the same matrix, giving
-`(left-start left-end right-start right-end)` per hunk, with a pure insertion
-as an empty range on one side.
+**The diff comes from `diff`**, for the same reason the clipboard comes from
+`xclip`: it is a program that reads text and writes text, so it is a pipe and
+not a feature. Writing a Myers implementation here would have been implementing
+a dependency that is already installed.
 
-Three things follow from how it is built:
+Its **default** output format is the reason this fits so well:
+
+```
+2c2
+5c5,6
+1a2,3
+2,3d1
+```
+
+That is already a two-sided hunk list — both sides' line ranges, no context
+padding — which is exactly what a side-by-side comparison needs and what
+unified output would make us reconstruct. It is also the most portable thing
+diff has: POSIX specifies that format and every diff prints it with no flags.
+Converting it is arithmetic on two ranges, since `a` carries the line *after*
+which to insert, which as a 0-based insertion point is already the right
+number, and `d` says the same about the other side.
+
+The tool is **registered by name and selected by name**, exactly as clipboard
+providers are, and for the same reason: `set-option` is granted to the editor
+profile, so an option holding a command string would let a confined agent name
+any program and have the editor run it. Registering is trusted; choosing among
+what is registered is not.
+
+The buffers are written to a `mktemp -d` directory from Scheme rather than
+echoed through the shell — a command line has a length limit and a buffer does
+not, and `printf '%s'` with a megabyte of quoted text is how that limit gets
+discovered in production.
+
+Four things follow:
+
+**There is still a built-in fallback**, because an editor that cannot compare
+two buffers in a bare container is worse than a slow one. That path is the LCS
+already in `merge.scm`, written for three-way disk reloads; what that walk does
+not produce is *both* sides' ranges — a three-way merge only needs the base's —
+so it is redone over the same matrix. It is O(n·m), so `ediff-line-limit`
+applies **to it alone**: applying the limit when a real diff is available would
+refuse work that takes milliseconds. Measured here, 4000 lines a side: one
+second built-in, 8 ms through `diff` (42 ms wall against a 34 ms baseline).
+20 000 lines a side is 31 ms through `diff` and would need gigabytes built-in.
+
+**Both paths are held to producing the same hunks** by a test that runs them
+against each other. `diff` is the reference implementation, so a range
+converted wrongly shows up as a test failure rather than as a corrupted copy.
+That is not a claim they must agree on *everything* — where several shortest
+edit scripts exist either may pick a different one — so the test names the
+cases it checks rather than asserting a property.
 
 **Both windows move together.** A side-by-side diff whose two halves are
 looking at different parts of their files is not showing you a comparison.
@@ -1150,13 +1194,6 @@ other client's view work without this knowing they exist. It edits the
 **buffer**, not the file — saving is still yours. The hunk list is then
 *recomputed* rather than patched, because a copy can merge two neighbouring
 hunks into none, and guessing at that is how a diff view starts lying.
-
-**The LCS is O(n·m) and it refuses rather than hanging.** Measured here: 500
-lines a side is imperceptible, 2000 is 200 ms, 4000 is a second, and it keeps
-squaring. `ediff-line-limit` defaults to 4000 and over it you get "too big" — a
-wedged editor with no explanation is a worse answer. Fixing that properly means
-a real diff algorithm (Myers), which is a worthwhile thing to want and not a
-thing to smuggle in under a plugin.
 
 ### magit, as string work
 

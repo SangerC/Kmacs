@@ -9,17 +9,31 @@
 ;;; choosing it — which is what makes `n a n a` a sensible way to work through
 ;;; a file.
 ;;;
-;;; The diff is the LCS in `merge.scm`, which already existed for three-way
-;;; disk reloads and produces exactly the hunks a two-way comparison wants.
-;;; What it does not produce is BOTH sides' line ranges — a three-way merge
-;;; only needs the base's — so the walk is redone here over the same matrix.
+;;; The diff comes from `diff`, for the same reason the clipboard comes from
+;;; `xclip`: it is a program that reads text and writes text, so it is a pipe
+;;; and not a feature. Its DEFAULT output format — `2c2`, `5c5,6`, `1a2,3`,
+;;; `2,3d1` — is already a two-sided hunk list, which is exactly what a
+;;; side-by-side comparison needs and what unified output would make us
+;;; reconstruct from context lines. It is also the most portable thing diff
+;;; has: POSIX specifies that format, and every diff prints it with no flags.
 ;;;
-;;; That matrix is O(n·m), in time and in memory. Measured on this machine:
-;;; 500 lines a side is imperceptible, 2000 is 200ms, 4000 is a second, and it
-;;; keeps squaring. So there is a limit and it REFUSES rather than hanging;
-;;; a wedged editor with no explanation is a worse answer than "too big".
-;;; Fixing that properly means a real diff algorithm (Myers), which is a
-;;; worthwhile thing to want and not a thing to smuggle in under a plugin.
+;;; There is a built-in fallback, because an editor that cannot compare two
+;;; buffers in a bare container is worse than a slow one. That path is the LCS
+;;; in `merge.scm`, which already existed for three-way disk reloads. What it
+;;; does not produce is BOTH sides' line ranges — a three-way merge only needs
+;;; the base's — so the walk is redone here over the same matrix. It is
+;;; O(n·m) in time and memory: 500 lines a side is imperceptible, 2000 is
+;;; 200ms, 4000 is a second, and it keeps squaring, so `ediff-line-limit`
+;;; applies to it alone and it refuses rather than hanging. A real `diff` is
+;;; a Myers implementation with thirty years of heuristics on it, and both
+;;; paths are held to producing the same hunks by a test that runs them
+;;; against each other.
+;;;
+;;; The tool is REGISTERED by name and selected by name, exactly as clipboard
+;;; providers are, and for the same reason: `set-option` is granted to the
+;;; editor profile, so an option holding a command string would let a confined
+;;; agent name any program and have the editor run it. Registering is trusted;
+;;; choosing among what is registered is not.
 ;;;
 ;;; Copying a hunk is an ordinary transaction, so it participates in undo, the
 ;;; change stream, and every other client's view — an ediff session is not a
@@ -60,6 +74,144 @@
                  (loop (cdr rest) (+ index 1)
                        (+ at (core-byte-length (car rest)))))))))
 
+;; --- the external diff ----------------------------------------------------------
+;; A provider is a command that reads two file arguments and writes POSIX
+;; default diff output. Nothing a client says is ever interpolated into one.
+
+(define *ediff-providers* '())          ; name -> command
+(define *ediff-provider-order* '())
+(define *ediff-detected* 'unknown)      ; cached probe: a name, or #f
+
+(define (register-diff-provider name command)
+  (unless (and (string? name) (string? command))
+    (error 'wrong-type-arg "a diff provider needs a name and a command"))
+  (set! *ediff-providers* (put-entry name command *ediff-providers*))
+  (unless (member name *ediff-provider-order*)
+    (set! *ediff-provider-order* (append *ediff-provider-order* (list name))))
+  (set! *ediff-detected* 'unknown)
+  name)
+
+(define (diff-providers) *ediff-provider-order*)
+
+(register-diff-provider "diff" "diff")
+
+(define-option "diff-tool" "auto"
+  (lambda (value)
+    (and (string? value)
+         (or (string=? value "auto") (string=? value "none")
+             (member value (diff-providers)) #f)
+         #t)))
+
+(define (ediff--program command)
+  (let ((space (string-position " " command)))
+    (if space (substring command 0 space) command)))
+
+(define (ediff--available? command)
+  (= 0 (car (core-capture (string-append "command -v " (ediff--program command)
+                                         " >/dev/null 2>&1")))))
+
+;; A diff tool does not appear and disappear mid-session, so the probe is
+;; remembered; paying a subprocess to ask before every comparison would be silly.
+(define (diff-provider)
+  (let ((chosen (option "diff-tool")))
+    (cond ((string=? chosen "none") #f)
+          ((not (string=? chosen "auto")) chosen)
+          ((not (eq? *ediff-detected* 'unknown)) *ediff-detected*)
+          (else
+           (let ((found (let loop ((rest *ediff-provider-order*))
+                          (cond ((null? rest) #f)
+                                ((ediff--available?
+                                   (get-entry (car rest) *ediff-providers*))
+                                 (car rest))
+                                (else (loop (cdr rest)))))))
+             (set! *ediff-detected* found)
+             found)))))
+
+;; `2,3c4` and friends: digits and commas, one of a/c/d, digits and commas.
+;; Every other line diff prints -- `<`, `>`, `---`, `\ No newline...` -- fails
+;; the very first character test, which is why this needs no state.
+(define (ediff--range text)
+  (let ((comma (string-position "," text)))
+    (let ((left (string->number (if comma (substring text 0 comma) text)))
+          (right (string->number (if comma (substring text (+ comma 1)) text))))
+      (and (integer? left) (integer? right) (list left right)))))
+
+(define (ediff--header line)
+  (let ((size (string-length line)))
+    (let loop ((at 0))
+      (cond ((>= at size) #f)
+            ((memv (string-ref line at) '(#\a #\c #\d))
+             (let ((left (ediff--range (substring line 0 at)))
+                   (right (ediff--range (substring line (+ at 1)))))
+               (and left right (list (string-ref line at) left right))))
+            ((or (char-numeric? (string-ref line at))
+                 (char=? (string-ref line at) #\,))
+             (loop (+ at 1)))
+            (else #f)))))
+
+;; diff counts lines from 1 and states ranges inclusively; a hunk here is
+;; half-open and counts from 0. An `a` carries the line AFTER which to insert,
+;; which as a 0-based insertion point is already the right number -- and a `d`
+;; says the same thing about the other side.
+(define (ediff--hunk-of kind left right)
+  (cond ((char=? kind #\a)
+         (list (car left) (car left) (- (car right) 1) (cadr right)))
+        ((char=? kind #\d)
+         (list (- (car left) 1) (cadr left) (car right) (car right)))
+        (else
+         (list (- (car left) 1) (cadr left) (- (car right) 1) (cadr right)))))
+
+(define (ediff-parse-diff text)
+  (let loop ((rest (git--split-lines text)) (out '()))
+    (if (null? rest)
+        (reverse out)
+        (let ((header (ediff--header (car rest))))
+          (loop (cdr rest)
+                (if header
+                    (cons (ediff--hunk-of (car header) (cadr header) (caddr header))
+                          out)
+                    out))))))
+
+;; The buffers are written from Scheme rather than echoed through the shell:
+;; a command line has a length limit and a buffer does not, and `printf '%s'`
+;; with a megabyte of quoted text is how that limit gets discovered in
+;; production. mktemp is one subprocess for a directory nothing can predict.
+(define (ediff--temporary)
+  (let ((result (core-capture "mktemp -d")))
+    (and (= 0 (car result))
+         (let ((path (git--chomp (cadr result))))
+           (and (> (string-length path) 0) path)))))
+
+(define (ediff--write path text)
+  (catch #t
+    (lambda () (call-with-output-file path (lambda (port) (display text port))) #t)
+    (lambda failure #f)))
+
+;; #f means "could not run it", which is different from "no differences" and
+;; has to stay different: the first falls back, the second is an answer.
+(define (ediff-external left-text right-text)
+  (let ((provider (diff-provider)))
+    (and provider
+         (let ((directory (ediff--temporary)))
+           (and directory
+                (let ((a (string-append directory "/a"))
+                      (b (string-append directory "/b")))
+                  (if (not (and (ediff--write a left-text) (ediff--write b right-text)))
+                      (begin (core-capture (string-append "rm -rf "
+                                                          (pipe--shell-quote directory)))
+                             #f)
+                      (let ((result (core-capture
+                                      (string-append
+                                        (get-entry provider *ediff-providers*)
+                                        " " (pipe--shell-quote a)
+                                        " " (pipe--shell-quote b)
+                                        "; status=$?; rm -rf "
+                                        (pipe--shell-quote directory)
+                                        "; exit $status"))))
+                        ;; diff exits 1 when the files differ, 2 on trouble
+                        (and (< (car result) 2)
+                             (ediff-parse-diff (cadr result)))))))))))
+
 ;; --- the two-sided diff --------------------------------------------------------
 ;; The same LCS walk `merge-hunks` does, keeping both indices. A hunk is
 ;; (left-start left-end right-start right-end), all half-open line ranges; a
@@ -84,15 +236,23 @@
         (else
          (loop (+ i 1) j (or open (list i j)) out))))))  ; only in left
 
+;; The tool first, the built-in walk only when there is no tool. The line limit
+;; belongs to the fallback alone -- it exists because the LCS is quadratic, and
+;; applying it when a real diff is available would refuse work that would have
+;; taken milliseconds.
 (define (ediff-compute left right)
-  (let ((left-lines (ediff-buffer-lines left))
-        (right-lines (ediff-buffer-lines right))
-        (limit (option "ediff-line-limit")))
-    (if (or (> (length left-lines) limit) (> (length right-lines) limit))
-        (begin (message (string-append "too large to diff: over "
-                                       (number->string limit) " lines"))
-               #f)
-        (ediff-hunks left-lines right-lines))))
+  (let ((left-text (or (ediff--with-buffer left (lambda () (core-buffer-text))) ""))
+        (right-text (or (ediff--with-buffer right (lambda () (core-buffer-text))) "")))
+    (or (ediff-external left-text right-text)
+        (let ((left-lines (merge-lines left-text))
+              (right-lines (merge-lines right-text))
+              (limit (option "ediff-line-limit")))
+          (if (or (> (length left-lines) limit) (> (length right-lines) limit))
+              (begin (message (string-append "no diff tool, and too large for the "
+                                             "built-in one: over "
+                                             (number->string limit) " lines"))
+                     #f)
+              (ediff-hunks left-lines right-lines))))))
 
 ;; --- the side-by-side layout ----------------------------------------------------
 
