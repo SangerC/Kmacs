@@ -37,7 +37,7 @@ Some text under alpha.
 ** TODO buy milk
 ORG
 
-printf '%s\n' 'folder editor' >"$capability_map"
+printf '%s\n' 'folder editor' 'setup editor' >"$capability_map"
 KMACS_INIT=$PWD/config/init.scm \
     bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
@@ -101,4 +101,38 @@ print(json.dumps([":"] + list("edit " + sys.argv[1]) + ["\r", " ", "m", "s"]))' 
 test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["folds"])' \
     "$test_tmp/open.json")" = "[]"
 
-printf 'phase2 org folding: ok\n'
+# org-roam through the same real stack: the roam leader, the prompt, and a file
+# that has to actually appear on disk. `set-option` is granted to the editor
+# profile, so pointing the vault at the scratch directory is itself done as the
+# confined client would do it.
+vault=$test_tmp/vault
+mkdir -p "$vault"
+./kmacs-client.py --client setup "$socket_path" \
+    "(set-option \"org-roam-directory\" \"$vault\")" >/dev/null
+
+capture_keys=$(python3 -c '
+import json
+print(json.dumps([" ", "r", "c"] + list("End to end note") + ["\r"]))')
+./kmacs-view.py --client folder --keys-json "$capture_keys" \
+    "$socket_path" >/dev/null
+
+created=$(ls "$vault" | head -1)
+case "$created" in
+    *-end_to_end_note.org) ;;
+    *) printf 'FAIL: capture did not create a slugged note (got %s)\n' "$created" >&2
+       ls -la "$vault" >&2
+       exit 1 ;;
+esac
+grep -q '^:ID:' "$vault/$created" || {
+    printf 'FAIL: the captured note has no id drawer\n' >&2
+    cat "$vault/$created" >&2
+    exit 1
+}
+grep -q '^#+title: End to end note$' "$vault/$created" || {
+    printf 'FAIL: the captured note has no title\n' >&2
+    cat "$vault/$created" >&2
+    exit 1
+}
+
+printf 'phase2 org folding and roam capture: ok\n'
+

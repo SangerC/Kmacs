@@ -4014,6 +4014,139 @@ assert_eq "org commands refuse politely outside an org buffer" '("normal" ("not 
     "$(org_run '(begin (handle-key "tab") (list (mode) (messages)))')"
 rm -rf "$org_tmp"
 
+# org-roam: a Zettelkasten with no database. Emacs's version keeps a SQLite
+# index and the index is most of the package; here the files ARE the record and
+# a per-file mtime cache is the only thing standing in for a database.
+roam_tmp=$(mktemp -d)
+mkdir -p "$roam_tmp/sub" "$roam_tmp/.git"
+cat > "$roam_tmp/20240101120000-alpha.org" <<'ORG'
+:PROPERTIES:
+:ID:       aaaa-0001
+:END:
+#+title: Alpha note
+
+Links to [[id:bbbb-0002][Beta note]] and back.
+
+* A heading node
+:PROPERTIES:
+:ID:       cccc-0003
+:END:
+This heading points at [[id:bbbb-0002][Beta]] too.
+ORG
+cat > "$roam_tmp/sub/20240102120000-beta.org" <<'ORG'
+:PROPERTIES:
+:ID:       bbbb-0002
+:END:
+#+title: Beta note
+
+Nothing here yet.
+ORG
+cat > "$roam_tmp/.git/hidden.org" <<'ORG'
+:PROPERTIES:
+:ID:       dead-9999
+:END:
+#+title: Should never be indexed
+ORG
+
+roam_run() {
+    (cd "$roam_tmp" && KMACS_INIT=$plugin_config \
+        "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' \
+        "(begin (set-option \"org-roam-directory\" \"$roam_tmp\") $1)")
+}
+
+# a vault written in Emacs has both file nodes and heading nodes, and a reader
+# that only understood the first would silently lose half of some graphs
+assert_eq "the vault indexes file nodes and heading nodes, and skips dot directories" \
+    '(("Alpha note" 0) ("A heading node" 1) ("Beta note" 0))' \
+    "$(roam_run '(map (lambda (node) (list (cadr node) (list-ref node 4)))
+                      (org-roam-nodes))')"
+
+# a link belongs to the node ENCLOSING it, which is the heading when there is
+# one -- otherwise every link in a file would appear to come from the file
+assert_eq "links carry the node they sit inside" \
+    '(("aaaa-0001" "bbbb-0002") ("cccc-0003" "bbbb-0002"))' \
+    "$(roam_run '(map (lambda (link) (list (car link) (cadr link)))
+                      (org-roam-links))')"
+
+assert_eq "backlinks are the links pointing here" '(2 0)' \
+    "$(roam_run '(list (length (org-roam-backlinks-of "bbbb-0002"))
+                       (length (org-roam-backlinks-of "aaaa-0001")))')"
+
+# a link is found within its own LINE: scanning the buffer for the nearest
+# bracket would happily match one three paragraphs away
+assert_eq "the link under the cursor is the one the cursor is on" \
+    '("bbbb-0002" #f #f)' \
+    "$(roam_run '(begin
+                   (open-file (string-append (org-roam-directory)
+                                             "/20240101120000-alpha.org"))
+                   (list (begin (set-selections (list (list 70 70)))
+                                (org-roam-link-at-cursor))
+                         (begin (set-selections (list (list 61 61)))
+                                (org-roam-link-at-cursor))
+                         (begin (set-selections (list (list 30 30)))
+                                (org-roam-link-at-cursor))))')"
+
+assert_eq "following a link opens the note it names" '("Beta note" (0 0))' \
+    "$(roam_run '(begin
+                   (open-file (string-append (org-roam-directory)
+                                             "/20240101120000-alpha.org"))
+                   (set-selections (list (list 70 70)))
+                   (org-roam-follow)
+                   (list (cadr (org-roam-node-at-cursor))
+                         (car (selection-ranges))))')"
+
+assert_eq "the node at the cursor is the nearest one above it" '("Alpha note" "A heading node")' \
+    "$(roam_run '(begin
+                   (open-file (string-append (org-roam-directory)
+                                             "/20240101120000-alpha.org"))
+                   (list (begin (set-selections (list (list 10 10)))
+                                (cadr (org-roam-node-at-cursor)))
+                         (begin (set-selections (list (list 120 120)))
+                                (cadr (org-roam-node-at-cursor)))))')"
+
+assert_eq "a slug survives punctuation without trailing separators" \
+    '("a_new_note_with_punctuation" "note" "hello_world")' \
+    "$(roam_run '(list (org-roam-slug "A New Note: with punctuation!")
+                       (org-roam-slug "  ")
+                       (org-roam-slug "Hello -- World"))')"
+
+# a note made here has to open as a node in Emacs, so it carries org's own
+# header rather than a format of this editor's invention
+assert_eq "a new note is written with an id drawer and a title" '(#t #t 4)' \
+    "$(roam_run '(let ((node (org-roam-create "Fresh thought")))
+                   (list (and (string-position ":ID:" (core-buffer-text)) #t)
+                         (and (string-position "#+title: Fresh thought"
+                                               (core-buffer-text)) #t)
+                         (length (org-roam-nodes))))')"
+
+# mtime has one-second granularity, so writing a file and then giving it an id
+# lands inside the same second: without explicit invalidation on save the
+# index would keep serving the version from before the id existed
+assert_eq "giving a file an id makes it a node immediately" '(#t 1 #f)' \
+    "$(roam_run '(begin
+                   (call-with-output-file (string-append (org-roam-directory) "/plain.org")
+                     (lambda (port) (display "#+title: Plain\n\ntext\n" port)))
+                   (let ((before (length (org-roam-nodes))))
+                     (open-file (string-append (org-roam-directory) "/plain.org"))
+                     (let ((id (org-roam-id-create)))
+                       (list (string? id) (- (length (org-roam-nodes)) before)
+                             (org-roam-id-create)))))')"
+
+assert_eq "a heading under the cursor gets its own id" '(("Plain" 0) ("A heading" 1))' \
+    "$(roam_run '(begin
+                   (call-with-output-file (string-append (org-roam-directory) "/heads.org")
+                     (lambda (port)
+                       (display "#+title: Plain\n\n* A heading\ntext\n" port)))
+                   (open-file (string-append (org-roam-directory) "/heads.org"))
+                   (set-selections (list (list 0 0)))
+                   (org-roam-id-create)
+                   (let ((heading (car (org-headlines))))
+                     (set-selections (list (list (car heading) (car heading))))
+                     (org-roam-id-create))
+                   (map (lambda (node) (list (cadr node) (list-ref node 4)))
+                        (org-roam-buffer-nodes)))')"
+rm -rf "$roam_tmp"
+
 # The ACP client's whole protocol loop needs a live session and lives in
 # acp-test.sh. What can be tested here is the piece with the sharp edge: an
 # agent sends a whole new file, and that has to become the smallest correct

@@ -1088,6 +1088,7 @@ copy it to `~/.config/kmacs/`.
 | `60-magit.scm` | diff viewing, **hunk-level** staging, commit, log — `space g` |
 | `70-acp.scm` | an Agent Client Protocol client; agent writes arrive as proposals — `space a` |
 | `80-org.scm` | org mode: outline folding, TODO keywords, an agenda — `space m` |
+| `90-org-roam.scm` | a Zettelkasten over those files: nodes, links, backlinks — `space r` |
 
 They are all compositions over existing pieces rather than new operations, so
 they inherit multicursor behaviour and undo grouping without asking for it, and
@@ -1316,12 +1317,82 @@ able to do and exactly what you do not want to do by accident.
 
 `org-test.sh` drives folding through the whole stack: a real `editor`-profile
 client, the shipped configuration, `:edit` to open the file and then `space m
-c`, and the actual viewer painting actual rows. Two things the batch suite
+c`, and the actual viewer painting actual rows. It also captures a roam note
+the same way — `space r c`, a typed title, and a file that has to actually
+appear on disk with an id drawer and a title in it. Two things the batch suite
 cannot reach live there. Batch code runs trusted, so it never shows that a
 confined client can reach a *plugin's* commands — dispatch goes through
 `handle-key`, and reachability from a profile is a different question from
 whether the command works. And fold ranges are only useful if the viewer paints
 fewer rows for them, which nothing short of rendering can show.
+
+### org-roam, without a database
+
+Emacs's org-roam keeps a SQLite index, and the index is most of what the
+package is: nodes, links, and the queries over them. There is no SQLite here
+and adding one would be the wrong trade. A personal note collection is a few
+hundred small files and reading all of them is milliseconds; what a database
+buys is **not being re-read**, so `90-org-roam.scm` buys that directly with a
+per-file cache keyed on mtime. A scan re-parses only what changed, which for
+the common case — you edited one note — is one file. There is no schema to
+migrate and nothing that can be stale against the text, because the files *are*
+the record and the cache is only an optimisation over reading them.
+
+A node is a file **or a heading** carrying an `:ID:` property. Both, because
+org-roam v2 has both and a vault written in Emacs will contain both; a reader
+that only understood file nodes would silently lose half of some people's
+graphs. Nothing here invents a format — `[[id:…][title]]` links and
+`:PROPERTIES:` drawers are what Emacs writes, so a vault is readable by both.
+
+Reading uses Scheme's own file ports rather than opening buffers. The agent
+client and the agenda both open files *because* they want you to be able to
+look at what was read; an index wants no such thing, and opening a thousand
+buffers to build one would be absurd.
+
+| key | does |
+|---|---|
+| `space r f` | find a note by title (fuzzy) |
+| `space r i` | insert a link to a note at the cursor |
+| `space r c` | capture: prompt for a title, create the note |
+| `space r RET` | follow the link under the cursor |
+| `space r b` | backlinks — what points *here* |
+| `space r I` | give this file, or this heading, an id |
+| `space r s` | re-read the whole vault |
+
+Four things in it are decisions rather than defaults:
+
+**mtime has one-second granularity**, so a file written twice within a second
+can carry a timestamp the cache already knows. That is not hypothetical — it is
+exactly what happens when you create a note and give it an id one keystroke
+later, and the first version of this served the index from before the id
+existed. The editor's own writes are therefore invalidated *explicitly* from
+`buffer-saved`; mtime covers foreign edits, and `space r s` covers the rest.
+
+**The node at the cursor is parsed from the buffer, not looked up in the
+index.** It reflects edits you have not saved — the same reason the agent
+client serves reads from buffers — and it is correct at exactly the moment the
+index is not: right after adding an id, before anything has been written.
+
+**A link is found within its own line.** A link cannot span one, and scanning
+the buffer for the nearest bracket would happily match a link three paragraphs
+away.
+
+**The clock is the one thing this image's Scheme cannot read.** A note's
+filename carries a timestamp so a vault sorts chronologically, so the timestamp
+comes from `date` — one subprocess per note *created*, never on a read path,
+with a counter as the fallback. Ids are UUID-*like* rather than real UUIDs: an
+org id is just a string, and what matters is that Emacs and this editor agree
+on it and that it does not collide.
+
+Links accumulate reversed and are reversed once at the end, rather than being
+appended per line. Appending would copy every link found so far on every line
+of every file — quadratic in exactly the place a vault gets large, and the same
+shape as the `join` bug the render path had.
+
+`90-` rather than `85-`: it builds on `80-org.scm` (`org-headline-at-cursor` is
+how `space r I` knows which heading to give an id to), and plugins load in name
+order. That ordering is the whole dependency mechanism, and this is the first
+place it carries weight.
 
 ### Hooks are declared
 
