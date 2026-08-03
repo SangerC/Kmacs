@@ -78,7 +78,7 @@
     window-count active-window-index window-buffers render-windows
     recenter recenter-serial line-index-at
     buffer-folds folded? fold-at
-    clipboard-text clipboard-providers modified-buffers
+    modified-buffers
     hook-names hook-documentation
     key-bindings all-key-bindings describe-key
     regex-matches regex-captures
@@ -128,7 +128,6 @@
     window-count active-window-index window-buffers render-windows
     recenter recenter-serial line-index-at
     buffer-folds folded? fold-at set-folds add-fold unfold-at clear-folds
-    clipboard-copy clipboard-paste clipboard-text clipboard-providers
     handle-mouse activate-window
     modified-buffers write-all hook-names hook-documentation
     split-window split-window-beside close-window only-window next-window previous-window

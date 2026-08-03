@@ -59,8 +59,38 @@
     (replace-selections outputs)
     (length outputs)))
 
+;; Pipe TO a command: send the selections and keep them, discarding whatever the
+;; command prints. Kakoune spells this `<a-|>` and it is not a convenience --
+;; without it, sending text somewhere means running it through `|`, and a
+;; command that writes nothing to stdout (`xclip -in`, `wl-copy`, `notify-send`)
+;; therefore REPLACES the selection with nothing. Copying to the clipboard would
+;; delete what you copied. That is the shape of bug this exists to remove.
+;;
+;; The alt modifier is unspellable here: the viewer decodes an escape followed
+;; by a key as two keys, so `<a-|>` has no name. `!` is free and is the shell
+;; convention for "run a command", and `|` already covers the case Kakoune gives
+;; `!` to -- a command ignoring stdin replaces the selection with its output,
+;; which is insert-output by another route.
+;;
+;; The selections are joined and the command runs ONCE, which is where this
+;; diverges from Kakoune's per-selection pipe. The purpose of piping to a
+;; command is its side effect, and a sink run N times keeps only the last --
+;; multicursor copy would silently lose everything but one selection. Joining
+;; with newlines is also what makes a multicursor copy paste back as lines.
+(define (pipe-to-selections command)
+  (unless (string? command) (error 'wrong-type-arg "a pipe needs a command string"))
+  (let* ((text (join (selected-texts) "\n"))
+         (result (core-capture (string-append "printf '%s' " (pipe--shell-quote text)
+                                              " | " command))))
+    (unless (= 0 (car result))
+      (message (string-append "pipe failed: " (pipe--drop-final-newline (cadr result)))))
+    (core-byte-length text)))
+
 (define-command "pipe" (lambda (command) (pipe-selections command))
   "Filter each selection through a shell command.")
+
+(define-command "pipe-to" (lambda (command) (pipe-to-selections command))
+  "Send the selections to a shell command and keep them.")
 
 (define-command "pipe-prompt"
   (lambda ()
@@ -68,4 +98,11 @@
       (lambda (command) (unless (string=? command "") (pipe-selections command)))))
   "Prompt for a command and filter the selections through it.")
 
+(define-command "pipe-to-prompt"
+  (lambda ()
+    (open-prompt "!"
+      (lambda (command) (unless (string=? command "") (pipe-to-selections command)))))
+  "Prompt for a command to send the selections to.")
+
 (map-key "normal" "|" "pipe-prompt")
+(map-key "normal" "!" "pipe-to-prompt")

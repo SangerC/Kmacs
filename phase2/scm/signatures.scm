@@ -314,6 +314,8 @@
   '(pattern string "Regular expression."))
 (define-signature "remove-selections" "Drop the selections containing a match." 'any #f 'edit
   '(pattern string "Regular expression."))
+(define-signature "pipe-to-selections" "Send the selections to a shell command and keep them; returns the bytes sent." 'integer #t 'trusted
+  '(command string "Shell command receiving the selections on stdin."))
 (define-signature "pipe-selections" "Filter each selection through a shell command; returns the count." 'integer #t 'trusted
   '(command string "Shell command receiving each selection on stdin."))
 (define-signature "key-bindings" "Return a mode's (key command documentation) bindings, ordered by key." 'list #f 'read
@@ -358,14 +360,6 @@
 ;; Copy and paste are granted to confined profiles because they can only ever
 ;; run an already-registered command. Registering one takes an arbitrary
 ;; command string, so it is Tier A and projects nothing.
-(define-signature "clipboard-copy" "Copy the selections to the system clipboard." 'any #f 'edit)
-(define-signature "clipboard-paste" "Replace the selections with the system clipboard." 'any #f 'edit)
-(define-signature "clipboard-text" "Return the system clipboard contents." 'any #f 'read)
-(define-signature "clipboard-providers" "Return the registered clipboard provider names." 'list-of-string #f 'read)
-(define-signature "register-clipboard-provider" "Register a clipboard tool by name." 'string #t 'trusted
-  '(name string "Provider name selectable through the clipboard option.")
-  '(copy-command string "Shell command reading the clipboard text on stdin.")
-  '(paste-command string "Shell command writing the clipboard text to stdout."))
 (define-signature "hook-names" "Return the hooks an extension may attach to." 'list-of-string #f 'read)
 (define-signature "hook-documentation" "Describe what a hook is called for." 'string #f 'read
   '(name string "Hook name."))

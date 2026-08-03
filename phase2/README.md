@@ -146,8 +146,6 @@ relocatable bootstrap for modules in `scm/`:
 - `text-ops.scm` owns case conversion, surrounding, and whitespace trimming;
 - `windows.scm` owns window splits — stacked and side by side, as a layout tree
   — as policy over the single buffer pointer;
-- `clipboard.scm` reaches the system clipboard as a pipe to a registered
-  external command, granting copy and paste without granting a shell;
 - `mouse.scm` turns a pointer offset resolved by the viewer into an ordinary
   rebindable action;
 - `brackets.scm` matches delimiters by depth over bytes, skipping strings and
@@ -717,45 +715,65 @@ confined worlds, and being Tier A it never projects to an agent tool schema
 either. The tests assert both, including that the denied side effect really
 does not occur.
 
-### The system clipboard, which is also a pipe
+### Piping to a command, and the clipboard that isn't a feature
 
 Kakoune's answer to the clipboard is that there isn't one: you pipe a selection
-to `xclip` and read it back with `!`. That is exactly right here — a clipboard
-is a command that eats text on stdin and one that produces it on stdout — so it
-needs **no native code, no new primitive, and nothing in the core**.
-`clipboard.scm` is just the policy that makes the idiom convenient: which
-command, chosen per platform, and `space y` / `space p`.
+to `xclip` and read it back the same way. That is exactly right here, and it
+was worth taking further than the first version of this did.
 
-The interesting part is **authority**, and it is why this is not a two-line
-wrapper over `pipe-selections`. Piping runs an arbitrary command and is
-trusted-only; the clipboard has to work for an ordinary `editor` client,
-because a human at a terminal is one. So it takes the git surface's shape
-instead: a confined client may invoke an *already registered* command, never
-one it supplies.
+The first version shipped a `clipboard.scm` — registered providers per
+platform, `space y` / `space p`, an option holding a provider *name* so that
+`set-option` (granted to the editor profile) could not become a confused deputy
+handing out a shell. The security shape was sound. The *reason given for it*
+was not: the header claimed a human at a terminal could not use `|`, because
+`pipe-selections` is trusted-only. That is false, and testing it says so —
 
-That distinction carries the whole security argument, because **`set-option` is
-granted to the editor profile**. If the option held a command string, an
-editor-profile agent could set it to anything and then ask the editor to run
-it — a confused deputy handing out precisely the shell that `pipe-selections`
-is careful to withhold. The option therefore holds a provider *name*, validated
-against the registry, and `register-clipboard-provider` — which does take
-command strings — is trusted-only and Tier A. A user's init file can add a
-provider; a confined agent cannot.
+```
+editor client evaluating pipe-selections directly:
+  (capability-denied ("pipe-selections is not granted"))
+editor client pressing | through the keymap:
+  text: 'HELLO WORLD\n'
+```
 
-Providers ship for Wayland, `xclip`, `xsel`, macOS, and WSL, probed with
-`command -v` in that order and remembered, since a clipboard tool does not come
-and go mid-session. With none installed the editor says so rather than raising.
-Several selections copy joined by newlines, and selection text — arbitrary
-buffer content on a command line — goes through the same POSIX quoting the pipe
-uses.
+The *name* is denied; the *keystroke* works. Keymap dispatch applies the
+closure stored in `*commands*`, which resolves its free variables in the
+rootlet rather than in the caller's capability environment — the same
+granted-procedure boundary that lets a readonly client read git status. A human
+at a terminal has always had the pipe.
 
-The tests cover the round trip through a real external command, multi-selection
-joining, and apostrophe quoting; and then the security shape directly: that the
-option refuses a command string, that a confined profile cannot register a
-provider, and that readonly cannot copy at all. Driving a live session confirms
-all four escape routes — setting the option to a command, registering a
-provider, `pipe-selections`, and `core-capture` — are refused, with no side
-effect on disk.
+What the module was really buying was platform detection, and a copy that did
+not destroy your text. That second one was a genuine gap, and it was in the
+pipe, not the clipboard: we had only `|`, pipe-*through*, which replaces each
+selection with the command's output. A command that writes nothing to stdout —
+`xclip -in`, `wl-copy`, `notify-send` — therefore replaces the selection with
+**nothing**. Copying to the clipboard would delete what you copied. Measured
+directly: `| true` on an eleven-byte selection leaves a zero-byte buffer.
+
+So the fix was the missing primitive rather than a module built around its
+absence. `!` is **pipe-to**: send the selections, keep them, discard whatever
+the command prints. Kakoune spells this `<a-|>`; the alt modifier is
+unspellable here, because the viewer decodes escape-then-key as two keys, and
+`!` is both free and the shell convention for "run a command". `|` already
+covers the case Kakoune gives `!` to — a command ignoring stdin replaces the
+selection with its output, which is insert-output by another route.
+
+```
+x ! wl-copy                    copy the line
+x | wl-paste --no-newline      replace it with the clipboard
+% ! notify-send "build done"   send the buffer somewhere
+```
+
+`clipboard.scm` is gone. The idiom is the feature.
+
+One deliberate divergence from Kakoune: the selections are joined with newlines
+and the command runs **once**. Kakoune pipes each selection separately, which
+for a filter is right and for a *sink* is a data-loss shape — a multicursor
+copy would run `wl-copy` N times and keep only the last. Joining is also what
+makes a multicursor copy paste back as lines.
+
+Selection text is arbitrary buffer content arriving on a command line, so it
+goes through the same POSIX single-quoting `|` uses, and a failing sink is
+reported rather than swallowed, with the buffer untouched.
 
 ### Discoverability
 
@@ -1134,9 +1152,9 @@ work through a file.
 `g` re-diffs, `q` ends it. `a` and `b` name the **panes**, not directions, which
 is how ediff reads them.
 
-**The diff comes from `diff`**, for the same reason the clipboard comes from
-`xclip`: it is a program that reads text and writes text, so it is a pipe and
-not a feature. Writing a Myers implementation here would have been implementing
+**The diff comes from `diff`**, for the same reason the clipboard is `! wl-copy`
+rather than a module: it is a program that reads text and writes text, so it is
+a pipe and not a feature. Writing a Myers implementation here would have been implementing
 a dependency that is already installed.
 
 Its **default** output format is the reason this fits so well:
@@ -1156,11 +1174,10 @@ Converting it is arithmetic on two ranges, since `a` carries the line *after*
 which to insert, which as a 0-based insertion point is already the right
 number, and `d` says the same about the other side.
 
-The tool is **registered by name and selected by name**, exactly as clipboard
-providers are, and for the same reason: `set-option` is granted to the editor
-profile, so an option holding a command string would let a confined agent name
-any program and have the editor run it. Registering is trusted; choosing among
-what is registered is not.
+The tool is **registered by name and selected by name**: `set-option` is
+granted to the editor profile, so an option holding a command string would let
+a confined agent name any program and have the editor run it. Registering is
+trusted; choosing among what is registered is not.
 
 The buffers are written to a `mktemp -d` directory from Scheme rather than
 echoed through the shell — a command line has a length limit and a buffer does
