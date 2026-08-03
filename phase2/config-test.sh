@@ -37,7 +37,8 @@ Some text under alpha.
 ** TODO buy milk
 ORG
 
-printf '%s\n' 'folder editor' 'setup editor' >"$capability_map"
+printf '%s\n' 'folder editor' 'setup editor' 'builder trusted' \
+    >"$capability_map"
 KMACS_INIT=$PWD/config/init.scm \
     bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
@@ -191,5 +192,67 @@ test "$(cat "$test_tmp/left.txt")" = "$(printf 'one\ntwo\nthree\n')" || {
     printf 'FAIL: ediff wrote to disk; it should only edit the buffer\n' >&2
     exit 1
 }
+
+# Compile end to end: the job streams into a buffer while it runs, the errors
+# are collected as they arrive, and the summary lands when it exits. Nothing
+# about that is visible to a batch run, which is where the parsing is tested.
+cat > "$test_tmp/build.sh" <<BUILD
+echo "cc -c src.c"
+echo "$test_tmp/src.c:2:6: error: something is wrong"
+echo "$test_tmp/src.c:4:1: warning: unused thing"
+exit 1
+BUILD
+printf 'line one\nline two\nline three\nline four\n' > "$test_tmp/src.c"
+
+python3 - "$socket_path" "$test_tmp" <<'BUILDPY'
+import socket
+import sys
+import time
+
+socket_path, scratch = sys.argv[1:3]
+
+
+def request(connection, kind, text):
+    payload = text.encode()
+    connection.sendall(f"{kind} {len(payload)}\n".encode() + payload)
+    while True:
+        header = bytearray()
+        while not header.endswith(b"\n"):
+            piece = connection.recv(1)
+            if not piece:                  # refused or closed: do not spin
+                raise SystemExit("FAIL: the session closed on the build client")
+            header.extend(piece)
+        response, length = header[:-1].decode("utf-8", "replace").split(" ", 1)
+        body = b""
+        while len(body) < int(length):
+            body += connection.recv(int(length) - len(body))
+        if response == "EVENT":
+            continue
+        return response, body.decode("utf-8", "replace")
+
+
+connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+connection.connect(socket_path)
+request(connection, "HELLO", "builder")
+request(connection, "EVAL", f'(compile-run "sh {scratch}/build.sh")')
+
+for _ in range(300):
+    if request(connection, "EVAL", "(compile-error-count)")[1] == "2":
+        break
+    time.sleep(0.02)
+else:
+    raise SystemExit("FAIL: the build's errors were not collected")
+
+output = request(connection, "EVAL",
+                 '(begin (switch-buffer "*compile*") (core-buffer-text))')[1]
+assert "cc -c src.c" in output, output
+assert "$ sh" in output, output
+
+# and next-error lands on the byte the compiler named
+place = request(connection, "EVAL",
+                "(begin (compile-move 1) (list (core-buffer-path) (car (selection-ranges))))")[1]
+assert place == f'("{scratch}/src.c" (14 14))', place
+connection.close()
+BUILDPY
 
 printf 'phase2 shipped configuration: ok\n'

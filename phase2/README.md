@@ -973,6 +973,59 @@ the pattern, because leaving the buffer stippled long after you stopped caring
 is its own annoyance. `hl-todo`, spell-check squiggles and `rainbow-delimiters`
 are now ordinary plugins rather than blocked work.
 
+### Compile, and walking the errors
+
+Almost none of this is new machinery. `spawn-line-job` already streams a
+command's output a line at a time, `append-job-buffer-line` already writes those
+lines into a buffer through an ordinary transaction, the picker already presents
+a list, and decorations can now mark a byte the compiler complained about. What
+was missing is the small thing that joins them: turning
+`src/main.c:12:5: error: …` back into a place.
+
+`space x` is the build leader — `x` compile, `r` recompile, `n`/`p` walk the
+locations, `l` pick one, `b` show the output, `k` stop it. It registers itself
+as a hint mode, so which-key lists it.
+
+**Parsers are a registry, not one regular expression.** Compiler output is not
+one format, and the differences are not the kind a single pattern absorbs
+gracefully: Rust puts the location on a continuation line beginning with `-->`,
+Python writes `File "x", line 7`, and everything gcc-shaped writes
+`path:line:col:`. Each of those is five lines of string work and a predicate;
+one regular expression covering all three would be unreadable and would still
+not cover the fourth. `register-error-parser` takes the fourth.
+
+The gcc-shaped parser **splits on colons and validates** rather than matching a
+pattern, and that is what makes it reject
+
+```
+make: *** [Makefile:5: all] Error 1
+```
+
+with no special case at all — the field where a line number belongs is not a
+number, so it is not a location. A regex loose enough to accept every real
+location tends to accept that line too, and then `next-error` walks you into
+the middle of a Makefile.
+
+Order is precedence, and the specific parsers are registered first. That was
+not the original order, and the test that caught it is the one worth keeping: a
+rust `  --> src/lib.rs:7:9` was being swallowed by the gcc parser, which
+happily produced a path of `"  --> src/lib.rs"` — a location that opens
+nothing. The gcc parser now also refuses a path with **leading whitespace**,
+because that is what a continuation line looks like.
+
+The locations **decorate the source buffer**, which is the first use of
+`decorations.scm` that is not a search: an error you can see in the file beats
+one you have to walk a list to find. The provider is window-bounded like every
+other, converting only the locations whose line falls inside the slice.
+
+`config-test.sh` runs a real build script through a live session, because
+nothing about the async half is visible to a batch run: the job streaming into
+the buffer as it goes, the locations accumulating as lines arrive, and the
+summary when it exits. Writing it caught a good one — the probe hung, because
+the client name was not in that test's capability map, the session refused the
+connection, and `recv` on a closed socket returns empty forever. It now fails
+loudly instead of spinning.
+
 ### which-key
 
 A prefix you have to remember is a prefix you do not use. This costs almost
@@ -1326,6 +1379,7 @@ copy it to `~/.config/kmacs/`.
 | `10-lines.scm` | `duplicate-line`, `join-lines`, `move-line-up`/`down` |
 | `20-case.scm` | `snake_case` / `kebab-case` / `camelCase` / `PascalCase` conversion |
 | `30-on-save.scm` | trim trailing whitespace on save; optional LSP format |
+| `35-compile.scm` | run a build, walk its errors, mark them in the source — `space x` |
 | `40-lines-bulk.scm` | `sort-lines`, `reverse-lines`, `deduplicate-lines` |
 | `50-dired.scm` | a directory editor: navigate, descend, open — `space e` |
 | `55-ediff.scm` | two buffers side by side, copying hunks either way — `space =` |

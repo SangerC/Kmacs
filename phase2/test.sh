@@ -4219,10 +4219,73 @@ assert_eq "the option turns them off without unbinding anything" '(#t 0 #t)' \
 
 # a plugin declaring its own leader adds one line, the same shape as anything
 # else registered here
-assert_eq "plugin leaders declare themselves as hint modes" '(#t #t #t #t)' \
+assert_eq "plugin leaders declare themselves as hint modes" '(#t #t #t #t #t)' \
     "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
         '(map (lambda (name) (hint-mode? name))
-              (list "git-leader" "agent-leader" "org-leader" "roam-leader"))')"
+              (list "git-leader" "agent-leader" "org-leader" "roam-leader"
+                    "compile-leader"))')"
+
+# Compile: turning `src/main.c:12:5: error: ...` back into a place. Parsers are
+# a REGISTRY rather than one regular expression, because compiler output is not
+# one format and the differences are not the sort a single pattern absorbs.
+compile_tmp=$(mktemp -d)
+printf 'line one\nline two\nline three\nline four\n' > "$compile_tmp/src.c"
+
+assert_eq "the specific parsers are asked before the general one" \
+    '("arrow" "python" "gnu")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' '(error-parsers)')"
+
+# The gcc parser VALIDATES rather than matching a pattern, which is what makes
+# it reject a make line without a special case: the field where a line number
+# belongs is not a number. A regex loose enough to accept every real location
+# accepts that one too, and then next-error walks you into a Makefile.
+assert_eq "locations parse and non-locations are refused" \
+    '(("src/main.c" 12 5 "error" "error: oops") ("a.go" 3 1 "warning" "warning: x") #f #f #f)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(list (parse-error-line "src/main.c:12:5: error: oops")
+               (parse-error-line "a.go:3: warning: x")
+               (parse-error-line "make: *** [Makefile:5: all] Error 1")
+               (parse-error-line "gcc -O2 -c foo.c")
+               (parse-error-line ""))')"
+
+# a leading space means a continuation line, not a path -- without that the gnu
+# parser swallowed rust locations and produced a path of "  --> src/lib.rs"
+assert_eq "a continuation line reaches its own parser" \
+    '(("src/lib.rs" 7 9 "error") ("app.py" 42 1 "error"))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(map (lambda (line)
+                (let ((parsed (parse-error-line line)))
+                  (list (car parsed) (cadr parsed) (caddr parsed) (cadddr parsed))))
+              (list "  --> src/lib.rs:7:9" "  File \"app.py\", line 42, in main"))')"
+
+# a location is a byte offset in the end, and a column is 1-based
+assert_eq "a location resolves to an offset, and walking clamps at the ends" \
+    '(2 (14 14) (29 29) (29 29) (14 14))' \
+    "$(cd "$compile_tmp" && KMACS_INIT=$plugin_config \
+        "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' \
+        '(begin
+           (set! *compile-errors*
+                 (list (list "src.c" 2 6 "error" "error: bad")
+                       (list "src.c" 4 1 "warning" "warning: meh")))
+           (list (compile-error-count)
+                 (begin (compile-move 1) (car (selection-ranges)))
+                 (begin (compile-move 1) (car (selection-ranges)))
+                 (begin (compile-move 1) (car (selection-ranges)))
+                 (begin (compile-move -1) (car (selection-ranges)))))')"
+
+# the first use of decorations that is not a search: an error you can SEE in
+# the file beats one you have to walk a list to find
+assert_eq "the compiler's locations decorate the source buffer" \
+    '((9 17 "error" "compile") (29 38 "warning" "compile"))' \
+    "$(cd "$compile_tmp" && KMACS_INIT=$plugin_config \
+        "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' \
+        '(begin
+           (open-file "src.c")
+           (set! *compile-errors*
+                 (list (list (core-buffer-path) 2 6 "error" "error: bad")
+                       (list (core-buffer-path) 4 1 "warning" "warning: meh")))
+           (compile--window-spans 0 (core-buffer-length)))')"
+rm -rf "$compile_tmp"
 
 # Notifying you when you are not looking at the editor. The prompt is already a
 # global overlay and the status line already carries a standing count; what
