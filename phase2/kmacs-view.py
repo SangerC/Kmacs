@@ -486,6 +486,11 @@ def fold_layout(starts, folds):
     return hidden, marked - hidden
 
 
+def gutter_marks(model):
+    """The model's gutter marks as {absolute line: kind}."""
+    return {line: kind for line, kind in model.get("gutter") or []}
+
+
 def cursor_offset(model):
     """The byte the editor centred its slice on, local to that slice.
 
@@ -562,7 +567,7 @@ class Viewports:
         return line, sub
 
     def clip(self, key, rows, text, text_start, cursor, height, width,
-             recenter=False, wrap=True, first_line=None, folds=()):
+             recenter=False, wrap=True, first_line=None, folds=(), marks=None):
         """Lay a slice out into at most `height` screen rows.
 
         Returns the painted rows, the gutter width, and where the caret goes
@@ -580,10 +585,14 @@ class Viewports:
         # The gutter has to be sized before wrapping, because it is what the
         # text has to fit beside -- so it is sized to the largest number that
         # could appear: a screenful on from wherever the viewport starts.
-        gutter = 0
+        # The mark column is one cell and is only paid for when something asked
+        # for it, so a buffer with no marks keeps every column it had.
+        marks = marks or {}
+        numbers = 0
         if first_line is not None:
             previous, _sub = self.logical_top(key, starts, text_start, line)
-            gutter = len(str(first_line + previous + height)) + 1
+            numbers = len(str(first_line + previous + height))
+        gutter = (numbers + 1 if (numbers or marks) else 0) + (1 if marks else 0)
         content = max(1, width - gutter)
 
         # screen rows, each remembering the logical line it came from. Line
@@ -636,25 +645,37 @@ class Viewports:
         top_line = shown[0][0] if shown else 0
         self.tops[key] = (starts[top_line] + text_start, top - first_of[top_line])
         painted = [piece for _line, piece in shown]
-        if first_line is not None:
-            painted = number_rows(shown, first_line, gutter - 1)
+        if first_line is not None or marks:
+            painted = gutter_rows(shown, first_line or 0, numbers, marks)
         return painted, gutter, max(0, here - top), caret, top, content
 
 
 VIEWPORTS = Viewports()
 
 
-def number_rows(shown, first_line, width):
-    """Prefix each screen row with its absolute line number, dimmed.
+# What a changed line looks like beside the text. A bar rather than +/-/~
+# because the colour already says which, and a bar reads as a margin instead
+# of as content someone typed.
+GUTTER_MARKS = {"added": "\x1b[32m\u2502\x1b[0m",
+                "modified": "\x1b[33m\u2502\x1b[0m",
+                "deleted": "\x1b[31m\u2581\x1b[0m"}
 
-    Only the row a logical line STARTS on is numbered; the rows it wrapped onto
-    are blank in the gutter, which is what makes a wrapped line read as one
-    line rather than several.
+
+def gutter_rows(shown, first_line, width, marks):
+    """Prefix each screen row with its mark column and absolute line number.
+
+    Only the row a logical line STARTS on is numbered or marked; the rows it
+    wrapped onto are blank in the gutter, which is what makes a wrapped line
+    read as one line rather than several.
     """
     rows, previous = [], None
     for line, piece in shown:
-        label = "" if line == previous else str(first_line + line + 1)
-        rows.append(f"\x1b[2m{label:>{width}}\x1b[0m {piece}")
+        first = line != previous
+        label = str(first_line + line + 1) if (first and width) else ""
+        mark = GUTTER_MARKS.get(marks.get(first_line + line), " ") if first else " "
+        number = f"\x1b[2m{label:>{width}}\x1b[0m" if width else ""
+        rows.append(f"{mark if marks else ''}{number} {piece}"
+                    if (marks or width) else piece)
         previous = line
     return rows
 
@@ -705,7 +726,7 @@ def split_rows(model, windows, size=None, viewports=None):
             viewports.recenter_requested(key, windows.get("recenterSerial")),
             windows.get("wrap", True),
             window.get("textLine", 0) if windows.get("lineNumbers") else None,
-            window.get("folds", []))
+            window.get("folds", []), gutter_marks(window))
         viewports.frame.append(
             {"window": index, "x": x, "y": y, "width": width, "height": height,
              "header": 1, "gutter": gutter, "top": top, "content": content,
@@ -807,7 +828,7 @@ def screen_rows(model, windows=None, size=None, viewports=None):
         viewports.recenter_requested(key, model.get("recenterSerial")),
         model.get("wrap", True),
         model.get("textLine", 0) if model.get("lineNumbers") else None,
-        model.get("folds", []))
+        model.get("folds", []), gutter_marks(model))
     viewports.frame = [
         {"window": 0, "x": 0, "y": 0, "width": columns, "height": len(body),
          "header": 0, "gutter": gutter, "top": top, "content": content,

@@ -240,6 +240,10 @@
                                     (view-window-highlights start end)) ",") "],"
       "\"folds\":[" (join (map fold-json (window-folds start end)) ",") "],"
       "\"approvals\":" (number->string (permission-pending-count)) ","
+      "\"gutter\":[" (join (map (lambda (mark)
+                                 (string-append "[" (number->string (car mark))
+                                                ",\"" (json-escape (cadr mark)) "\"]"))
+                               (gutter-marks start end)) ",") "],"
       "\"hints\":[" (join (map (lambda (hint)
                                 (string-append "[\"" (json-escape (car hint))
                                                "\",\"" (json-escape (cadr hint)) "\"]"))

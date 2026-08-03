@@ -4287,6 +4287,57 @@ assert_eq "the compiler's locations decorate the source buffer" \
            (compile--window-spans 0 (core-buffer-length)))')"
 rm -rf "$compile_tmp"
 
+# The git gutter. `git diff -U0` prints hunk headers and nothing else, and a
+# hunk header already IS the classification: the old side's count says whether
+# anything was there, the new side's whether anything is there now.
+assert_eq "a hunk header classifies itself" \
+    '((1 "modified") (3 "added") (4 "deleted"))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(git-gutter-parse "diff --git a/f b/f\n@@ -2 +2 @@ one\n-two\n+TWO\n@@ -3,0 +4 @@ three\n+NEW\n@@ -5 +5,0 @@ four\n-five\n")')"
+
+assert_eq "a multi-line hunk marks every line it covers" \
+    '((9 "modified") (10 "modified") (11 "modified") (12 "modified") (13 "modified"))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(git-gutter-parse "@@ -10,3 +10,5 @@\n")')"
+
+# outside a repository, and with the option off, it is silent rather than noisy
+assert_eq "no repository and no option means no marks" '(() ())' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin (core-buffer-create "x" "a\n") (switch-buffer "x")
+                (list (git-gutter-refresh) (git-gutter--current)))')"
+
+gutter_repo=$(mktemp -d)
+(
+    cd "$gutter_repo"
+    git init -q
+    git config user.email test@example.com
+    git config user.name test
+    printf 'one\ntwo\nthree\nfour\nfive\n' > f.txt
+    git add f.txt
+    git commit -qm init
+    printf 'one\nTWO\nthree\nNEW\nfour\n' > f.txt
+)
+# end to end against real git, and into the render model the viewer reads
+assert_eq "the marks reach the render model" \
+    '(((1 "modified") (3 "added") (4 "deleted")) ((1 "modified") (3 "added") (4 "deleted")))' \
+    "$(cd "$gutter_repo" && KMACS_INIT=$plugin_config \
+        "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' \
+        '(begin (open-file "f.txt")
+                (list (gutter-marks 0 (core-buffer-length))
+                      (map vector->list
+                           (vector->list (jget (json-parse (render-view-window 64))
+                                               "gutter")))))')"
+rm -rf "$gutter_repo"
+
+# a provider that raises or answers with rubbish must not cost the frame
+assert_eq "a broken gutter provider is contained" '((0 "added"))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm 'a
+b' '(begin
+       (register-gutter-provider "ok" (lambda () (list (list 0 "added"))))
+       (register-gutter-provider "raises" (lambda () (error (quote boom))))
+       (register-gutter-provider "junk" (lambda () (list "nonsense" (list -1 "x"))))
+       (gutter-marks 0 (core-buffer-length)))')"
+
 # Notifying you when you are not looking at the editor. The prompt is already a
 # global overlay and the status line already carries a standing count; what
 # neither can do is reach you in a browser. That is `notify-send`'s job, so this

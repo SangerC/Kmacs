@@ -188,6 +188,22 @@ status = viewer.ANSI.sub("", viewer.screen_rows(dict(base, approvals=2), None,
                                                 (60, 6), viewer.Viewports())[-1])
 assert status.endswith("\u29d7 2 waiting"), status
 
+# The gutter is a mark column plus an optional number column, and each is only
+# paid for when something asked for it: a buffer with no marks and no numbers
+# keeps every column it had.
+lined = dict(base, text="one\ntwo\nthree\nfour", textStart=0, textLine=0)
+marks = [[0, "added"], [2, "modified"], [3, "deleted"]]
+strip = lambda model: [viewer.ANSI.sub("", row) for row in
+                       viewer.screen_rows(model, None, (40, 7), viewer.Viewports())][:4]
+assert strip(lined) == ["one", "two", "three", "four"], strip(lined)
+assert strip(dict(lined, lineNumbers=True)) == \
+    ["1 one", "2 two", "3 three", "4 four"], strip(dict(lined, lineNumbers=True))
+assert strip(dict(lined, gutter=marks)) == \
+    ["\u2502 one", "  two", "\u2502 three", "\u2581 four"], strip(dict(lined, gutter=marks))
+assert strip(dict(lined, gutter=marks, lineNumbers=True)) == \
+    ["\u25021 one", " 2 two", "\u25023 three", "\u25814 four"], \
+    strip(dict(lined, gutter=marks, lineNumbers=True))
+
 # which-key: as many columns of "key command" as fit, dimmed, below the buffer.
 # Keys only -- a leader has twenty bindings and the screen has room for the
 # keys; `space ?` is still there for the documentation.

@@ -78,3 +78,69 @@
                 (if provider
                     (cons (decoration--spans-of provider start end) out)
                     out))))))
+
+;; --- the gutter ------------------------------------------------------------
+;; The other way something that is not the text gets drawn: a mark beside a
+;; LINE rather than a colour on a byte. Git's changed-line bars are the reason
+;; it exists, and breakpoints or coverage would use the same channel.
+;;
+;; A gutter provider takes no arguments and returns (line kind) pairs for the
+;; whole buffer, 0-based and absolute. That differs from a decoration provider
+;; on purpose: marks are a handful of lines, not a span per token, so returning
+;; them all and letting the window filter is cheaper than making every provider
+;; do line arithmetic it would have to redo per frame.
+
+(define *gutter-providers* '())
+(define *gutter-order* '())
+
+(define (register-gutter-provider name provider)
+  (unless (and (string? name) (procedure? provider))
+    (error 'wrong-type-arg "a gutter provider needs a name and a procedure"))
+  (set! *gutter-providers* (put-entry name provider *gutter-providers*))
+  (unless (member name *gutter-order*)
+    (set! *gutter-order* (append *gutter-order* (list name))))
+  name)
+
+(define (remove-gutter-provider name)
+  (set! *gutter-providers* (remove-key name *gutter-providers*))
+  (set! *gutter-order* (remove-value name *gutter-order*))
+  name)
+
+(define (gutter-providers) *gutter-order*)
+
+(define (gutter--valid? mark)
+  (and (list? mark) (= (length mark) 2)
+       (integer? (car mark)) (>= (car mark) 0) (string? (cadr mark))))
+
+(define (gutter--marks-of provider)
+  (let ((produced (catch #t (lambda () (provider))
+                    (lambda failure (message "gutter provider error") '()))))
+    (if (not (list? produced))
+        '()
+        (let loop ((rest produced) (out '()))
+          (cond ((null? rest) (reverse out))
+                ((gutter--valid? (car rest)) (loop (cdr rest) (cons (car rest) out)))
+                (else (loop (cdr rest) out)))))))
+
+;; Only the marks whose line falls inside the rendered slice, because the
+;; viewer can only paint the rows it was given.
+(define (gutter-marks start end)
+  (if (null? *gutter-order*)
+      '()
+      (let* ((first-line (line-index-at start))
+             (last-line (+ first-line (gutter--newlines (core-buffer-slice start end))))
+             (all (apply append
+                         (map (lambda (name)
+                                (let ((provider (get-entry name *gutter-providers*)))
+                                  (if provider (gutter--marks-of provider) '())))
+                              *gutter-order*))))
+        (let loop ((rest all) (out '()))
+          (cond ((null? rest) (reverse out))
+                ((and (>= (caar rest) first-line) (<= (caar rest) last-line))
+                 (loop (cdr rest) (cons (car rest) out)))
+                (else (loop (cdr rest) out)))))))
+
+(define (gutter--newlines text)
+  (let loop ((at 0) (count 0))
+    (let ((next (string-position "\n" text at)))
+      (if next (loop (+ next 1) (+ count 1)) count))))

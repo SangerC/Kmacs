@@ -176,7 +176,8 @@ relocatable bootstrap for modules in `scm/`:
 - `folds.scm` stores the byte ranges the viewer paints as a marker; what is
   worth folding is the owner's policy, not the image's.
 - `decorations.scm` lets things that are not syntax colour text — search
-  matches, TODO keywords, spelling — as window-bounded providers;
+  matches, TODO keywords, spelling — as window-bounded providers, and marks
+  lines in the gutter;
 - `proposals.scm` owns proposal branch lifecycle and acceptance policy;
 - `marks.scm` owns global named and unnamed selection marks, transaction-based
   anchor mapping, and typed register/mark picker policy;
@@ -1026,6 +1027,49 @@ the client name was not in that test's capability map, the session refused the
 connection, and `recv` on a closed socket returns empty forever. It now fails
 loudly instead of spinning.
 
+### The gutter
+
+`decorations.scm` gained a second channel, because there are two ways something
+that is not the text gets drawn: a colour on a **byte** and a mark beside a
+**line**. Git's changed-line bars are why it exists; breakpoints or coverage
+would use the same channel.
+
+A gutter provider takes no arguments and returns `(line kind)` pairs for the
+whole buffer, absolute and 0-based — deliberately unlike a decoration provider,
+which is handed the window. Marks are a handful of lines rather than a span per
+token, so returning them all and letting the window filter is cheaper than
+making every provider redo line arithmetic per frame.
+
+The viewer's gutter is now a mark column plus the optional number column, and
+**each is paid for only when something asked for it**: a buffer with no marks
+and no line numbers keeps every column it had. A bar rather than `+`/`-`/`~`,
+because the colour already says which and a bar reads as a margin instead of as
+content someone typed.
+
+`45-git-gutter.scm` fills it, and the whole classification is one observation:
+`git diff -U0` prints hunk headers and nothing else, and a hunk header already
+*is* the answer.
+
+```
+@@ -2 +2 @@       line 2 replaced         modified
+@@ -3,0 +4 @@     nothing became a line   added
+@@ -5 +5,0 @@     a line became nothing   deleted
+```
+
+The old side's count says whether anything was there, the new side's says
+whether anything is there now. No diff library, no line-by-line comparison, no
+state — `git diff` was going to be right about this before we were.
+
+**When it recomputes is the only real design question**, and the answer is a
+constraint rather than a preference. Running git on every keystroke is out: a
+subprocess costs milliseconds and the render budget is four of them, and there
+is no idle timer in the event loop to debounce against. So it recomputes on
+open, on save, and on `space g g`. That makes the marks describe the file on
+**disk** — which is less a compromise than a definition, since `git diff`
+compares HEAD to the working tree and at exactly those two moments the buffer
+*is* the working tree. Unsaved edits are already marked, by the `[+]` in the
+status line.
+
 ### which-key
 
 A prefix you have to remember is a prefix you do not use. This costs almost
@@ -1381,6 +1425,7 @@ copy it to `~/.config/kmacs/`.
 | `30-on-save.scm` | trim trailing whitespace on save; optional LSP format |
 | `35-compile.scm` | run a build, walk its errors, mark them in the source — `space x` |
 | `40-lines-bulk.scm` | `sort-lines`, `reverse-lines`, `deduplicate-lines` |
+| `45-git-gutter.scm` | changed lines marked in the margin |
 | `50-dired.scm` | a directory editor: navigate, descend, open — `space e` |
 | `55-ediff.scm` | two buffers side by side, copying hunks either way — `space =` |
 | `60-magit.scm` | diff viewing, **hunk-level** staging, commit, log — `space g` |
