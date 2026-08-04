@@ -28,3 +28,26 @@
   (cond ((null? values) '())
         ((equal? value (car values)) (remove-value value (cdr values)))
         (else (cons (car values) (remove-value value (cdr values))))))
+
+;; Wrapping text for `sh -c`, which is one rule: single-quote it, and every
+;; apostrophe inside becomes '\'' -- close, escaped quote, reopen.
+;;
+;; The obvious way to write that is a fold building the answer with
+;; string-append per character, and three modules had written it that way
+;; independently. It is QUADRATIC: each append copies everything accumulated so
+;; far, so quoting 32 KB took 4.4 seconds while 8 KB took 50 milliseconds. That
+;; is not a pathological size here -- `pipe` quotes the SELECTION, which can be
+;; the whole buffer, and the magit surface quotes a whole patch. So the pieces
+;; are collected and joined once, and only at an apostrophe is a piece cut.
+(define *shell-quoted-apostrophe* (list->string (list #\' #\\ #\' #\')))
+
+(define (shell-quote text)
+  (let ((limit (string-length text)))
+    (let loop ((at 0) (start 0) (pieces (list "'")))
+      (cond ((= at limit)
+             (join (reverse (cons "'" (cons (substring text start at) pieces))) ""))
+            ((char=? (string-ref text at) #\')
+             (loop (+ at 1) (+ at 1)
+                   (cons *shell-quoted-apostrophe*
+                         (cons (substring text start at) pieces))))
+            (else (loop (+ at 1) start pieces))))))

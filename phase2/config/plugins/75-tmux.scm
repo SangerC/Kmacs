@@ -84,8 +84,16 @@
 ;; the pane id was never learned and the view stayed blank. So nothing is sent
 ;; until %session-changed says the attach is done, and a block arriving with an
 ;; empty queue is discarded rather than matched to whatever comes next.
+;; The id is checked rather than ignored, and that is not defensive tidiness:
+;; detaching and reattaching produced exactly the line this drops. `%exit` and
+;; end-of-file can arrive in DIFFERENT reads, so `%exit` closed the connection,
+;; the caller saw `tmux-running?` go false and started a new client, and then
+;; the old connection's end-of-file landed -- on the new client's state, wiping
+;; its pane. The view then stayed blank forever with nothing to read. It
+;; reproduced about one run in six.
 (define (tmux--receive id line)
-  (cond ((eq? line 'closed) (tmux--closed))
+  (cond ((not (eqv? id *tmux-job*)) #f)
+        ((eq? line 'closed) (tmux--closed))
         (*tmux-block*
          (if (tmux--prefix? line "%end ")
              (let ((lines (reverse *tmux-block*)))

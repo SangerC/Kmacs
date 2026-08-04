@@ -783,6 +783,25 @@ Selection text is arbitrary buffer content arriving on a command line, so it
 goes through the same POSIX single-quoting `|` uses, and a failing sink is
 reported rather than swallowed, with the buffer untouched.
 
+### Quoting for the shell, and the cost of writing it three times
+
+Wrapping text for `sh -c` is one rule: single-quote it, and every apostrophe
+inside becomes close-escape-reopen. Three modules had independently written that
+as a fold building the answer with `string-append` per character, which is
+**quadratic** — each append copies everything accumulated so far.
+
+The sizes are not hypothetical. `pipe` quotes the *selection*, which can be the
+whole buffer, and the magit surface quotes a whole patch. Quoting 32 KB took
+4.4 seconds against 50 ms for 8 KB; the session is one thread, so that is 4.4
+seconds in which nobody attached to it can do anything.
+
+One `shell-quote` in `runtime.scm` now collects pieces and joins once, cutting a
+piece only at an apostrophe. 32 KB went from 4.4 s to 0.03 s, and 200 KB of
+nothing but apostrophes — the worst input there is — takes 0.9 s. The three
+module spellings remain as one-line aliases, because they are what the plugins
+and tests already call, and a test asserts they agree with each other and that
+what the shell hands back is what went in.
+
 ### Asking a human: the permission broker
 
 Granting the pipe to agents raised a question the capability system cannot
@@ -2168,6 +2187,25 @@ rather than guessed at. The binding is unwound on the way out even when a load
 raises, or a plugin that failed half way would leave the next one resolving
 `load-beside` against its directory.
 
+Two failures a plugin can cause were found by building a deliberately hostile
+plugin directory — a symlink loop, an `init.scm` that is a directory, a dangling
+symlink, a path traversal, and a file that loads itself.
+
+**A load cycle used to hang the editor at startup, with nothing printed.** `load`
+has no idea it has seen a file before, so `(load-beside "init.scm")` from
+`init.scm` never returns. That is the worst shape a failure can take: the editor
+never comes up, so there is nowhere for a message to appear and nothing to read.
+Two guards now, because they catch different things — an exact-path check gives
+the message a plugin author actually needs, and a depth limit catches a ring
+spelled with `..` that the path comparison would miss.
+
+**And `dynamic-wind` was not enough to unwind the bookkeeping.** A
+`dynamic-wind` *inside a file being `load`ed* left the outer one's after-thunk
+unrun, so a plugin that called `load-beside` leaked its directory to whatever
+loaded next — the following plugin resolved `load-beside` against the previous
+plugin's directory. Explicit save/catch/restore has no such subtlety, and the
+failure is re-raised with its own type and detail.
+
 Installing a third-party plugin is therefore `git clone` into `plugins/`, and
 uninstalling is `rm -rf`. There is no manifest, no dependency resolution and no
 package registry, which is the whole intent: numeric prefixes order plugins
@@ -3194,6 +3232,16 @@ blocked on `stdin.read()` is reaped after the editor is `SIGKILL`ed. The test
 also fails if the *shell* ever survives, which would mean `PDEATHSIG` had
 silently stopped working, and it fails loudly if grandchildren ever *stop*
 leaking, so an improvement cannot rot into a stale paragraph here.
+
+**A line from a connection already replaced.** Detaching and reattaching failed
+about one run in six against a cold tmux server, and the cause is a shape worth
+naming because any long-lived line protocol can have it: `%exit` and
+end-of-file arrive in *different reads*. So `%exit` closed the connection, the
+caller saw `tmux-running?` go false and started a new client, and then the old
+connection's end-of-file landed — on the new client's state, wiping its pane.
+The view then stayed blank forever with nothing to read. The handler is given
+the job id and was ignoring it; it now drops anything that is not the current
+connection. The ACP client, which keys everything on the id, never had this.
 
 **tmux is the opposite case, deliberately.** A `tmux -CC` client is our child
 and dies with us; the tmux *server* is designed to outlive its clients, and

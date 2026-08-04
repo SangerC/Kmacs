@@ -14,17 +14,7 @@
 
 ;; POSIX single-quoting: close the quote, emit an escaped apostrophe, reopen.
 ;; Selection text is arbitrary buffer content, so this has to be exact.
-(define *pipe--quoted-apostrophe* (list->string (list #\' #\\ #\' #\')))
-
-(define (pipe--shell-quote text)
-  (let loop ((characters (string->list text)) (quoted "'"))
-    (if (null? characters)
-        (string-append quoted "'")
-        (loop (cdr characters)
-              (string-append quoted
-                (if (char=? (car characters) #\')
-                    *pipe--quoted-apostrophe*
-                    (string (car characters))))))))
+(define (pipe--shell-quote text) (shell-quote text))
 
 (define (pipe--ends-with-newline? text)
   (let ((n (string-length text)))

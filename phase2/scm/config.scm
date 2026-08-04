@@ -115,8 +115,28 @@
 ;; `load-beside` against its directory.
 
 (define *plugin-directory* #f)
+(define *loading-files* '())            ; innermost last, for the cycle check
 
 (define (plugin-directory) *plugin-directory*)
+
+;; A file that loads itself, directly or around a ring, never finishes: `load`
+;; has no idea it has seen the file before. The editor then HANGS AT STARTUP
+;; with nothing printed, which is the worst shape a failure can take -- the
+;; editor never comes up, so there is nowhere for a message to appear and
+;; nothing to read.
+;;
+;; Two guards, because they catch different things. The exact-path one gives
+;; the message a plugin author actually needs; the depth one catches a ring
+;; spelled with `..` that the path comparison would miss, and any accidental
+;; recursion that is not a ring at all. Neither is a plausible legitimate
+;; shape: a plugin nested thirty-two loads deep has a different problem.
+(define *maximum-load-depth* 32)
+
+(define (config--check-load-cycle path)
+  (when (member path *loading-files*)
+    (error 'load-cycle (string-append "already loading: " path)))
+  (when (>= (length *loading-files*) *maximum-load-depth*)
+    (error 'load-cycle (string-append "loads nested too deeply at: " path))))
 
 (define (config--directory-of path)
   (let ((cut (config--last-separator path)))
@@ -131,21 +151,42 @@
   (unless *plugin-directory*
     (error 'not-loading "load-beside is only meaningful while a file is loading"))
   (let ((path (string-append *plugin-directory* "/" name)))
-    (load path)
+    (config--check-load-cycle path)
+    (config--with-loading path (lambda () (load path)))
     path))
+
+;; The bookkeeping both entry points share: while `path` is loading it is the
+;; directory `load-beside` resolves against and a member of the in-flight set,
+;; and both are unwound even when the load raises -- a plugin that failed half
+;; way must not leave the next one resolving against its directory, nor leave
+;; its own path looking permanently in flight.
+;; Saved and restored by hand rather than with `dynamic-wind`, which does not
+;; survive this particular nesting: a `dynamic-wind` inside a file being
+;; `load`ed left the OUTER one's after-thunk unrun, so a plugin that called
+;; `load-beside` leaked its directory to whatever loaded next. Explicit
+;; save/catch/restore has no such subtlety, and the failure is re-raised with
+;; its own type and detail so the caller sees what actually went wrong.
+(define (config--with-loading path thunk)
+  (let ((previous-directory *plugin-directory*)
+        (previous-files *loading-files*))
+    (set! *plugin-directory* (config--directory-of path))
+    (set! *loading-files* (append *loading-files* (list path)))
+    (let ((outcome (catch #t
+                     (lambda () (cons 'value (thunk)))
+                     (lambda failure (cons 'raised failure)))))
+      (set! *plugin-directory* previous-directory)
+      (set! *loading-files* previous-files)
+      (if (eq? (car outcome) 'value)
+          (cdr outcome)
+          (apply error (cdr outcome))))))
 
 ;; One plugin's failure must not stop the others, and must not stop the editor.
 (define (config--load-contained path label)
-  (let ((previous *plugin-directory*))
-    (dynamic-wind
-      (lambda () (set! *plugin-directory* (config--directory-of path)))
-      (lambda ()
-        (catch #t
-          (lambda () (load path) path)
-          (lambda failure
-            (message (string-append label " error: " path))
-            'error)))
-      (lambda () (set! *plugin-directory* previous)))))
+  (catch #t
+    (lambda () (config--with-loading path (lambda () (load path))) path)
+    (lambda failure
+      (message (string-append label " error: " path))
+      'error)))
 
 ;; Load the user init file if there is one. Returns the path loaded, #f when
 ;; there is nothing to load, or 'error when the file existed but raised.

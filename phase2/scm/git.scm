@@ -125,17 +125,7 @@
 
 ;; POSIX single-quote, including the close/escaped-quote/reopen sequence needed
 ;; for apostrophes in filenames. All path-bearing git actions pass through it.
-(define *git--quoted-apostrophe* (list->string (list #\' #\\ #\' #\')))
-
-(define (git--shell-quote text)
-  (let loop ((characters (string->list text)) (quoted "'"))
-    (if (null? characters)
-        (string-append quoted "'")
-        (loop (cdr characters)
-              (string-append quoted
-                (if (char=? (car characters) #\')
-                    *git--quoted-apostrophe*
-                    (string (car characters))))))))
+(define (git--shell-quote text) (shell-quote text))
 
 (define (git-blame-line file line)
   "(git-blame-line file line) return the first porcelain blame line"

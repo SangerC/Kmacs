@@ -1588,6 +1588,56 @@ assert_eq "load-beside outside a load says so rather than guessing" 'not-loading
     "$(run x '(catch #t (lambda () (load-beside "anything.scm"))
                 (lambda failure (car failure)))')"
 
+# A file that loads itself, directly or around a ring, never finishes: `load`
+# has no idea it has seen the file before. The editor then HANGS AT STARTUP
+# with nothing printed, which is the worst shape a failure can take -- there is
+# nowhere for a message to appear and nothing to read.
+mkdir -p "$plugin_tmp/plugins/26-cycle"
+printf '%s\n' '(load-beside "init.scm")' > "$plugin_tmp/plugins/26-cycle/init.scm"
+printf '%s\n' '(load-beside "28-ring-b.scm")' > "$plugin_tmp/plugins/27-ring-a.scm"
+printf '%s\n' '(load-beside "27-ring-a.scm")' > "$plugin_tmp/plugins/28-ring-b.scm"
+
+# three plugins are cycles, the fourth error is the deliberately broken one
+assert_eq "a load cycle is reported, and the other plugins still load" \
+    '(#t #t 4)' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        '(list (and (member "after-broken" *load-order*) #t)
+               (and (member "multi:helped" *load-order*) #t)
+               (let loop ((rest (messages)) (count 0))
+                 (cond ((null? rest) count)
+                       ((string-position "plugin error" (car rest)) (loop (cdr rest) (+ count 1)))
+                       (else (loop (cdr rest) count)))))')"
+
+assert_eq "the cycle guard names both shapes" '(load-cycle load-cycle)' \
+    "$(run x '(let ((saved *loading-files*))
+                (set! *loading-files* (list "/a/b.scm"))
+                (let ((same (catch #t (lambda () (config--check-load-cycle "/a/b.scm") (quote none))
+                              (lambda failure (car failure)))))
+                  (set! *loading-files* (repeat "/x.scm" 40))
+                  (let ((deep (catch #t (lambda () (config--check-load-cycle "/other.scm") (quote none))
+                                (lambda failure (car failure)))))
+                    (set! *loading-files* saved)
+                    (list same deep)))))')"
+
+# ...and the bookkeeping is unwound whichever way the load ends, so a plugin
+# that used load-beside does not leak its directory to the plugin AFTER it.
+# `dynamic-wind` was not enough here: one inside a file being `load`ed left the
+# OUTER one's after-thunk unrun, and the next plugin resolved against the
+# previous plugin's directory.
+printf '%s\n' '(set! *load-order* (cons (string-append "next:" (or (plugin-directory) "none")) *load-order*))' \
+    > "$plugin_tmp/plugins/29-next.scm"
+assert_eq "a plugin that loads its own files does not leak its directory" '#t' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        "(let loop ((rest *load-order*))
+           (cond ((null? rest) #f)
+                 ((string-position \"next:\" (car rest))
+                  (string=? (car rest) (string-append \"next:\" \"$plugin_tmp/plugins\")))
+                 (else (loop (cdr rest)))))")"
+
+assert_eq "nothing is left in flight once loading finishes" '(#f ())' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        '(list (plugin-directory) *loading-files*)')"
+
 # Reloading has one hazard: add-hook APPENDS, so re-running a config that adds
 # hooks would double them every time, and a handler running twice per save is a
 # worse bug than needing a restart. The hook table as it stood when the stock
@@ -4655,6 +4705,67 @@ assert_eq "streamed content joins whatever shape it arrives in" '("hi" "hi there
                (acp--content-text (vector (list (cons "text" "hi"))
                                           (list (cons "text" " there"))))
                (acp--content-text (quote null)))')"
+
+# A line from a connection we have already replaced must not touch the live
+# one. Detaching and reattaching produced exactly that: %exit and end-of-file
+# can arrive in DIFFERENT reads, so %exit closed the connection, the caller saw
+# tmux-running? go false and started a new client, and then the old
+# connection's end-of-file landed on the NEW client's state and wiped its pane.
+# The view stayed blank forever with nothing to read; it reproduced about one
+# run in six against a cold tmux server. Driven directly here rather than
+# through the race, so it is a test and not a coin toss.
+assert_eq "a line from a replaced tmux connection is ignored" '(7 "%0" 7 "%0")' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin (set! *tmux-job* 7) (set! *tmux-pane* "%0")
+                (tmux--receive 6 (quote closed))
+                (tmux--receive 6 "%exit")
+                (let ((survived (list *tmux-job* *tmux-pane*)))
+                  (tmux--receive 6 "%output %0 x")
+                  (append survived (list *tmux-job* *tmux-pane*))))')"
+
+assert_eq "a line from the live connection still closes it" '(#f #f)' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin (set! *tmux-job* 7) (set! *tmux-pane* "%0")
+                (tmux--receive 7 "%exit")
+                (list *tmux-job* *tmux-pane*))')"
+
+# --- quoting for the shell ------------------------------------------------------
+# One rule -- single-quote it, and every apostrophe inside becomes close-escape-
+# reopen -- and three modules had independently written it as a fold that
+# string-appends per character. That is quadratic, and the sizes are not
+# hypothetical: `pipe` quotes the SELECTION, which can be the whole buffer, and
+# the magit surface quotes a whole patch. 32 KB took 4.4 seconds against 50 ms
+# for 8 KB.
+#
+# The apostrophes below are built with (string #\\') rather than written, so
+# the assertions do not have to survive three levels of quoting to say what
+# they mean.
+
+assert_eq "quoting closes, escapes and reopens" "(2 5 6 10)" \
+    "$(run x "(map string-length
+                   (list (shell-quote \"\")
+                         (shell-quote \"abc\")
+                         (shell-quote (string #\\'))
+                         (shell-quote (string #\\' #\\'))))")"
+
+# the only check that matters in the end: what the shell gives back
+assert_eq "what the shell unquotes is what went in" "(0 #t)" \
+    "$(run x "(let ((text (apply string (map integer->char
+                            (list 97 39 98 34 99 32 36 72 79 77 69 32 92 32 96
+                                  105 100 96 32 42 63 91 93 10 9 122)))))
+                (let ((result (core-capture (string-append \"printf %s \" (shell-quote text)))))
+                  (list (car result) (equal? (cadr result) text))))")"
+
+assert_eq "the three module spellings agree" "(#t #t)" \
+    "$(run x "(let ((text (string-append \"x\" (string #\\') \"y\")))
+                (list (equal? (pipe--shell-quote text) (git--shell-quote text))
+                      (equal? (pipe--shell-quote text) (fuzzy--shell-quote text))))")"
+
+# A size the quadratic version could not have finished inside this suite: it
+# would have spent minutes here rather than milliseconds.
+assert_eq "quoting a buffer-sized selection is linear" "(200002 800002)" \
+    "$(run x "(list (string-length (shell-quote (make-string 200000 #\\a)))
+                    (string-length (shell-quote (make-string 200000 #\\'))))")"
 
 # --- faces and themes ---------------------------------------------------------
 # What a face looks like used to be eleven ANSI escapes compiled into the

@@ -93,17 +93,7 @@
 
 (define (fuzzy-provider) *fuzzy-provider*)
 
-(define *fuzzy--quoted-apostrophe* (list->string (list #\' #\\ #\' #\')))
-
-(define (fuzzy--shell-quote text)
-  (let loop ((characters (string->list text)) (quoted "'"))
-    (if (null? characters)
-        (string-append quoted "'")
-        (loop (cdr characters)
-              (string-append quoted
-                (if (char=? (car characters) #\')
-                    *fuzzy--quoted-apostrophe*
-                    (string (car characters))))))))
+(define (fuzzy--shell-quote text) (shell-quote text))
 
 (define (fuzzy--split-lines text)
   (let ((limit (string-length text)))
