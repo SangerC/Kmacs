@@ -974,6 +974,72 @@ the pattern, because leaving the buffer stippled long after you stopped caring
 is its own annoyance. `hl-todo`, spell-check squiggles and `rainbow-delimiters`
 are now ordinary plugins rather than blocked work.
 
+### Themes, and the last hardcoded thing in the render path
+
+Everything about *what* is drawn had already moved into Scheme — which bytes
+are a keyword, which lines carry a git mark, which spans are a search match —
+and then the viewer turned each of those into a colour from a dictionary
+compiled into it. Eleven ANSI escapes in a Python file, unreachable from an
+init file. That was the last piece of editor policy still living in a client,
+and it is the piece a user changes most.
+
+A face is now a **name and a set of attributes**, and the attributes are
+written in a vocabulary about appearance rather than about terminals:
+
+```scheme
+(set-face "keyword" '((fg . "magenta")))
+(set-face "comment" '((fg . 245) (italic . #t)))
+(set-face "error"   '((fg . "#c74b4b") (bold . #t)))
+```
+
+`fg` and `bg` take a named colour, a 0–255 palette index, or `#rrggbb`; the
+flags are `bold`, `dim`, `italic`, `underline`, `reverse`. Not `"\x1b[35m"`.
+The difference matters for the same reason the render model carries byte
+offsets and not screen rows: a viewer that is not a terminal — a GUI, a web
+client, a screenshot renderer — can map `magenta` and `#7a3fbe` to whatever it
+draws with, and can do nothing sensible with an SGR sequence but replay it.
+The terminal viewer's whole remaining job is one function, `sgr`, turning an
+attribute set into escape parameters.
+
+**A theme is stored as its overrides**, and laid over the built-in defaults
+rather than replacing them:
+
+```scheme
+(define-theme "dim-comments" '(("comment" . ((fg . 240)))))
+(set-option "theme" "dim-comments")
+```
+
+Two things follow, both wanted. A theme can be three lines instead of
+thirty-five. And a face added by a later version of the editor gets its default
+appearance under a theme written before it existed, rather than rendering as
+nothing at all. The image ships exactly one theme, `default`, and it is
+**empty** — an empty theme means the built-in faces, which is what makes adding
+theming change nothing about how the editor looks until a theme is asked for.
+`config/plugins/05-themes.scm` ships `mono` (structure by weight alone, no
+colour), `night` and `day`, plus `space T` for a picker; they are a choice, not
+a mechanism, so they live in a plugin the way dired and magit do.
+
+The face set is every distinguishable thing the viewer paints, not only syntax.
+The status line, the gutter bars, the fold marker, the line numbers, the window
+headers, the completion menu, the diagnostics, the picker and the which-key
+column were as hardcoded as the keywords were, and all thirty-five are now
+named faces.
+
+**The table does not travel on the frame.** A frame is sent on every keystroke
+and the faces change once a session, so `render-view-window` carries a
+`faceSerial` and the viewer re-fetches `(render-faces)` only when that moves —
+the same arrangement as `recenterSerial` and the window list. A test asserts
+the frame carries the serial and not the colours, and that a viewer asked to
+refresh three times at one serial makes one round trip.
+
+Three failures are contained rather than trusted. A face nobody has an opinion
+about paints plainly instead of raising, because a plugin may emit a face this
+viewer never heard of and unstyled text is the readable failure. An attribute
+is validated at `set-face`, so a typo reports at the line of the init file that
+wrote it rather than as a stray escape on screen. And the viewer keeps the
+default table compiled in, so an image too old to answer `render-faces` — or a
+face a theme forgot — still renders.
+
 ### Compile, and walking the errors
 
 Almost none of this is new machinery. `spawn-line-job` already streams a
@@ -1420,6 +1486,7 @@ copy it to `~/.config/kmacs/`.
 
 | plugin | what it adds |
 |---|---|
+| `05-themes.scm` | `mono`, `night` and `day`, and a theme picker — `space T` |
 | `10-lines.scm` | `duplicate-line`, `join-lines`, `move-line-up`/`down` |
 | `20-case.scm` | `snake_case` / `kebab-case` / `camelCase` / `PascalCase` conversion |
 | `30-on-save.scm` | trim trailing whitespace on save; optional LSP format |
@@ -2749,10 +2816,11 @@ phase2/kmacs-view.py --client human /tmp/kmacs.sock
 It enters raw terminal mode, translates input into calls to the Scheme
 `handle-key`, and repaints from the signed `render-view` JSON model. Scheme owns
 the buffer text, oriented selections, proposal overlays, mode, messages,
-version, identity, and profile shown by that model; the viewer only applies
-terminal styling. Selected byte ranges render with reverse video, proposal
-replacements as dim cyan ghost text, conflicted ghosts as dim red insertions,
-and a status line shows live session state. Ctrl-C detaches the viewer without
+version, identity, and profile shown by that model, and — since faces moved
+into the image — what each of them looks like; the viewer only turns an
+attribute set into escape sequences. Selected byte ranges render with reverse
+video, proposal replacements as dim cyan ghost text, conflicted ghosts as dim
+red insertions, and a status line shows live session state. Ctrl-C detaches the viewer without
 stopping the server.
 
 Messages have explicit ownership too. Synchronous commands post to their

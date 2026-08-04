@@ -96,6 +96,7 @@
     ts-languages ts-parse ts-query ts-query-range ts-node-at ts-status ts-changed-ranges ts-current-highlight-spans
     buffer-filetype ts-current-language syntax-node-at
     signature-names signature-documentation tool-schemas invoke-tool
+    face face-names faces face-serial theme theme-names render-faces
     render-view render-view-window))
 
 (define-capability-profile
@@ -162,6 +163,7 @@
     command-names command-documentation define-command execute-command
     map-key key-binding handle-key add-hook run-hook
     signature-names signature-documentation tool-schemas invoke-tool
+    face face-names faces face-serial theme theme-names render-faces
     render-view render-view-window))
 
 (define (session-evaluate expression)

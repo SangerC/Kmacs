@@ -66,6 +66,12 @@ assert observer["text"] == "Hi", observer
 assert observer["version"] == 2, observer
 assert observer["client"] == "observer", observer
 assert observer["profile"] == "readonly", observer
+# Both profiles get the face serial and can fetch the table behind it: a
+# CONFINED client still has to be able to paint, and the viewer would have
+# raised on `(render-faces)` above if the grant were missing.
+assert editor["faceSerial"] == 0, editor
+assert observer["faceSerial"] == 0, observer
+assert "faces" not in editor, "the face table must not ride on every frame"
 PY
 
 ./kmacs-view.py --client watcher --watch-once "$socket_path" \
@@ -722,6 +728,103 @@ assert visible[4].index("*scratch*") == 20, visible[4]
 for row in visible[:-1]:
     assert len(row) == 40, (row, len(row))
 PY
+
+# --- faces --------------------------------------------------------------------
+# The only thing left in the viewer that decides how something looks is the
+# function turning an attribute set into SGR. What is checked here is that it
+# says what the editor meant -- and that the built-in table still paints exactly
+# what the hardcoded escapes used to, so adding theming changed nothing until a
+# theme is asked for.
+
+python3 - ./kmacs-view.py <<'FACES'
+import importlib.util
+import sys
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[1])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+
+# the vocabulary, in the three forms a colour can take
+assert viewer.sgr({"fg": "magenta"}) == "\x1b[35m"
+assert viewer.sgr({"bg": "yellow"}) == "\x1b[43m"
+assert viewer.sgr({"fg": "bright-blue"}) == "\x1b[94m"
+assert viewer.sgr({"fg": 176}) == "\x1b[38;5;176m"
+assert viewer.sgr({"bg": 236}) == "\x1b[48;5;236m"
+assert viewer.sgr({"fg": "#7a3fbe"}) == "\x1b[38;2;122;63;190m"
+assert viewer.sgr({"fg": "default"}) == "\x1b[39m"
+# flags come first and in a fixed order, so two viewers agree byte for byte
+assert viewer.sgr({"fg": "blue", "bold": True}) == "\x1b[1;34m"
+assert viewer.sgr({"underline": True, "dim": True}) == "\x1b[2;4m"
+# an empty face paints plainly rather than emitting a reset that would clear
+# whatever the surrounding row had switched on
+assert viewer.sgr({}) == ""
+# a colour nobody has heard of is dropped, not passed through as a literal
+assert viewer.sgr({"fg": "puce"}) == ""
+
+# the built-in table is the old hardcoded dictionary, unchanged
+assert viewer.style("comment") == "\x1b[2m"
+assert viewer.style("function") == "\x1b[1;34m"
+assert viewer.style("selection") == "\x1b[7m"
+assert viewer.style("unknown-face") == ""
+
+
+class FakeSession:
+    """A session that answers exactly one question, and counts being asked."""
+
+    def __init__(self, serial, faces):
+        self.reply = repr('{"serial": %d, "theme": "t", "faces": %s}'
+                          % (serial, faces))
+        self.asked = 0
+
+    def evaluate(self, expression):
+        assert expression == "(render-faces)", expression
+        self.asked += 1
+        return self.reply
+
+
+theme = viewer.Theme()
+session = FakeSession(4, '{"keyword": {"fg": 176}}')
+theme.refresh(session, 4)
+assert theme.style("keyword") == "\x1b[38;5;176m"
+# a face the theme said nothing about keeps its built-in look
+assert theme.style("comment") == "\x1b[2m"
+# and the table is not re-fetched while the serial stands still
+theme.refresh(session, 4)
+theme.refresh(session, 4)
+assert session.asked == 1, session.asked
+theme.refresh(FakeSession(5, '{"comment": {"fg": "#404040"}}'), 5)
+assert theme.style("comment") == "\x1b[38;2;64;64;64m"
+# an image too old to have faces at all leaves what is there alone
+theme.refresh(None, None)
+assert theme.style("comment") == "\x1b[38;2;64;64;64m"
+
+# ...and the theme reaches the painted rows, not just the table. Every channel
+# that used to be a hardcoded escape is driven from it.
+model = {"text": "one\ntwo", "selections": [[0, 3]], "proposals": [],
+         "mode": "normal", "buffer": "b", "modified": False, "version": 1,
+         "client": "c", "profile": "editor",
+         "highlights": [{"start": 4, "end": 7, "face": "keyword",
+                         "capture": "keyword"}]}
+plain = viewer.styled_rows(model)
+assert plain == ["\x1b[7mone\x1b[0m", "\x1b[35mtwo\x1b[0m"], plain
+saved = viewer.THEME
+try:
+    viewer.THEME = viewer.Theme()
+    viewer.THEME.refresh(FakeSession(1, '{"keyword": {"bold": true},'
+                                        ' "selection": {"underline": true}}'), 1)
+    themed = viewer.styled_rows(model)
+    assert themed == ["\x1b[4mone\x1b[0m", "\x1b[1mtwo\x1b[0m"], themed
+    # the margins and the chrome move with it too
+    assert viewer.gutter_mark("added") == "\x1b[32m│\x1b[0m"
+    viewer.THEME.styles["gutter-added"] = "\x1b[1m"
+    assert viewer.gutter_mark("added") == "\x1b[1m│\x1b[0m"
+    assert viewer.gutter_mark(None) == " "
+    viewer.THEME.styles["fold"] = ""
+    assert viewer.fold_marker() == "…\x1b[0m"
+finally:
+    viewer.THEME = saved
+FACES
 
 # Typing a MULTI-LINE file, end to end, and checking what reaches the disk.
 # No test covered this before: the session test above types only within one

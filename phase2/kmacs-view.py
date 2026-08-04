@@ -82,6 +82,9 @@ def state(session):
     radius = render_radius()
     model = json.loads(ast.literal_eval(
         session.evaluate(f"(render-view-window {radius})")))
+    # the faces travel behind a serial, so the table costs a round trip when it
+    # changes and nothing on the frames in between
+    THEME.refresh(session, model.get("faceSerial"))
     # only a split client pays for the second round trip
     if model.get("windowCount", 1) > 1:
         model["_windows"] = json.loads(
@@ -271,14 +274,115 @@ def utf8_length(lead):
     return 1                                # stray continuation byte
 
 
-FACE_STYLES = {"keyword": "\x1b[35m", "type": "\x1b[36m",
-               "string": "\x1b[32m", "value": "\x1b[33m",
-               "comment": "\x1b[2m", "meta": "\x1b[34m",
-               "function": "\x1b[1;34m",
-               # faces for decorations rather than syntax: things the editor
-               # wants to point at, which a grammar has no word for
-               "match": "\x1b[43;30m", "warning": "\x1b[1;33m",
-               "error": "\x1b[1;31m", "hint": "\x1b[4m"}
+# --- faces ------------------------------------------------------------------
+# What a face looks like is the editor's to decide (scm/faces.scm); all that is
+# left here is turning an attribute set into SGR. The vocabulary is deliberately
+# not terminal-shaped -- "magenta", 244, "#7a3fbe", bold/dim/italic/underline/
+# reverse -- so that a viewer which is not a terminal can map the same theme to
+# whatever it draws with.
+
+RESET = "\x1b[0m"
+
+COLOUR_CODES = {"black": 0, "red": 1, "green": 2, "yellow": 3,
+                "blue": 4, "magenta": 5, "cyan": 6, "white": 7}
+
+
+def colour_codes(colour, base):
+    """SGR parameters for one colour, with `base` 30 for text or 40 for ground."""
+    if isinstance(colour, bool) or colour is None:
+        return []
+    if isinstance(colour, int):                     # 256-colour palette index
+        return [str(base + 8), "5", str(colour)]
+    if colour == "default":
+        return [str(base + 9)]
+    if colour.startswith("#") and len(colour) == 7:
+        return [str(base + 8), "2",
+                str(int(colour[1:3], 16)), str(int(colour[3:5], 16)),
+                str(int(colour[5:7], 16))]
+    if colour.startswith("bright-"):
+        code = COLOUR_CODES.get(colour[7:])
+        return [] if code is None else [str(base + 60 + code)]
+    code = COLOUR_CODES.get(colour)
+    return [] if code is None else [str(base + code)]
+
+
+FLAG_CODES = (("bold", "1"), ("dim", "2"), ("italic", "3"),
+              ("underline", "4"), ("reverse", "7"))
+
+
+def sgr(attributes):
+    codes = [code for flag, code in FLAG_CODES if attributes.get(flag)]
+    codes += colour_codes(attributes.get("fg"), 30)
+    codes += colour_codes(attributes.get("bg"), 40)
+    return f"\x1b[{';'.join(codes)}m" if codes else ""
+
+
+# The same table scm/faces.scm starts from, kept here so the viewer paints
+# something sensible before it has asked -- and so a viewer newer than the image
+# it connects to still has a look for a face that image never heard of.
+DEFAULT_FACES = {
+    "keyword": {"fg": "magenta"}, "type": {"fg": "cyan"},
+    "string": {"fg": "green"}, "value": {"fg": "yellow"},
+    "comment": {"dim": True}, "meta": {"fg": "blue"},
+    "function": {"fg": "blue", "bold": True},
+    # faces for decorations rather than syntax: things the editor wants to
+    # point at, which a grammar has no word for
+    "match": {"fg": "black", "bg": "yellow"},
+    "warning": {"fg": "yellow", "bold": True},
+    "error": {"fg": "red", "bold": True}, "hint": {"underline": True},
+    "selection": {"reverse": True}, "caret": {"reverse": True},
+    "proposal": {"fg": "cyan", "dim": True},
+    "conflict": {"fg": "red", "dim": True},
+    "inlay": {"fg": "magenta", "dim": True}, "fold": {"dim": True},
+    "line-number": {"dim": True}, "gutter-added": {"fg": "green"},
+    "gutter-modified": {"fg": "yellow"}, "gutter-deleted": {"fg": "red"},
+    "window-active": {"reverse": True}, "window-inactive": {"dim": True},
+    "status": {"reverse": True}, "status-approvals": {"fg": "yellow"},
+    "diagnostic-error": {"fg": "red"}, "diagnostic-warning": {"fg": "yellow"},
+    "diagnostic-info": {"fg": "cyan"},
+    "completion-selected": {"reverse": True}, "completion-item": {"dim": True},
+    "picker-selected": {"reverse": True}, "picker-query": {"bold": True},
+    "picker-count": {"dim": True}, "prompt-label": {"bold": True},
+    "which-key": {"dim": True}}
+
+
+class Theme:
+    """The face table, re-fetched only when the editor says it moved.
+
+    A frame is sent on every keystroke and the faces change once a session, so
+    they travel on their own round trip behind `faceSerial` -- the same
+    arrangement as `recenterSerial` and the window list.
+    """
+
+    def __init__(self):
+        self.serial = None
+        self.styles = {name: sgr(attributes)
+                       for name, attributes in DEFAULT_FACES.items()}
+
+    def style(self, name):
+        """The SGR prefix for a face; empty for one nobody has an opinion about.
+
+        An unknown face paints plainly rather than raising: a plugin may emit a
+        face this viewer has never heard of, and unstyled text is the readable
+        failure.
+        """
+        return self.styles.get(name, "")
+
+    def refresh(self, session, serial):
+        if serial is None or serial == self.serial:
+            return
+        table = json.loads(ast.literal_eval(session.evaluate("(render-faces)")))
+        styles = dict(DEFAULT_FACES)
+        styles.update(table["faces"])
+        self.styles = {name: sgr(attributes) for name, attributes in styles.items()}
+        self.serial = table["serial"]
+
+
+THEME = Theme()
+
+
+def style(name):
+    return THEME.style(name)
 
 
 def styled_source(encoded, start, end, ranges, highlights=()):
@@ -303,10 +407,11 @@ def styled_source(encoded, start, end, ranges, highlights=()):
                     if item["start"] <= left and right <= item["end"]]
         highlight = (min(covering, key=lambda item: item["end"] - item["start"])
                      if covering else None)
-        style = "\x1b[7m" if selected else (
-            FACE_STYLES.get(highlight["face"], "") if highlight else "")
-        if style:
-            pieces.append(style + piece.replace("\n", "\x1b[0m\n" + style) + "\x1b[0m")
+        painted = style("selection") if selected else (
+            style(highlight["face"]) if highlight else "")
+        if painted:
+            pieces.append(painted + piece.replace("\n", RESET + "\n" + painted)
+                          + RESET)
         else:
             pieces.append(piece)
     return "".join(pieces)
@@ -330,10 +435,10 @@ def styled_rows(model):
         if not (0 <= start <= end <= len(encoded)) or start < cursor:
             continue
         pieces.append(styled_source(encoded, cursor, start, ranges, highlights))
-        style = ("\x1b[2;35m" if overlay.get("inlay") else
-                 "\x1b[2;31m" if overlay.get("conflict") else "\x1b[2;36m")
-        pieces.append(style + overlay["text"].replace(
-            "\n", "\x1b[0m\n" + style) + "\x1b[0m")
+        painted = style("inlay" if overlay.get("inlay") else
+                        "conflict" if overlay.get("conflict") else "proposal")
+        pieces.append(painted + overlay["text"].replace(
+            "\n", RESET + "\n" + painted) + RESET)
         cursor = end
     pieces.append(styled_source(encoded, cursor, len(encoded), ranges, highlights))
     return "".join(pieces).split("\n")
@@ -417,19 +522,19 @@ def wrap_styled(text, width):
     """
     if width <= 0 or visible_length(text) <= width:
         return [text]
-    segments, current, shown, style = [], [], 0, ""
+    segments, current, shown, open_style = [], [], 0, ""
     index = 0
     while index < len(text):
         match = ANSI.match(text, index)
         if match:
             code = match.group()
-            style = "" if code == "\x1b[0m" else style + code
+            open_style = "" if code == RESET else open_style + code
             current.append(code)
             index = match.end()
             continue
         if shown == width:
-            segments.append("".join(current) + "\x1b[0m")
-            current = [style] if style else []
+            segments.append("".join(current) + RESET)
+            current = [open_style] if open_style else []
             shown = 0
         current.append(text[index])
         shown += 1
@@ -456,7 +561,11 @@ def row_starts(text):
 # What replaces a folded subtree on its heading's row. Dim, and a single
 # character, because it has to fit on a line that is already as long as its
 # author made it.
-FOLD_MARKER = "\x1b[2m…\x1b[0m"
+FOLD_GLYPH = "…"
+
+
+def fold_marker():
+    return style("fold") + FOLD_GLYPH + RESET
 
 
 def fold_layout(starts, folds):
@@ -604,7 +713,7 @@ class Viewports:
                 continue
             first_of[index] = len(visual)
             if index in marked:
-                row = row + FOLD_MARKER
+                row = row + fold_marker()
             pieces = wrap_styled(row, content) if wrap else [clip_row(row, content)]
             visual.extend((index, piece) for piece in pieces)
         if not visual:                      # everything folded away
@@ -656,9 +765,12 @@ VIEWPORTS = Viewports()
 # What a changed line looks like beside the text. A bar rather than +/-/~
 # because the colour already says which, and a bar reads as a margin instead
 # of as content someone typed.
-GUTTER_MARKS = {"added": "\x1b[32m\u2502\x1b[0m",
-                "modified": "\x1b[33m\u2502\x1b[0m",
-                "deleted": "\x1b[31m\u2581\x1b[0m"}
+GUTTER_GLYPHS = {"added": "\u2502", "modified": "\u2502", "deleted": "\u2581"}
+
+
+def gutter_mark(kind):
+    glyph = GUTTER_GLYPHS.get(kind)
+    return " " if glyph is None else style(f"gutter-{kind}") + glyph + RESET
 
 
 def gutter_rows(shown, first_line, width, marks):
@@ -672,8 +784,8 @@ def gutter_rows(shown, first_line, width, marks):
     for line, piece in shown:
         first = line != previous
         label = str(first_line + line + 1) if (first and width) else ""
-        mark = GUTTER_MARKS.get(marks.get(first_line + line), " ") if first else " "
-        number = f"\x1b[2m{label:>{width}}\x1b[0m" if width else ""
+        mark = gutter_mark(marks.get(first_line + line)) if first else " "
+        number = (style("line-number") + f"{label:>{width}}" + RESET) if width else ""
         rows.append(f"{mark if marks else ''}{number} {piece}"
                     if (marks or width) else piece)
         previous = line
@@ -711,8 +823,8 @@ def split_rows(model, windows, size=None, viewports=None):
         # in the same directory would otherwise show identical clipped paths
         header = (f"{os.path.basename(window['buffer'])}{marker}"
                   f" v{window['version']}")
-        style = "\x1b[7m" if active else "\x1b[2m"
-        painted = [style + clip_pad(header, width) + "\x1b[0m"]
+        header_style = style("window-active" if active else "window-inactive")
+        painted = [header_style + clip_pad(header, width) + RESET]
         body = styled_rows({"text": window["text"],
                             "selections": window.get("selections", []),
                             "highlights": window.get("highlights", []),
@@ -754,7 +866,7 @@ def split_rows(model, windows, size=None, viewports=None):
         rows.append(line)
     status = (f"[{model['mode']}] {model['client']} ({model['profile']})"
               f"  {len(windows['windows'])} windows")
-    rows.append("\x1b[7m" + status + "\x1b[0m")
+    rows.append(style("status") + status + RESET)
     return rows
 
 
@@ -773,23 +885,25 @@ def screen_rows(model, windows=None, size=None, viewports=None):
     # a message that scrolls away. space P answers whatever is in the queue.
     approvals = model.get("approvals", 0)
     if approvals:
-        status += f"  \x1b[33m⧗ {approvals} waiting\x1b[0m\x1b[7m"
+        status += (f"  {style('status-approvals')}⧗ {approvals} waiting"
+                   f"{RESET}{style('status')}")
     # Everything below the buffer is built first, because it is what the body
     # has to fit around: a file longer than the terminal must not push the
     # status line, the diagnostics or an open prompt off the bottom.
     trailer = []
     # each diagnostic gets its own line below the status, colored by severity
-    severity_color = {1: "\x1b[31m", 2: "\x1b[33m"}
+    severity_face = {1: "diagnostic-error", 2: "diagnostic-warning"}
     for diagnostic in diagnostics:
-        color = severity_color.get(diagnostic["severity"], "\x1b[36m")
-        trailer.append(f"{color}{diagnostic['line'] + 1}:{diagnostic['character'] + 1} "
-                       f"{diagnostic['message']}\x1b[0m")
+        painted = style(severity_face.get(diagnostic["severity"], "diagnostic-info"))
+        trailer.append(f"{painted}{diagnostic['line'] + 1}:{diagnostic['character'] + 1} "
+                       f"{diagnostic['message']}{RESET}")
     completion = model.get("completion")
     if completion:
         for index, label in enumerate(completion["items"]):
             marker = "> " if index == completion["index"] else "  "
-            style = "\x1b[7m" if index == completion["index"] else "\x1b[2m"
-            trailer.append(f"{style}{marker}{label}\x1b[0m")
+            painted = style("completion-selected" if index == completion["index"]
+                            else "completion-item")
+            trailer.append(f"{painted}{marker}{label}{RESET}")
     # which-key: the bindings of the prefix you are stuck in, in as many columns
     # as fit. Keys only, not documentation -- a leader has twenty bindings and
     # the screen has room for the keys; `space ?` is still there for the prose.
@@ -800,25 +914,27 @@ def screen_rows(model, windows=None, size=None, viewports=None):
         columns_available = max(1, (size or terminal_size())[0] // widest)
         for index in range(0, len(labelled), columns_available):
             row = labelled[index:index + columns_available]
-            trailer.append("\x1b[2m"
+            trailer.append(style("which-key")
                            + "".join(item.ljust(widest) for item in row).rstrip()
-                           + "\x1b[0m")
+                           + RESET)
     # the picker is a menu with an optional fuzzy query line; without painting
     # it the terminal user cannot see what a picker is offering at all
     picker = model.get("picker")
     if picker:
         query = picker.get("query", "")
-        trailer.append(f"\x1b[1m>\x1b[0m {query}\x1b[7m \x1b[0m"
-                    f"  \x1b[2m({len(picker['items'])})\x1b[0m")
+        trailer.append(f"{style('picker-query')}>{RESET} {query}"
+                       f"{style('caret')} {RESET}"
+                       f"  {style('picker-count')}({len(picker['items'])}){RESET}")
         for index, label in enumerate(picker["items"][:PICKER_ROWS]):
             marker = "> " if index == picker["index"] else "  "
-            style = "\x1b[7m" if index == picker["index"] else ""
-            trailer.append(f"{style}{marker}{label}\x1b[0m")
+            painted = style("picker-selected") if index == picker["index"] else ""
+            trailer.append(f"{painted}{marker}{label}{RESET}")
     # the prompt is an input line with a visible caret, painted last so it sits
     # closest to where the user is typing
     prompt = model.get("prompt")
     if prompt:
-        trailer.append(f"\x1b[1m{prompt['label']}:\x1b[0m {prompt['text']}\x1b[7m \x1b[0m")
+        trailer.append(f"{style('prompt-label')}{prompt['label']}:{RESET} "
+                       f"{prompt['text']}{style('caret')} {RESET}")
     columns, lines = size or terminal_size()
     budget = max(1, lines - 1 - len(trailer))
     key = (0, model["buffer"])
@@ -835,7 +951,7 @@ def screen_rows(model, windows=None, size=None, viewports=None):
          "text": model["text"], "start": model.get("textStart", 0),
          "wrap": model.get("wrap", True), "folds": model.get("folds", [])}]
     viewports.cursor = (caret_row, gutter + caret_column)
-    return body + ["\x1b[7m" + status + "\x1b[0m"] + trailer
+    return body + [style("status") + status + RESET] + trailer
 
 
 def paint_rows(rows, old_rows=None, cursor=None):

@@ -218,6 +218,10 @@
       "\"lineNumbers\":" (if (option "line-numbers") "true" "false") ","
       "\"wrap\":" (if (option "wrap") "true" "false") ","
       "\"recenterSerial\":" (number->string (recenter-serial)) ","
+      ;; not the faces themselves: the viewer re-fetches those with
+      ;; `render-faces` when this moves, so a table that changes once a session
+      ;; is not on the wire once a keystroke
+      "\"faceSerial\":" (number->string (face-serial)) ","
       "\"buffer\":\"" (json-escape (core-buffer-name)) "\","
       "\"path\":" (if (core-buffer-path)
                          (string-append "\"" (json-escape (core-buffer-path)) "\"") "null") ","
@@ -259,6 +263,11 @@
 ;; signing a name the image has not defined yet aborts the load
 (define-signature "line-index-at" "Return the 0-based line containing a byte offset." 'integer #f 'read
   '(offset integer "Byte offset into the current buffer."))
+
+(define-signature "face-serial" "Return the serial that changes when any face does." 'integer #f 'read)
+(define-signature "face-names" "Return the names of every defined face." 'list-of-string #f 'read)
+(define-signature "theme-names" "Return the names of every defined theme." 'list-of-string #f 'read)
+(define-signature "render-faces" "Return the face table and current theme as JSON." 'string #f 'read)
 
 (define-signature "render-view" "Return viewer-neutral editor state as JSON." 'string #f 'read)
 (define-signature "render-view-window" "Return a cursor-centered, byte-bounded viewer-neutral state window." 'string #f 'read

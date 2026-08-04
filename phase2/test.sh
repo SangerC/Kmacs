@@ -4589,4 +4589,82 @@ assert_eq "streamed content joins whatever shape it arrives in" '("hi" "hi there
                                           (list (cons "text" " there"))))
                (acp--content-text (quote null)))')"
 
+# --- faces and themes ---------------------------------------------------------
+# What a face looks like used to be eleven ANSI escapes compiled into the
+# viewer. It is now editor state, which means it has to behave like the rest of
+# it: validated on the way in, overlaid rather than replaced, and carrying a
+# serial the viewer can compare instead of re-fetching a table every frame.
+
+assert_eq "a face is attributes, not an escape sequence" \
+    '(((fg . "magenta")) ((fg . "blue") (bold . #t)) ())' \
+    "$(run hello '(list (face "keyword") (face "function") (face "no-such-face"))')"
+
+# The vocabulary is deliberately wider than the sixteen terminal colours: a
+# palette index and a hex triple both survive to the viewer unchanged.
+assert_eq "a colour may be a name, an index or a hex triple" '(#t #t #t #t #t)' \
+    "$(run hello '(list (face--colour? "bright-cyan") (face--colour? 231)
+                        (face--colour? "#7a3fbe") (face--colour? "default")
+                        (face--colour? 0))')"
+
+assert_eq "nonsense is refused where it is written" '(#f #f #f #f)' \
+    "$(run hello '(list (face--colour? "puce") (face--colour? 256)
+                        (face--colour? "#7a3fb") (face--valid? (list (cons (quote glow) #t))))')"
+
+assert_eq "a flag must be a boolean" 'invalid-face' \
+    "$(run hello '(catch #t (lambda () (set-face "keyword" (list (cons (quote bold) 1))))
+                    (lambda failure (car failure)))')"
+
+# The serial is what keeps the table off the wire: it moves when a face does,
+# and the viewer re-fetches only then.
+assert_eq "the serial moves with the faces" '(0 1 1 2)' \
+    "$(run hello '(let ((before (face-serial)))
+                    (set-face "keyword" (list (cons (quote fg) "green")))
+                    (let ((after (face-serial)))
+                      (list before after (face-serial)
+                            (begin (apply-theme "default") (face-serial)))))')"
+
+# A theme says only what it wants to differ; everything else keeps its default.
+# That is what lets a theme be fifteen lines, and what stops a face added later
+# from rendering as nothing under a theme written before it existed.
+assert_eq "a theme is laid over the defaults, not swapped for them" \
+    '(((fg . 176)) ((bold . #t)) ((reverse . #t)))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin (apply-theme "night")
+                (list (face "keyword") (face "prompt-label") (face "selection")))')"
+
+assert_eq "applying a theme discards the previous theme's faces" '((dim . #t))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin (apply-theme "night") (apply-theme "mono") (face "comment"))')"
+
+assert_eq "an unknown theme is refused rather than half-applied" '(unknown-theme #f)' \
+    "$(run hello '(list (catch #t (lambda () (apply-theme "nope"))
+                          (lambda failure (car failure)))
+                        (catch #t (lambda () (set-option "theme" "nope"))
+                          (lambda failure #f)))')"
+
+# The option is the one place the current theme is read from, so setting it
+# applies it -- otherwise an init file and a picker could disagree about what
+# is on while both believing they had set it.
+assert_eq "setting the option applies the theme" '("mono" ((bold . #t)))' \
+    "$(KMACS_INIT=$plugin_config bin/kmacs-core kmacs.scm '' \
+        '(begin (set-option "theme" "mono") (list (option "theme") (face "keyword")))')"
+
+assert_eq "a theme entry is checked when the theme is defined" 'invalid-face' \
+    "$(run hello '(catch #t
+                    (lambda () (define-theme "bad" (list (cons "keyword" (list (cons (quote fg) "puce"))))))
+                    (lambda failure (car failure)))')"
+
+# The wire form, and the serial the viewer compares against the frame's.
+assert_eq "render-faces carries the serial, the theme and the table" \
+    '(0 "default" #t #t)' \
+    "$(run hello '(let ((json (render-faces)))
+                    (list (face-serial) (option "theme")
+                          (and (string-position "\"keyword\":{\"fg\":\"magenta\"}" json) #t)
+                          (and (string-position "\"comment\":{\"dim\":true}" json) #t)))')"
+
+assert_eq "a frame carries the face serial and not the faces" '(#t #f)' \
+    "$(run hello '(let ((frame (render-view-window 64)))
+                    (list (and (string-position "\"faceSerial\":0" frame) #t)
+                          (and (string-position "magenta" frame) #t)))')"
+
 printf 'phase2 scheme editor: ok\n'
