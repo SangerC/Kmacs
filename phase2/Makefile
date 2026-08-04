@@ -9,7 +9,7 @@ OBJECTS := bin/core.o bin/s7.o bin/ts-lib.o bin/ts-c.o bin/ts-scheme.o
 all: $(BIN)
 
 $(BIN): $(OBJECTS)
-	$(CC) $(OBJECTS) -o $@ -lm -ldl
+	$(CC) $(LDFLAGS) $(OBJECTS) -o $@ -lm -ldl
 
 bin/core.o: core.c $(S7_DIR)/s7.h $(TS_DIR)/lib/include/tree_sitter/api.h
 	@mkdir -p bin

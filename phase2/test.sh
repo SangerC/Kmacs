@@ -3659,6 +3659,29 @@ assert receive(reader) == '("readonly-preview")'
 reader.sendall(frame("EVAL", '(open-file "/tmp/denied")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
+# The confinement, through the REAL request path rather than through a
+# constructed environment. Both escapes are here because both worked: the
+# registry one reached a hundred and fifty ungranted procedures, and the unlet
+# one reached `system` -- a shell command from a readonly profile.
+escape_shell = denied_side_effect + "-escape"
+reader.sendall(frame("EVAL", '(apply (car (cdr (assoc "delete" *commands*))) (list))'))
+kind, error = receive_frame(reader)
+assert kind == "ERR", error
+reader.sendall(frame("EVAL",
+                     '((let-ref (unlet) (string->symbol "system")) '
+                     f'"touch {escape_shell}")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+assert not os.path.exists(escape_shell), "unlet reached the shell"
+# set! on a name that lives only in the rootlet used to write THROUGH to it,
+# so a confined client could approve itself by rewriting the permission rules.
+reader.sendall(frame("EVAL", '(set! *permission-rules* (list (cons "pipe" (quote allow))))'))
+receive_frame(reader)
+first.sendall(frame("EVAL", '(pair? *permission-rules*)'))
+assert receive(first) == '#f', "a confined set! wrote through to the global"
+reader.sendall(frame("EVAL", '(core-buffer-text)'))
+assert receive(reader) == '"abc"'
+
 reader.sendall(frame("EVAL", '(merge-disk-buffer)'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
@@ -4710,5 +4733,111 @@ assert_eq "a frame carries the face serial and not the faces" '(#t #f)' \
     "$(run hello '(let ((frame (render-view-window 64)))
                     (list (and (string-position "\"faceSerial\":0" frame) #t)
                           (and (string-position "magenta" frame) #t)))')"
+
+# --- what a confined profile can reach -----------------------------------------
+# The injected environment is a WHITELIST, and it was not: the sweep shadowed
+# only bindings that were procedures or macros, on the reasoning that authority
+# is something you call. A free variable that is not injected resolves in the
+# rootlet, and the editor's data globals are registries FULL of procedures --
+# so every grant list in capabilities.scm was decoration.
+
+assert_eq "a registry is not the registry from a confined profile" '(#f #f #f)' \
+    "$(run x '(let ((env (capability-environment "readonly")))
+                (eval (quote (list (pair? *commands*) (pair? *hooks*) (pair? *keymaps*))) env))')"
+
+# THE escape: pull a command's procedure out of the registry and apply it. It
+# edited the buffer from a readonly profile.
+assert_eq "a confined profile cannot apply a procedure out of a registry" \
+    '(#t "hello world")' \
+    "$(run "hello world" '(begin
+        (set-selections (list (list 0 5)))
+        (let ((env (capability-environment "readonly")))
+          (list (catch #t
+                  (lambda () (eval (quote (apply (car (cdr (assoc "delete" *commands*))) (list))) env) #f)
+                  (lambda failure #t))
+                (core-buffer-text))))')"
+
+# set! on a name that is only in the rootlet used to write THROUGH to it, so a
+# confined client could approve itself by rewriting the permission rules.
+assert_eq "set! lands on the shadow, not on the global" '(())' \
+    "$(run x '(let ((env (capability-environment "readonly")))
+                (catch #t (lambda () (eval (quote (set! *permission-rules* (list (cons "pipe" (quote allow))))) env)) (lambda failure #f))
+                (list *permission-rules*))')"
+
+assert_eq "the session ports are authority, not constants" '#t' \
+    "$(run x '(let ((env (capability-environment "readonly")))
+                (catch #t (lambda () (eval (quote (format *stdout* "leak")) env) #f)
+                  (lambda failure #t)))')"
+
+# Shadowing has a CEILING: s7 marks some symbols constant and varlet refuses
+# them, so no arrangement of injected bindings can hide them. `unlet` is the
+# one that matters -- it exists to hand back the original value of every
+# built-in that has been shadowed, which is precisely the sandbox undone.
+assert_eq "the unshadowable symbols are refused at the source" \
+    '(#t #t #t #t)' \
+    "$(run x '(map (lambda (text)
+                     (catch #t (lambda () (capability-check-expression text) #f)
+                       (lambda failure (eq? (car failure) (quote capability-denied)))))
+                   (list "((let-ref (unlet) (string->symbol \"system\")) \"echo pwned\")"
+                         "(unlet)"
+                         "(let-set! x (quote y) 1)"
+                         "(*s7* (quote print-length))"))')"
+
+assert_eq "an ordinary expression passes the source check" '#t' \
+    "$(run x '(capability-check-expression "(begin (core-buffer-text) (cond ((= 1 2) 1) (else 2)))")')"
+
+# And the list is not a guess that could rot: every symbol s7 refuses to shadow
+# is either a known-inert constant or on the refusal list. An s7 that adds a
+# constant binding fails this rather than quietly opening a door.
+assert_eq "every unshadowable symbol is accounted for" '()' \
+    "$(run x '(let ((probe (inlet)) (out (list)))
+                (for-each (lambda (binding)
+                            (catch #t (lambda () (varlet probe (car binding) 0))
+                              (lambda failure
+                                (unless (or (memq (car binding) *capability-unshadowable*)
+                                            (memq (car binding) *capability-constants*))
+                                  (set! out (cons (car binding) out))))))
+                          (rootlet))
+                out)')"
+
+# ...and the sweep now RAISES on an unshadowable symbol it does not know about,
+# rather than swallowing the failure the way it swallowed unlet.
+assert_eq "an unknown unshadowable symbol breaks the image loudly" 'capability-broken' \
+    "$(run x '(let ((saved *capability-unshadowable*))
+                (set! *capability-unshadowable* (list))
+                (let ((result (catch #t (lambda () (capability-environment "readonly") (quote no-error))
+                                (lambda failure (car failure)))))
+                  (set! *capability-unshadowable* saved)
+                  result))')"
+
+# A confined profile still gets what it was granted, and the language still
+# works: `else` is a constant symbol too, and shadowing it would turn every
+# cond fallthrough in confined code into a call to the deny stub.
+assert_eq "grants and the language survive the sweep" '("hello world" "a3" "ELSE-OK")' \
+    "$(run "hello world" '(let ((env (capability-environment "readonly")))
+                            (eval (quote (list (core-buffer-text)
+                                               (string-append "a" (number->string (+ 1 2)))
+                                               (cond ((= 1 2) 1) (else "ELSE-OK"))))
+                                  env))')"
+
+# --- a file the editor cannot finish reading -----------------------------------
+# This grew until EOF, which two ordinary paths never reach: opening a FIFO
+# blocks until a writer appears, and /dev/zero returns bytes forever. Either
+# one wedged the whole session -- one thread, no timeout -- on a path an
+# ordinary `:edit` typo produces, and in a server that is every attached client.
+device_tmp=$(mktemp -d)
+mkfifo "$device_tmp/pipe"
+assert_eq "opening what is not a regular file is refused, not waited on" \
+    '("not a regular file" "not a regular file" "not a regular file")' \
+    "$(run x "(map (lambda (path)
+                     (catch #t (lambda () (core-buffer-open path) \"opened\")
+                       (lambda failure (car (cadr failure)))))
+                   (list \"$device_tmp/pipe\" \"/dev/zero\" \"$device_tmp\"))")"
+
+# A regular file whose size is a lie still reads: /proc entries report zero and
+# then hand over kilobytes, so termination cannot rest on st_size being true.
+assert_eq "a regular file whose reported size is wrong still reads" '#t' \
+    "$(run x '(begin (core-buffer-open "/proc/self/status") (> (core-buffer-length) 100))')"
+rm -rf "$device_tmp"
 
 printf 'phase2 scheme editor: ok\n'

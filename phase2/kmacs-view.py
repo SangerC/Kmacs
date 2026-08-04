@@ -385,6 +385,52 @@ def style(name):
     return THEME.style(name)
 
 
+# --- control bytes ------------------------------------------------------------
+# A file is DATA. The viewer painted the bytes it was handed straight at the
+# terminal, so a file containing an escape sequence was a file that could drive
+# it: \x1b]0;...\x07 rewrote the window title, \x1b]8;; drew a clickable link
+# to wherever it liked, \x1b[2J cleared the screen, and a bare \r overprinted a
+# line so what you read was not what was there. None of that needs a hostile
+# file to matter -- grep output, a compile buffer, a tmux capture, an agent's
+# message and an LSP diagnostic all arrive through the same channel.
+#
+# Each control byte becomes ONE codepoint from Unicode's Control Pictures
+# block, and the single-cell part is not cosmetic: every geometry function here
+# -- wrapping, clipping, and the cell-to-offset mapping a mouse click uses --
+# counts one column per character, so a two-character substitution like ^G
+# would have moved the caret away from the byte under it.
+#
+# Tab and newline are left alone. Newline is the row separator; tab is the one
+# control byte that occurs in ordinary source, and rendering every indent as a
+# glyph would make a Makefile unreadable. Tab is also the one this file already
+# measures wrongly -- see the note on visible_length.
+CONTROL_PICTURES = {byte: chr(0x2400 + byte) for byte in range(32)}
+CONTROL_PICTURES[0x7F] = "\u2421"
+del CONTROL_PICTURES[0x0A], CONTROL_PICTURES[0x09]
+
+CONTROL_PATTERN = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+CONTROL_PATTERN_LINES = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
+
+
+def visible(text, keep_newlines=True):
+    """Text with every control byte replaced by a one-cell visible glyph."""
+    pattern = CONTROL_PATTERN if keep_newlines else CONTROL_PATTERN_LINES
+    if not pattern.search(text):
+        return text
+    return pattern.sub(
+        lambda match: CONTROL_PICTURES.get(ord(match.group()), "\u2426"), text)
+
+
+def label(text):
+    """A single-line label: controls AND newlines become visible glyphs.
+
+    A buffer name, a diagnostic message or a picker entry is painted inside a
+    row, so a newline in one would break the row apart and shift everything
+    below it -- which is the same injection as an escape sequence, one layer up.
+    """
+    return visible(str(text), keep_newlines=False).replace("\n", "\u240a")
+
+
 def styled_source(encoded, start, end, ranges, highlights=()):
     boundaries = {start, end}
     for left, right in ranges:
@@ -397,7 +443,7 @@ def styled_source(encoded, start, end, ranges, highlights=()):
     points = sorted(boundaries)
     pieces = []
     for left, right in zip(points, points[1:]):
-        piece = encoded[left:right].decode(errors="replace")
+        piece = visible(encoded[left:right].decode(errors="replace"))
         selected = any(a <= left and right <= b for a, b in ranges)
         # The NARROWEST span covering this piece wins. Sorted order would give
         # the widest, which is exactly backwards: a TODO inside a comment, or a
@@ -437,7 +483,7 @@ def styled_rows(model):
         pieces.append(styled_source(encoded, cursor, start, ranges, highlights))
         painted = style("inlay" if overlay.get("inlay") else
                         "conflict" if overlay.get("conflict") else "proposal")
-        pieces.append(painted + overlay["text"].replace(
+        pieces.append(painted + visible(overlay["text"]).replace(
             "\n", RESET + "\n" + painted) + RESET)
         cursor = end
     pieces.append(styled_source(encoded, cursor, len(encoded), ranges, highlights))
@@ -783,9 +829,9 @@ def gutter_rows(shown, first_line, width, marks):
     rows, previous = [], None
     for line, piece in shown:
         first = line != previous
-        label = str(first_line + line + 1) if (first and width) else ""
+        numbered = str(first_line + line + 1) if (first and width) else ""
         mark = gutter_mark(marks.get(first_line + line)) if first else " "
-        number = (style("line-number") + f"{label:>{width}}" + RESET) if width else ""
+        number = (style("line-number") + f"{numbered:>{width}}" + RESET) if width else ""
         rows.append(f"{mark if marks else ''}{number} {piece}"
                     if (marks or width) else piece)
         previous = line
@@ -821,7 +867,7 @@ def split_rows(model, windows, size=None, viewports=None):
         marker = " [+]" if window.get("modified") else ""
         # the basename, because a window header is narrow: two windows on files
         # in the same directory would otherwise show identical clipped paths
-        header = (f"{os.path.basename(window['buffer'])}{marker}"
+        header = (f"{label(os.path.basename(window['buffer']))}{marker}"
                   f" v{window['version']}")
         header_style = style("window-active" if active else "window-inactive")
         painted = [header_style + clip_pad(header, width) + RESET]
@@ -864,7 +910,8 @@ def split_rows(model, windows, size=None, viewports=None):
                 line += " " * (x - visible_length(line))
             line += piece
         rows.append(line)
-    status = (f"[{model['mode']}] {model['client']} ({model['profile']})"
+    status = (f"[{label(model['mode'])}] {label(model['client'])}"
+              f" ({label(model['profile'])})"
               f"  {len(windows['windows'])} windows")
     rows.append(style("status") + status + RESET)
     return rows
@@ -876,8 +923,9 @@ def screen_rows(model, windows=None, size=None, viewports=None):
     viewports = VIEWPORTS if viewports is None else viewports
     marker = " [+]" if model.get("modified") else ""
     diagnostics = model.get("diagnostics", [])
-    status = (f"[{model['mode']}] {model['buffer']}{marker} v{model['version']} "
-              f"{model['client']} ({model['profile']})")
+    status = (f"[{label(model['mode'])}] {label(model['buffer'])}{marker}"
+              f" v{model['version']} "
+              f"{label(model['client'])} ({label(model['profile'])})")
     if diagnostics:
         status += f"  ⚠ {len(diagnostics)}"
     # An approval waiting behind a dismissed prompt is the thing an editor must
@@ -896,20 +944,20 @@ def screen_rows(model, windows=None, size=None, viewports=None):
     for diagnostic in diagnostics:
         painted = style(severity_face.get(diagnostic["severity"], "diagnostic-info"))
         trailer.append(f"{painted}{diagnostic['line'] + 1}:{diagnostic['character'] + 1} "
-                       f"{diagnostic['message']}{RESET}")
+                       f"{label(diagnostic['message'])}{RESET}")
     completion = model.get("completion")
     if completion:
-        for index, label in enumerate(completion["items"]):
+        for index, item in enumerate(completion["items"]):
             marker = "> " if index == completion["index"] else "  "
             painted = style("completion-selected" if index == completion["index"]
                             else "completion-item")
-            trailer.append(f"{painted}{marker}{label}{RESET}")
+            trailer.append(f"{painted}{marker}{label(item)}{RESET}")
     # which-key: the bindings of the prefix you are stuck in, in as many columns
     # as fit. Keys only, not documentation -- a leader has twenty bindings and
     # the screen has room for the keys; `space ?` is still there for the prose.
     hints = model.get("hints") or []
     if hints:
-        labelled = [f"{key} {command}" for key, command in hints]
+        labelled = [f"{label(key)} {label(command)}" for key, command in hints]
         widest = max(len(item) for item in labelled) + 2
         columns_available = max(1, (size or terminal_size())[0] // widest)
         for index in range(0, len(labelled), columns_available):
@@ -922,19 +970,19 @@ def screen_rows(model, windows=None, size=None, viewports=None):
     picker = model.get("picker")
     if picker:
         query = picker.get("query", "")
-        trailer.append(f"{style('picker-query')}>{RESET} {query}"
+        trailer.append(f"{style('picker-query')}>{RESET} {label(query)}"
                        f"{style('caret')} {RESET}"
                        f"  {style('picker-count')}({len(picker['items'])}){RESET}")
-        for index, label in enumerate(picker["items"][:PICKER_ROWS]):
+        for index, item in enumerate(picker["items"][:PICKER_ROWS]):
             marker = "> " if index == picker["index"] else "  "
             painted = style("picker-selected") if index == picker["index"] else ""
-            trailer.append(f"{painted}{marker}{label}{RESET}")
+            trailer.append(f"{painted}{marker}{label(item)}{RESET}")
     # the prompt is an input line with a visible caret, painted last so it sits
     # closest to where the user is typing
     prompt = model.get("prompt")
     if prompt:
-        trailer.append(f"{style('prompt-label')}{prompt['label']}:{RESET} "
-                       f"{prompt['text']}{style('caret')} {RESET}")
+        trailer.append(f"{style('prompt-label')}{label(prompt['label'])}:{RESET} "
+                       f"{label(prompt['text'])}{style('caret')} {RESET}")
     columns, lines = size or terminal_size()
     budget = max(1, lines - 1 - len(trailer))
     key = (0, model["buffer"])

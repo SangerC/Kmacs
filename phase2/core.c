@@ -1229,7 +1229,8 @@ static s7_pointer core_buffer_modified(s7_scheme *sc, s7_pointer args)
     return s7_make_boolean(sc, active_buffer->modified);
 }
 
-static bool read_file_bytes(const char *path, char **bytes, size_t *length);
+static bool read_file_bytes(const char *path, char **bytes, size_t *length,
+                            const char **reason);
 
 static s7_pointer core_buffer_saved_text(s7_scheme *sc, s7_pointer args)
 {
@@ -1247,35 +1248,90 @@ static s7_pointer core_buffer_disk_text(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "no-file", "buffer is not backed by a file");
     char *bytes = NULL;
     size_t length = 0;
-    if (!read_file_bytes(active_buffer->path, &bytes, &length))
-        return core_error(sc, "file-error", strerror(errno));
+    const char *reason = NULL;
+    if (!read_file_bytes(active_buffer->path, &bytes, &length, &reason))
+        return core_error(sc, "file-error", reason ? reason : strerror(errno));
     s7_pointer result = s7_make_string_with_length(sc, bytes, (s7_int)length);
     free(bytes);
     return result;
 }
 
-static bool read_file_bytes(const char *path, char **bytes, size_t *length)
+/* A file the editor cannot finish reading is one it must not start reading.
+   This grew until EOF, which two ordinary paths never reach: opening a FIFO
+   blocks in fopen until a writer appears, and /dev/zero returns bytes forever
+   until the allocator gives up. Either one wedges a session that has a single
+   thread and no timeout, on a path an ordinary `:edit` typo can produce -- and
+   in a server that is every attached client, not one.
+
+   So the descriptor is opened NON-BLOCKING, which is what makes a readerless
+   FIFO return instead of wait, its kind is checked before a byte is read, and
+   the growth loop is bounded. The bound is not size policy: a regular file can
+   still report a size that is a lie -- /proc entries report zero and then hand
+   over kilobytes -- so termination cannot rest on st_size being true. */
+#define MAXIMUM_FILE_BYTES ((size_t)256 * 1024 * 1024)
+
+static bool read_file_bytes(const char *path, char **bytes, size_t *length,
+                            const char **reason)
 {
-    FILE *file = fopen(path, "rb");
-    if (!file)
+    if (reason)
+        *reason = NULL;
+    int descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (descriptor < 0)
         return false;
-    size_t used = 0, space = 4096;
+    struct stat metadata;
+    if (fstat(descriptor, &metadata) < 0) {
+        int saved = errno;
+        close(descriptor);
+        errno = saved;
+        return false;
+    }
+    if (!S_ISREG(metadata.st_mode)) {
+        close(descriptor);
+        if (reason)
+            *reason = "not a regular file";
+        errno = EINVAL;
+        return false;
+    }
+    if (metadata.st_size > 0 && (size_t)metadata.st_size > MAXIMUM_FILE_BYTES) {
+        close(descriptor);
+        if (reason)
+            *reason = "file is too large to open";
+        errno = EFBIG;
+        return false;
+    }
+    size_t space = 4096;
+    if (metadata.st_size > 0 && (size_t)metadata.st_size + 1 > space)
+        space = (size_t)metadata.st_size + 1;
+    size_t used = 0;
     char *result = checked_realloc(NULL, space);
-    while (!feof(file)) {
+    for (;;) {
         if (used == space) {
-            space *= 2;
+            if (space >= MAXIMUM_FILE_BYTES) {
+                close(descriptor);
+                free(result);
+                if (reason)
+                    *reason = "file is too large to open";
+                errno = EFBIG;
+                return false;
+            }
+            space = space > MAXIMUM_FILE_BYTES / 2 ? MAXIMUM_FILE_BYTES : space * 2;
             result = checked_realloc(result, space);
         }
-        used += fread(result + used, 1, space - used, file);
-        if (ferror(file)) {
+        ssize_t count = read(descriptor, result + used, space - used);
+        if (count == 0)
+            break;
+        if (count < 0) {
+            if (errno == EINTR)
+                continue;
             int saved = errno;
-            fclose(file);
+            close(descriptor);
             free(result);
             errno = saved;
             return false;
         }
+        used += (size_t)count;
     }
-    fclose(file);
+    close(descriptor);
     *bytes = result;
     *length = used;
     return true;
@@ -1296,8 +1352,9 @@ static s7_pointer core_buffer_open(s7_scheme *sc, s7_pointer args)
     }
     char *bytes = NULL;
     size_t length = 0;
-    if (!read_file_bytes(file_path, &bytes, &length))
-        return core_error(sc, "file-error", strerror(errno));
+    const char *reason = NULL;
+    if (!read_file_bytes(file_path, &bytes, &length, &reason))
+        return core_error(sc, "file-error", reason ? reason : strerror(errno));
     EditorBuffer *buffer = create_buffer(file_path, bytes, length);
     free(bytes);
     buffer->path = copy_c_string(file_path);
@@ -1680,8 +1737,9 @@ static s7_pointer core_buffer_reload(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "unsaved-changes", "refusing to reload a modified buffer");
     char *bytes = NULL;
     size_t length = 0;
-    if (!read_file_bytes(active_buffer->path, &bytes, &length))
-        return core_error(sc, "file-error", strerror(errno));
+    const char *reason = NULL;
+    if (!read_file_bytes(active_buffer->path, &bytes, &length, &reason))
+        return core_error(sc, "file-error", reason ? reason : strerror(errno));
     if (length == current->length &&
         (!length || memcmp(bytes, snapshot_text(current), length) == 0)) {
         free(bytes);
@@ -1719,8 +1777,9 @@ static s7_pointer core_buffer_merge_commit(s7_scheme *sc, s7_pointer args)
         return core_error(sc, "no-file", "buffer has no saved disk baseline");
     char *actual = NULL;
     size_t actual_length = 0;
-    if (!read_file_bytes(active_buffer->path, &actual, &actual_length))
-        return core_error(sc, "file-error", strerror(errno));
+    const char *reason = NULL;
+    if (!read_file_bytes(active_buffer->path, &actual, &actual_length, &reason))
+        return core_error(sc, "file-error", reason ? reason : strerror(errno));
     size_t disk_length = (size_t)s7_string_length(disk_value);
     if (actual_length != disk_length ||
         (disk_length && memcmp(actual, s7_string(disk_value), disk_length) != 0)) {
@@ -4029,17 +4088,26 @@ static int run_server(const char *image, const char *initial_text, const char *s
         if (descriptors[0].revents & POLLIN) {
             int client_fd = accept(listener, NULL, NULL);
             if (client_fd >= 0) {
+                /* A refused connection is a bare reset at the other end, which
+                   is the whole diagnostic the user gets unless it is said here.
+                   Both refusals are things an ordinary setup runs into -- a
+                   viewer started under sudo, or one too many agents -- and
+                   neither is guessable from "Connection reset by peer". */
                 if (!peer_is_session_owner(client_fd)) {
+                    fprintf(stderr, "kmacs-core: refused a connection from another user\n");
                     close(client_fd);
                     continue;
                 }
                 size_t slot = 0;
                 while (slot < MAX_CLIENTS && clients[slot].fd >= 0)
                     ++slot;
-                if (slot == MAX_CLIENTS)
+                if (slot == MAX_CLIENTS) {
+                    fprintf(stderr, "kmacs-core: refused a connection: %d clients already attached\n",
+                            MAX_CLIENTS);
                     close(client_fd);
-                else
+                } else {
                     clients[slot] = (SessionClient){.fd = client_fd};
+                }
             }
         }
         for (size_t i = 0; i < MAX_JOBS; ++i) {
@@ -4101,8 +4169,13 @@ static int run_server(const char *image, const char *initial_text, const char *s
             if (valid && !clients[i].expected && clients[i].length > MAX_FRAME_HEADER &&
                 !memchr(clients[i].input, '\n', clients[i].length))
                 valid = false;
-            if (!valid)
+            if (!valid) {
+                /* Same reasoning as the accept path: a third-party client that
+                   frames a request wrongly is disconnected, and without this
+                   line its author has a closed socket and no clue why. */
+                fprintf(stderr, "kmacs-core: disconnected a client that broke the frame protocol\n");
                 close_client(&clients[i], sc);
+            }
             if (session_change_serial != serial_before)
                 broadcast_pending_version_events(clients, sc);
         }

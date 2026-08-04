@@ -1429,6 +1429,61 @@ matches are (read authority, so a readonly agent may locate text) and
 asserts the composition with `delete`, both wraparound directions, selection
 scoping, multibyte bytes, the `n`/`N` recall, and that confinement split.
 
+### What a confined profile can actually reach
+
+Three things were wrong with the confinement, and they were found by attacking
+it rather than by reading it. All three are the same mistake: treating the
+injected environment as a **blacklist of dangerous procedures** rather than as
+a whitelist of everything.
+
+**Data globals were not shadowed at all.** The sweep skipped any binding that
+was not a procedure or a macro, on the reasoning that authority is something
+you call. A free variable that is not injected resolves in the rootlet, and
+this editor's data globals are registries *full* of procedures — so
+
+```scheme
+(apply (car (cdr (assoc "delete" *commands*))) (list))
+```
+
+edited the buffer from a `readonly` profile. `*commands*` alone is a hundred and
+fifty procedures; `*hooks*`, `*keymaps*`, `*decorations*`, `*pickers*` and every
+`*…-provider*` were the same door. Every grant list in `capabilities.scm` was
+decoration. `set!` on one of those names wrote *through* to the rootlet, so a
+confined client could also rewrite `*permission-rules*` to approve itself, and
+`*stdout*` plus the granted `format` reached the session's own output. The
+sweep now shadows every binding whatever its type, and `set!` lands on the
+shadow.
+
+**Shadowing has a ceiling, and the failures were being swallowed.** s7 marks
+twelve rootlet symbols constant, and `varlet` refuses them in *any* environment
+— the deny loop caught that failure and moved on. One of the twelve is `unlet`,
+whose entire purpose is to hand back the original value of every built-in that
+has been shadowed. That is the sandbox undone, in one expression:
+
+```scheme
+((let-ref (unlet) (string->symbol "system")) "echo pwned")
+```
+
+— a shell command from a `readonly` profile. Since no arrangement of injected
+bindings can hide a constant symbol, these are refused at the **source**: the
+request's text is read and rejected whole if any form mentions one. That is
+sound rather than a patch over a symptom, because naming a binding is the only
+way to reach one once the data globals are shadowed — every primitive that
+turns a symbol back into a value is either shadowed or on that list. A quoted
+occurrence is refused too; rejecting `(assoc 'let-ref table)` is a false
+positive, and the alternative is a scanner that has to know which positions
+evaluate, which is how this kind of check usually ends up wrong.
+
+The swallowing is the part worth keeping in mind. The sweep now **raises** when
+it meets an unshadowable symbol it does not know about, so an s7 that adds a
+constant binding breaks the image loudly instead of quietly opening a door, and
+a test asserts that the set of symbols `varlet` refuses is exactly the two inert
+constants (`else`, `pi`) plus the refusal list.
+
+`else` is on that inert list for a reason worth naming: it is not a value a
+caller uses, it is the symbol `cond` looks for, and shadowing it turned every
+`cond` fallthrough in confined code into a call to the deny stub.
+
 ### Extensions are trusted, deliberately
 
 An extension runs with the full authority of the image: it can redefine any
@@ -2909,6 +2964,43 @@ from the emitted damage. It also proves a readonly proposal produces a pushed
 same-version frame, is present in the render model, and paints as ghost text
 while the underlying model text remains byte-identical.
 
+### A file is data, not a command
+
+The viewer painted the bytes it was handed straight at the terminal. So the
+*content* could drive it: a file containing `\x1b]0;…\x07` rewrote the window
+title, `\x1b]8;;` drew a clickable link to wherever it liked, `\x1b[2J` cleared
+the screen, and a bare `\r` overprinted a line so what you read was not what was
+there. It does not take a hostile file for that to matter — grep output, a
+compile buffer, a tmux capture, an agent's proposal and a language server's
+diagnostic all reach the terminal through the same channel.
+
+Every control byte is now replaced by **one codepoint** from Unicode's Control
+Pictures block (`␛`, `␇`, `␀`, `␡`). The single-cell part is not cosmetic: every
+geometry function in the viewer counts one column per character, so a
+two-character form like `^G` would have put the caret a column away from the
+byte under it.
+
+Newline and tab are left alone — newline is the row separator, and tab is the
+one control byte that occurs in ordinary source, where glyphing every indent
+would make a Makefile unreadable.
+
+It is applied on both channels, because both carry untrusted text. Buffer text
+is substituted at paint time rather than in the model, since the model's byte
+offsets are what selections, folds and highlight spans are expressed in and a
+substitution there would shift all of them. Every single-line label — buffer
+name, mode, diagnostic, completion item, picker entry, prompt, which-key column
+— goes through a form that also replaces newlines, because a newline smuggled
+into a label breaks the row apart and shifts everything below it, which is the
+same injection one layer up.
+
+**A known limit, stated rather than left to be discovered.** The viewer counts
+one column per character everywhere: `visible_length`, `wrap_styled`, and the
+cell-to-offset mapping a mouse click uses. That is wrong for a tab (which
+advances to a tab stop), for East Asian wide characters (two cells), and for
+combining marks (zero). Wrapping, clipping and click resolution are therefore
+approximate on lines containing them. Fixing it properly means one shared cell
+model rather than a patch in each function, and it was not attempted here.
+
 ### The viewport
 
 The render model is a cursor-centred byte slice, not a screenful, because the
@@ -3259,6 +3351,25 @@ and proves text is preserved and warnings are not repeated.
 `merge-test.sh` covers disjoint edits, identical edits, conflict markers,
 automatic dirty-buffer merging, disk-authored history, dirty-state semantics,
 and exact WAL recovery of a merge transaction.
+
+### A file the editor cannot finish reading
+
+Reading a file grew a buffer until EOF, and two ordinary paths never reach one:
+opening a FIFO blocks in `fopen` until a writer appears, and `/dev/zero` returns
+bytes forever until the allocator gives up. Either wedged the whole session —
+one thread, no timeout — on a path an ordinary `:edit` typo produces, and in a
+server that is every attached client at once, not one.
+
+The descriptor is now opened **non-blocking**, which is what makes a readerless
+FIFO return instead of wait; its kind is checked before a byte is read, so
+anything that is not a regular file is refused with `not a regular file`; and
+the growth loop is bounded. The bound is not size policy — a regular file can
+still report a size that is a lie, since `/proc` entries report zero and then
+hand over kilobytes, so termination cannot rest on `st_size` being true.
+
+`/dev/null` used to open as an empty buffer, and now does not. That is the
+better answer: saving that buffer would have renamed a temporary file over
+`/dev/null`.
 
 ### Cheap buffer forks
 

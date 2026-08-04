@@ -729,6 +729,76 @@ for row in visible[:-1]:
     assert len(row) == 40, (row, len(row))
 PY
 
+# --- a file is data, not a command --------------------------------------------
+# The viewer painted the bytes it was handed straight at the terminal, so
+# CONTENT could drive it: an escape sequence in a file rewrote the window
+# title, drew a clickable link, cleared the screen, or overprinted a line with
+# \r so what you read was not what was there. It does not take a hostile file
+# for that to matter -- grep output, a compile buffer, a tmux capture, an
+# agent's proposal and a language server's diagnostic all arrive the same way.
+
+python3 - ./kmacs-view.py <<'CONTROLS'
+import importlib.util
+import sys
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[1])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+
+# one control byte in, one CELL out: every geometry function in the viewer
+# counts a column per character, so a two-character form like ^G would put the
+# caret a column away from the byte under it
+assert viewer.visible("a\x1bb") == "a␛b"
+assert viewer.visible("\x07\x00\x7f") == "␇␀␡"
+assert all(len(viewer.visible(chr(code))) == 1
+           for code in list(range(9)) + list(range(11, 32)) + [127])
+# newline stays: it is the row separator. tab stays: it is the one control byte
+# that occurs in ordinary source, and glyphing every indent would make a
+# Makefile unreadable.
+assert viewer.visible("a\nb\tc") == "a\nb\tc"
+# a label is painted INSIDE a row, so a newline in one is the same injection
+# one layer up -- it would break the row apart and shift everything below it
+assert viewer.label("a\nb") == "a␊b"
+assert viewer.label("x\x1b]0;t\x07") == "x␛]0;t␇"
+
+base = {"text": "one\ntwo", "selections": [], "proposals": [], "mode": "normal",
+        "buffer": "b", "modified": False, "version": 1,
+        "client": "c", "profile": "editor"}
+hostile = "\x1b[2J\x1b]0;pwned\x07\x1b]8;;http://evil\x1b\\link\x1b]8;;\x1b\\\rhidden"
+cases = {
+    "buffer text": dict(base, text=hostile),
+    "buffer name": dict(base, buffer="ok" + hostile + "\nFAKE STATUS LINE"),
+    "mode": dict(base, mode="n\x1b[31m"),
+    "diagnostic": dict(base, diagnostics=[{"line": 0, "character": 0,
+                                           "severity": 1, "message": hostile}]),
+    "picker": dict(base, picker={"items": [hostile, "c\nd"], "index": 0,
+                                 "query": "q\x07"}),
+    "prompt": dict(base, prompt={"label": "L\x1b[5m", "text": "t\rX"}),
+    "completion": dict(base, completion={"items": [hostile], "index": 0,
+                                         "query": ""}),
+    "proposal": dict(base, proposals=[{"name": "p", "author": "agent",
+                                       "start": 0, "end": 3, "text": hostile,
+                                       "conflict": False}]),
+    "inlay hint": dict(base, inlayHints=[{"offset": 3, "label": hostile,
+                                          "kind": 1}]),
+    "which-key": dict(base, hints=[["k\x1b[2J", "cmd\x07"]]),
+}
+for name, model in cases.items():
+    painted = "".join(viewer.screen_rows(model, None, (80, 24)))
+    for control in ("\x1b]", "\x07", "\r", "\x00", "\x08"):
+        assert control not in painted, (name, control, painted[:200])
+    # every escape left in the output is one the VIEWER chose: it emits CSI
+    # only, so an ESC followed by anything else came from the content
+    stray = [index for index, character in enumerate(painted)
+             if character == "\x1b" and painted[index + 1:index + 2] != "["]
+    assert not stray, (name, painted[:200])
+
+# a newline smuggled into a one-line label must not add a row
+rows = viewer.screen_rows(dict(base, buffer="a\nb\nc"), None, (80, 24))
+assert len(rows) == len(viewer.screen_rows(base, None, (80, 24))), rows
+CONTROLS
+
 # --- faces --------------------------------------------------------------------
 # The only thing left in the viewer that decides how something looks is the
 # function turning an attribute set into SGR. What is checked here is that it

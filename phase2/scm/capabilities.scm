@@ -1,6 +1,26 @@
 ;;; Capability profiles are injected worlds: confined code sees a pure base
-;;; plus explicitly granted editor procedures. Everything else callable in the
-;;; root image is shadowed, closing confused-deputy paths through extensions.
+;;; plus explicitly granted editor procedures. Everything else in the root
+;;; image is shadowed, closing confused-deputy paths through extensions.
+;;;
+;;; EVERYTHING, and the word is load-bearing. This swept only the bindings that
+;;; were procedures or macros, on the reasoning that authority is something you
+;;; call. It is not: a free variable that is not in the injected environment
+;;; resolves in the rootlet, so every data global was readable AND writable
+;;; from a confined client -- and the editor's data globals are registries
+;;; full of procedures. `*commands*` alone is a hundred and fifty of them, so
+;;;
+;;;   (apply (car (cdr (assoc "delete" *commands*))) (list))
+;;;
+;;; edited the buffer from a `readonly` profile: every grant list in this file
+;;; was decoration. `*hooks*`, `*keymaps*`, `*decorations*`, `*pickers*` and
+;;; every `*...-provider*` were the same door. `set!` on one of those names
+;;; wrote through to the rootlet, so a confined client could also rewrite
+;;; `*permission-rules*` to approve itself, and `*stdout*` plus the granted
+;;; `format` reached the session's own output.
+;;;
+;;; The rule is now the one the design always claimed: an injected environment
+;;; is a WHITELIST. A binding is either granted or shadowed, whatever its type,
+;;; and `set!` lands on the shadow rather than on the global.
 
 (define *capability-profiles* '())
 
@@ -30,6 +50,59 @@
     file-exists? file-mtime getenv setenv system directory? open-output-string
     exit emergency-exit abort))
 
+;; Symbols s7 will not let anything shadow, because it marks them CONSTANT:
+;; `varlet` refuses them in any environment, so no arrangement of injected
+;; bindings can hide them. That is not a detail, it is the ceiling on what
+;; shadowing can do, and `unlet` is the proof -- it exists to hand back the
+;; original value of every built-in that has been shadowed, which is exactly
+;; the sandbox undone:
+;;
+;;   ((let-ref (unlet) (string->symbol "system")) "...")
+;;
+;; ran a shell command from a `readonly` profile. So these are refused at the
+;; SOURCE instead, before the expression is evaluated. That is sound rather
+;; than a patch over a symptom: naming a binding is the only way to reach one
+;; once the data globals are shadowed, since every primitive that turns a
+;; symbol back into a value -- `symbol->value`, `eval`, `let-ref` on a let you
+;; obtained some other way -- is either shadowed here or on this list.
+;;
+;; A quoted occurrence is refused too. Rejecting `(assoc 'let-ref table)` is a
+;; false positive, and the alternative is a scanner that has to know which
+;; positions evaluate, which is how this kind of check usually ends up wrong.
+(define *capability-unshadowable*
+  '(unlet let-ref let-set! *s7*
+    *unbound-variable-hook* *missing-close-paren-hook* *load-hook*
+    *autoload-hook* *error-hook* *read-error-hook* *rootlet-redefinition-hook*))
+
+(define (capability--forbidden form)
+  (cond ((symbol? form) (and (memq form *capability-unshadowable*) form))
+        ((pair? form) (or (capability--forbidden (car form))
+                          (capability--forbidden (cdr form))))
+        ((vector? form) (capability--forbidden (vector->list form)))
+        (else #f)))
+
+;; Reads the request's text and refuses it whole if any form mentions one of
+;; them. Reading twice -- once to check, once to evaluate -- costs a parse per
+;; confined request and keeps evaluation semantics exactly as they were.
+(define (capability-check-expression expression)
+  (let ((port (open-input-string expression)))
+    (let loop ()
+      (let ((form (read port)))
+        (cond ((eof-object? form) #t)
+              ((capability--forbidden form)
+               => (lambda (symbol)
+                    (error 'capability-denied
+                           (format #f "~A is not granted" symbol))))
+              (else (loop)))))))
+
+;; The exceptions to "shadow everything", and the list is short on purpose.
+;; `else` is not a value a caller uses, it is the symbol `cond` looks for, and
+;; shadowing it turns every `cond` fallthrough in confined code into a call to
+;; the deny stub. `pi` is a number. Nothing else in the rootlet is inert enough
+;; to be worth an exception -- the ports are authority, `*s7*` is settable, and
+;; every `*name*` the image defines is an editor registry.
+(define *capability-constants* '(else pi))
+
 (define (capability-environment profile)
   (let ((grants (get-entry profile *capability-profiles*))
         (environment (inlet)))
@@ -40,6 +113,11 @@
     (for-each (lambda (symbol)
                 (varlet environment symbol (symbol->value symbol (rootlet))))
               grants)
+    ;; A shadow that could not be installed used to be swallowed, which is how
+    ;; `unlet` sat open: the sweep looked like it covered everything and was
+    ;; quietly failing on the twelve symbols s7 marks constant. It now raises
+    ;; unless the symbol is a KNOWN unshadowable one, so an s7 that adds a
+    ;; constant binding breaks the image loudly instead of opening a door.
     (let ((allowed (make-hash-table))
           (deny (lambda (symbol)
                   (catch #t
@@ -48,15 +126,19 @@
                               (lambda arguments
                                 (error 'capability-denied
                                        (format #f "~A is not granted" symbol)))))
-                    (lambda ignored #f)))))
+                    (lambda ignored
+                      (unless (memq symbol *capability-unshadowable*)
+                        (error 'capability-broken
+                               (format #f "~A cannot be shadowed" symbol)))
+                      #f)))))
       (for-each (lambda (symbol) (hash-table-set! allowed symbol #t))
                 *capability-safe-base*)
       (for-each (lambda (symbol) (hash-table-set! allowed symbol #t)) grants)
       (for-each
         (lambda (binding)
-          (let ((symbol (car binding)) (value (cdr binding)))
-            (when (and (not (hash-table-ref allowed symbol))
-                       (or (procedure? value) (macro? value)))
+          (let ((symbol (car binding)))
+            (unless (or (hash-table-ref allowed symbol)
+                        (memq symbol *capability-constants*))
               (deny symbol))))
         (rootlet))
       (for-each deny *capability-denied*))
@@ -174,7 +256,9 @@
         (let ((result
                 (if (or (not profile) (string=? profile "trusted"))
                     (eval-string expression)
-                    (eval-string expression (capability-environment profile)))))
+                    (begin
+                      (capability-check-expression expression)
+                      (eval-string expression (capability-environment profile))))))
           (save-selection-context)
           ;; the catch-all: whatever route a request took to change the buffer,
           ;; the change is announced before the request is called finished
