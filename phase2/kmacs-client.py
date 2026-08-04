@@ -23,7 +23,11 @@ def request(connection: socket.socket, kind: str, payload: str) -> str:
     while not header.endswith(b"\n"):
         header.extend(read_exact(connection, 1))
     response_kind, raw_length = header[:-1].decode().split(" ", 1)
-    result = read_exact(connection, int(raw_length)).decode()
+    # `replace` rather than strictly: the session answers in BYTES, and a
+    # buffer holding something that is not UTF-8 must not take the client
+    # down. Printing is all this does with the answer, so byte-exactness is
+    # the shell's problem and not this one.
+    result = read_exact(connection, int(raw_length)).decode("utf-8", "replace")
     if response_kind == "ERR":
         raise RuntimeError(f"session error: {result}")
     if response_kind != "OK":

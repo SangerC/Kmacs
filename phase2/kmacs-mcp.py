@@ -54,7 +54,12 @@ class Session:
         while not header.endswith(b"\n"):
             header.extend(self._read_exact(1))
         response_kind, raw_length = header[:-1].decode().split(" ", 1)
-        result = self._read_exact(int(raw_length)).decode()
+        # The session answers in bytes and a tool result can carry any of
+        # them, so a strict decode here took the whole bridge down on a buffer
+        # holding Cyrillic, an arrow, or an emoji -- s7 writes some UTF-8
+        # continuation bytes as `\xNN;` escapes and leaves the rest raw, which
+        # is not valid UTF-8 in the middle.
+        result = self._read_exact(int(raw_length)).decode("utf-8", "replace")
         if response_kind == "ERR":
             raise RuntimeError(result)
         if response_kind != "OK":
@@ -112,7 +117,21 @@ def main():
         for line in sys.stdin:
             if not line.strip():
                 continue
-            message = json.loads(line)
+            # Parsing was outside the handler, so ONE malformed line killed the
+            # bridge with a Python traceback and every later request went
+            # unanswered. A truncated write from the agent host is enough to
+            # produce one, and JSON-RPC has an answer for exactly this case:
+            # -32700 with a null id, rather than an exit.
+            try:
+                message = json.loads(line)
+            except ValueError as error:
+                respond_error(None, -32700, f"parse error: {error}")
+                continue
+            # Valid JSON that is not an object -- `[]`, `null`, `3` -- reached
+            # `.get` and raised there instead.
+            if not isinstance(message, dict):
+                respond_error(None, -32600, "invalid request: not an object")
+                continue
             method = message.get("method")
             request_id = message.get("id")
             try:
@@ -128,8 +147,13 @@ def main():
                 elif method == "tools/list":
                     respond(request_id, {"tools": bridge.load_schemas()})
                 elif method == "tools/call":
-                    params = message.get("params", {})
-                    result = bridge.call(params.get("name"), params.get("arguments", {}))
+                    params = message.get("params") or {}
+                    if not isinstance(params, dict):
+                        raise RuntimeError("params must be an object")
+                    arguments = params.get("arguments") or {}
+                    if not isinstance(arguments, dict):
+                        raise RuntimeError("arguments must be an object")
+                    result = bridge.call(params.get("name"), arguments)
                     respond(request_id, {"content": [{"type": "text", "text": result}]})
                 elif request_id is not None:
                     respond_error(request_id, -32601, f"method not found: {method}")

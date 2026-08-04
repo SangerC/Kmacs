@@ -2,7 +2,6 @@
 """Minimal terminal viewer for a live Phase 2 Kmacs session."""
 
 import argparse
-import ast
 import json
 import os
 import re
@@ -18,11 +17,50 @@ def scheme_string(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# s7 writes a string back with its OWN escaping, which is neither JSON nor a
+# Python literal: bytes 0x00-0x1f and 0x7f-0x9f come back as `\xNN;`, byte 0x0a
+# comes back as a real newline, and every other byte is raw. `ast.literal_eval`
+# read `\x9f;` as codepoint U+009F followed by a semicolon, and a raw byte
+# above 0x7f made the frame invalid UTF-8 before that -- so the viewer died
+# with a UnicodeDecodeError on any file containing Cyrillic, Hebrew, an arrow,
+# most emoji, or a CJK character whose encoding happens to carry a byte in
+# 0x80-0x9f. `一` and `→` both do.
+#
+# The reply is BYTES, so it is decoded as bytes and only turned into text once
+# the escaping is gone.
+SCHEME_ESCAPE = re.compile(rb"\\x([0-9a-fA-F]+);|\\(.)", re.S)
+SCHEME_SIMPLE = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"b": b"\x08",
+                 b"f": b"\x0c", b"\\": b"\\", b'"': b'"'}
+
+
+def scheme_bytes(raw):
+    """The bytes of a scheme string the session wrote back."""
+    if len(raw) < 2 or not raw.startswith(b'"') or not raw.endswith(b'"'):
+        raise ValueError(f"not a scheme string: {raw[:60]!r}")
+
+    def replace(match):
+        if match.group(1) is not None:
+            return bytes([int(match.group(1), 16) & 0xFF])
+        return SCHEME_SIMPLE.get(match.group(2), match.group(2))
+
+    return SCHEME_ESCAPE.sub(replace, raw[1:-1])
+
+
+def scheme_json(raw):
+    """A JSON model the session returned as a scheme string.
+
+    Decoded with `replace` rather than strictly: a buffer holding bytes that
+    are not UTF-8 -- an image opened by mistake -- must render as something
+    rather than take the viewer down with it.
+    """
+    return json.loads(scheme_bytes(raw).decode("utf-8", "replace"))
+
+
 class Session:
     def __init__(self, path, name):
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.socket.connect(path)
-        assert self.request("HELLO", name) == "#t"
+        assert self.request("HELLO", name) == b"#t"
 
     def read_exact(self, count):
         output = bytearray()
@@ -41,7 +79,7 @@ class Session:
             if response == "EVENT":
                 continue
             if response != "OK":
-                raise RuntimeError(result)
+                raise RuntimeError(result.decode("utf-8", "replace"))
             return result
 
     def read_frame(self):
@@ -49,8 +87,7 @@ class Session:
         while not header.endswith(b"\n"):
             header.extend(self.read_exact(1))
         response, length = header[:-1].decode().split(" ", 1)
-        result = self.read_exact(int(length)).decode()
-        return response, result
+        return response, self.read_exact(int(length))
 
     def watch_versions(self):
         return self.request("WATCH", "version")
@@ -80,15 +117,14 @@ def render_radius(size=None):
 
 def state(session):
     radius = render_radius()
-    model = json.loads(ast.literal_eval(
-        session.evaluate(f"(render-view-window {radius})")))
+    model = scheme_json(session.evaluate(f"(render-view-window {radius})"))
     # the faces travel behind a serial, so the table costs a round trip when it
     # changes and nothing on the frames in between
     THEME.refresh(session, model.get("faceSerial"))
     # only a split client pays for the second round trip
     if model.get("windowCount", 1) > 1:
-        model["_windows"] = json.loads(
-            ast.literal_eval(session.evaluate(f"(render-windows {radius})")))
+        model["_windows"] = scheme_json(
+            session.evaluate(f"(render-windows {radius})"))
     return model
 
 
@@ -371,7 +407,7 @@ class Theme:
     def refresh(self, session, serial):
         if serial is None or serial == self.serial:
             return
-        table = json.loads(ast.literal_eval(session.evaluate("(render-faces)")))
+        table = scheme_json(session.evaluate("(render-faces)"))
         styles = dict(DEFAULT_FACES)
         styles.update(table["faces"])
         self.styles = {name: sgr(attributes) for name, attributes in styles.items()}

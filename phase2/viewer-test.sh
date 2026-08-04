@@ -24,7 +24,9 @@ cleanup() {
     for path in "$socket_path" "$capability_map" "$server_log" \
                 "$test_tmp/editor.json" "$test_tmp/observer.json" \
                 "$test_tmp/watcher.out" "$test_tmp/ghost-watcher.out" \
-                "$test_tmp/split.json" "$test_tmp/typed.txt"; do
+                "$test_tmp/split.json" "$test_tmp/typed.txt" \
+                "$test_tmp/wide.json" "$test_tmp/wide.txt" \
+                "$test_tmp/binary.json" "$test_tmp/binary.dat"; do
         [ ! -e "$path" ] || rm "$path"
     done
     rmdir "$test_tmp" 2>/dev/null || true
@@ -34,6 +36,7 @@ trap cleanup EXIT HUP INT TERM
 printf '%s\n' 'viewer editor' 'observer readonly' 'watcher readonly' \
     'ghost-watcher readonly' 'external editor' 'stop editor' \
     'session-editor editor' 'splitter editor' 'typist editor' \
+    'wide editor' 'binary editor' \
     >"$capability_map"
 bin/kmacs-core --server kmacs.scm '' "$socket_path" "$capability_map" \
     >"$server_log" 2>&1 &
@@ -729,6 +732,92 @@ for row in visible[:-1]:
     assert len(row) == 40, (row, len(row))
 PY
 
+# --- text that is not ASCII ----------------------------------------------------
+# The viewer used to die with a UnicodeDecodeError on ordinary files. s7 writes
+# a string back with its OWN escaping: bytes 0x00-0x1f and 0x7f-0x9f come back
+# as \xNN;, byte 0x0a comes back as a real newline, and everything else raw.
+# That is neither valid UTF-8 nor a Python literal, and `ast.literal_eval` read
+# \x9f; as codepoint U+009F followed by a semicolon.
+#
+# The set it broke on is not exotic. A character breaks it when its UTF-8
+# encoding carries any byte in 0x80-0x9f, which covers Cyrillic, Hebrew, the
+# arrow →, most emoji, and CJK characters like 一. So this goes end to end
+# through the real session rather than through a fixture.
+wide_file=$test_tmp/wide.txt
+printf 'Cyrillic \320\224\320\276\320\274\n' > "$wide_file"
+printf 'Hebrew \327\251\327\234\327\225\327\235\n' >> "$wide_file"
+printf 'arrow \342\206\222 done\n' >> "$wide_file"
+printf 'CJK \344\270\200\344\272\214\n' >> "$wide_file"
+printf 'emoji \360\237\216\211\n' >> "$wide_file"
+printf 'accents caf\303\251\n' >> "$wide_file"
+
+wide_keys=$(python3 -c '
+import json, sys
+print(json.dumps([":"] + list("edit " + sys.argv[1]) + ["\r"]))' "$wide_file")
+./kmacs-view.py --client wide --keys-json "$wide_keys" "$socket_path" \
+    >"$test_tmp/wide.json"
+
+python3 - "$test_tmp/wide.json" "$wide_file" ./kmacs-view.py <<'WIDE'
+import importlib.util
+import json
+import sys
+
+model = json.load(open(sys.argv[1]))
+on_disk = open(sys.argv[2], encoding="utf-8").read()
+# byte for byte, not merely "did not crash"
+assert model["text"] == on_disk, (model["text"], on_disk)
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[3])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+
+# the decoder itself, on the shapes s7 actually emits
+assert viewer.scheme_bytes(b'"abc"') == b"abc"
+assert viewer.scheme_bytes(b'"\\x9f;"') == b"\x9f"
+assert viewer.scheme_bytes(b'"\xf0\\x9f;\\x8e;\\x89;"') == "\U0001f389".encode()
+assert viewer.scheme_bytes(b'"a\\\\b"') == b"a\\b"
+assert viewer.scheme_bytes(b'"a\\"b"') == b'a"b'
+assert viewer.scheme_bytes(b'"a\nb"') == b"a\nb"
+# an escaped backslash must not start a hex escape
+assert viewer.scheme_bytes(b'"\\\\x41;"') == b"\\x41;"
+
+rows = viewer.screen_rows(model, None, (80, 24))
+painted = "".join(rows)
+for word in ("Дом", "שלום", "→", "一二", "🎉", "café"):
+    assert word in painted, (word, painted[:200])
+WIDE
+
+# A buffer holding bytes that are not UTF-8 at all -- an image opened by
+# mistake -- must render as something rather than take the viewer down.
+binary_file=$test_tmp/binary.dat
+python3 -c '
+import sys
+open(sys.argv[1], "wb").write(bytes(range(256)) * 3)' "$binary_file"
+binary_keys=$(python3 -c '
+import json, sys
+print(json.dumps([":"] + list("edit " + sys.argv[1]) + ["\r"]))' "$binary_file")
+./kmacs-view.py --client binary --keys-json "$binary_keys" "$socket_path" \
+    >"$test_tmp/binary.json"
+
+python3 - "$test_tmp/binary.json" ./kmacs-view.py <<'BINARY'
+import importlib.util
+import json
+import sys
+
+model = json.load(open(sys.argv[1]))
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[2])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+painted = "".join(viewer.screen_rows(model, None, (80, 24)))
+# every byte below 0x20 in that file is a control byte, and none of them may
+# reach the terminal as itself
+for control in ("\x1b]", "\x07", "\r", "\x00", "\x08"):
+    assert control not in painted, (control, painted[:200])
+assert "␀" in painted and "␛" in painted, painted[:200]
+BINARY
+
 # --- a file is data, not a command --------------------------------------------
 # The viewer painted the bytes it was handed straight at the terminal, so
 # CONTENT could drive it: an escape sequence in a file rewrote the window
@@ -843,8 +932,10 @@ class FakeSession:
     """A session that answers exactly one question, and counts being asked."""
 
     def __init__(self, serial, faces):
-        self.reply = repr('{"serial": %d, "theme": "t", "faces": %s}'
-                          % (serial, faces))
+        # the real session answers in BYTES, written the way s7 writes a string
+        self.reply = ('{"serial": %d, "theme": "t", "faces": %s}'
+                      % (serial, faces)).encode()
+        self.reply = b'"' + self.reply.replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
         self.asked = 0
 
     def evaluate(self, expression):

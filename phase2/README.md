@@ -3002,6 +3002,41 @@ from the emitted damage. It also proves a readonly proposal produces a pushed
 same-version frame, is present in the render model, and paints as ghost text
 while the underlying model text remains byte-identical.
 
+### The reply is bytes, and one client was reading it as text
+
+The viewer died with a `UnicodeDecodeError` on ordinary files, and the set it
+died on is not exotic: **Cyrillic, Hebrew, `→`, most emoji, and CJK characters
+like `一`**. Opening a file with a Russian comment in it took the editor down.
+
+The cause is what an `EVAL` reply actually *is*. It is s7's own written form of
+the value, and s7 writes a string by escaping bytes `0x00`–`0x1f` and
+`0x7f`–`0x9f` as `\xNN;`, writing byte `0x0a` as a real newline, and leaving
+every other byte raw. That is neither valid UTF-8 nor a Python literal — so
+`.decode()` failed on the raw high bytes, and `ast.literal_eval` read `\x9f;`
+as codepoint U+009F followed by a semicolon. A character breaks it whenever its
+UTF-8 encoding happens to carry a byte in `0x80`–`0x9f`, which is why `é`
+(`c3 a9`) was fine and `Д` (`d0 94`) was not.
+
+`ast.literal_eval` was the wrong tool from the start — it interprets *Python's*
+escapes on a string written by *Scheme*. The reply is bytes, so the viewer now
+reads it as bytes and unescapes s7's actual vocabulary before decoding once, at
+the end. `kmacs-client.py` and `kmacs-mcp.py` had the same strict `.decode()`
+and the same failure; a tool returning a buffer with an arrow in it took the
+whole MCP bridge down.
+
+A buffer holding bytes that are not UTF-8 at all — an image opened by mistake —
+decodes with replacement rather than strictly. Byte offsets in the model then
+no longer correspond exactly to that text, which is a real limit and the reason
+it is stated here; the alternative is the viewer refusing to draw the file at
+all.
+
+Fixed alongside it, in the same reading: **the MCP bridge parsed each line
+outside its handler**, so one malformed line killed it with a Python traceback
+and every later request went unanswered. A truncated write from the agent host
+is enough to produce one. JSON-RPC has an answer for exactly this — `-32700`
+with a null id — and valid JSON that is not an object (`[]`, `null`, `3`) now
+gets `-32600` instead of reaching `.get` and raising there.
+
 ### A file is data, not a command
 
 The viewer painted the bytes it was handed straight at the terminal. So the
