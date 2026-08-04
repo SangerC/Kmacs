@@ -2066,6 +2066,64 @@ every stock module has loaded and the host refuses to start without it.
 load-time error surfaced much later and far less clearly — as a crash rather
 than a diagnostic.
 
+### Living outside the repository
+
+Nothing about a configuration needs to be inside this checkout. Three pieces
+make that work, and they were built for other reasons:
+
+**The image is relocatable.** `*kmacs-runtime*` is derived from the directory of
+the image path given on the command line, and every stock module is loaded
+relative to it. So `kmacs-core /opt/kmacs/kmacs.scm` runs from any working
+directory, and installing is copying `bin/kmacs-core` and the `kmacs.scm` +
+`scm/` pair somewhere.
+
+**Configuration is already elsewhere by default.** `$XDG_CONFIG_HOME/kmacs/` or
+`~/.config/kmacs/`, with `plugins/` beside `init.scm`. The `config/` directory
+in this repository is not privileged — it is a worked example you point
+`KMACS_INIT` at, which is exactly what the test suite does.
+
+```sh
+~/.config/kmacs/
+  init.scm
+  plugins/
+    10-mine.scm            a one-file plugin
+    30-org-extras/         a plugin from somewhere else, cloned in place
+      init.scm
+      queries.scm
+```
+
+**A plugin can be more than one file.** This is the piece that was missing, and
+it was missing in a way that looked like it worked: `load` resolves against the
+editor's *working directory*, which is wherever the user happened to start it,
+so a plugin loading its own helper found it only by accident. A plugin is
+therefore either a `.scm` file or a **directory containing `init.scm`**, and
+during a load `*plugin-directory*` is the loading file's own directory with
+`load-beside` resolving against it — the same trick the image plays on itself
+with `*kmacs-runtime*` and `kmacs-load`.
+
+```scheme
+(load-beside "queries.scm")     ; beside this file, wherever this file is
+```
+
+Both forms sort together by the name in the directory rather than by the path
+loaded, so `30-foo.scm` and `30-foo/` order identically and converting one into
+the other does not silently reorder loading. A directory *without* an
+`init.scm` is not a plugin, so a `queries/` subdirectory or a README is skipped
+rather than guessed at. The binding is unwound on the way out even when a load
+raises, or a plugin that failed half way would leave the next one resolving
+`load-beside` against its directory.
+
+Installing a third-party plugin is therefore `git clone` into `plugins/`, and
+uninstalling is `rm -rf`. There is no manifest, no dependency resolution and no
+package registry, which is the whole intent: numeric prefixes order plugins
+against each other, and anything more is a distribution problem rather than an
+editor one. A single-file plugin kept in a checkout elsewhere also works as a
+symlink, since resolution follows it.
+
+`load-beside` is trusted like the rest of loading. It is a new name in the
+rootlet, and the capability sweep runs at call time, so a confined profile is
+denied it without anything being added to a deny list.
+
 ## Session protocol
 
 The same executable can host one persistent Scheme image and a shared set of

@@ -11,11 +11,23 @@
 ;;;   $XDG_CONFIG_HOME/kmacs/init.scm
 ;;;   $HOME/.config/kmacs/init.scm
 ;;;
-;;; A `plugins/` directory beside the init file is loaded after it, every .scm
-;;; in name order, so a plugin can rely on the init file's options and numeric
-;;; prefixes order plugins against each other. `reload-config` re-reads both
-;;; without restarting, which matters for a persistent server with clients
-;;; attached to it.
+;;; A `plugins/` directory beside the init file is loaded after it, in name
+;;; order, so a plugin can rely on the init file's options and numeric prefixes
+;;; order plugins against each other. `reload-config` re-reads both without
+;;; restarting, which matters for a persistent server with clients attached.
+;;;
+;;; A plugin is EITHER a `.scm` file or a DIRECTORY containing `init.scm`. The
+;;; second form is what makes a plugin from somewhere else work without a
+;;; package manager: clone it into `plugins/` and it loads, whole, with its own
+;;; files beside it. Both forms sort together by name, so `30-foo.scm` and
+;;; `30-foo/` order identically and moving between them changes nothing.
+;;;
+;;; During a load, `*plugin-directory*` is the directory of the file being
+;;; loaded and `load-beside` resolves against it. Without that a plugin cannot
+;;; be more than one file: plain `load` resolves against the editor's working
+;;; directory, which is wherever the user happened to start it, so a plugin
+;;; loading its own helper found it only by accident. This is the same trick
+;;; the image already plays on itself with `*kmacs-runtime*` and `kmacs-load`.
 ;;;
 ;;; A broken init file or plugin must never stop the editor from starting: each
 ;;; load is error-contained and reports through the ordinary message surface,
@@ -64,30 +76,76 @@
   (let ((length (string-length name)))
     (and (> length 4) (string=? (substring name (- length 4)) ".scm"))))
 
-;; Sorted so load order is the file order a user sees, not the order the
-;; filesystem happens to return.
+;; A name in the plugins directory is a plugin if it is a .scm file, or a
+;; directory with an init.scm in it. Anything else -- a README, a queries/
+;; directory, an editor's backup file -- is skipped rather than guessed at.
+(define (config--plugin-entry directory name)
+  (let ((path (string-append directory "/" name)))
+    (cond ((config--scheme-file? name) path)
+          ((and (directory? path) (file-exists? (string-append path "/init.scm")))
+           (string-append path "/init.scm"))
+          (else #f))))
+
+;; Sorted by the NAME as it appears in the directory rather than by the path
+;; loaded, so that `30-foo.scm` and `30-foo/init.scm` sort where the user sees
+;; them and converting one form to the other does not silently reorder loading.
 (define (user-plugin-files)
   (let ((directory (user-plugin-directory)))
     (if (not (and directory (file-exists? directory)))
         '()
-        (let ((names (catch #t
-                       (lambda () (directory->list directory))
-                       (lambda failure '()))))
-          (map (lambda (name) (string-append directory "/" name))
-               (sort! (let loop ((rest names) (out '()))
-                        (cond ((null? rest) out)
-                              ((config--scheme-file? (car rest))
-                               (loop (cdr rest) (cons (car rest) out)))
-                              (else (loop (cdr rest) out))))
-                      string<?))))))
+        (let* ((names (catch #t
+                        (lambda () (directory->list directory))
+                        (lambda failure '())))
+               (sorted (sort! (let loop ((rest names) (out '()))
+                                (cond ((null? rest) out)
+                                      ((or (string=? (car rest) ".")
+                                           (string=? (car rest) ".."))
+                                       (loop (cdr rest) out))
+                                      (else (loop (cdr rest) (cons (car rest) out)))))
+                              string<?)))
+          (let loop ((rest sorted) (out '()))
+            (if (null? rest)
+                (reverse out)
+                (let ((path (config--plugin-entry directory (car rest))))
+                  (loop (cdr rest) (if path (cons path out) out)))))))))
+
+;; --- where a file being loaded is -------------------------------------------
+;; Bound only for the duration of a load, and unwound even when the load raises
+;; -- a plugin that fails half way must not leave the next one resolving
+;; `load-beside` against its directory.
+
+(define *plugin-directory* #f)
+
+(define (plugin-directory) *plugin-directory*)
+
+(define (config--directory-of path)
+  (let ((cut (config--last-separator path)))
+    (if cut (substring path 0 cut) ".")))
+
+;; Load a file beside the one currently loading. This is the only way a plugin
+;; can be more than one file: `load` alone resolves against the editor's working
+;; directory, which has nothing to do with where the plugin lives.
+(define (load-beside name)
+  (unless (string? name)
+    (error 'wrong-type-arg "load-beside needs a path"))
+  (unless *plugin-directory*
+    (error 'not-loading "load-beside is only meaningful while a file is loading"))
+  (let ((path (string-append *plugin-directory* "/" name)))
+    (load path)
+    path))
 
 ;; One plugin's failure must not stop the others, and must not stop the editor.
 (define (config--load-contained path label)
-  (catch #t
-    (lambda () (load path) path)
-    (lambda failure
-      (message (string-append label " error: " path))
-      'error)))
+  (let ((previous *plugin-directory*))
+    (dynamic-wind
+      (lambda () (set! *plugin-directory* (config--directory-of path)))
+      (lambda ()
+        (catch #t
+          (lambda () (load path) path)
+          (lambda failure
+            (message (string-append label " error: " path))
+            'error)))
+      (lambda () (set! *plugin-directory* previous)))))
 
 ;; Load the user init file if there is one. Returns the path loaded, #f when
 ;; there is nothing to load, or 'error when the file existed but raised.

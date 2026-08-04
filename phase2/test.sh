@@ -1544,6 +1544,50 @@ assert_eq "a broken plugin is contained and reported" '(#t 1)' \
 assert_eq "only .scm files are treated as plugins" '4' \
     "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x '(length (user-plugin-files))')"
 
+# A plugin from somewhere else has to be able to be more than one file, and
+# `load` alone cannot do it: it resolves against the editor's WORKING
+# DIRECTORY, which is wherever the user happened to start it and has nothing to
+# do with where the plugin lives. So a plugin may be a directory with an
+# init.scm, and `load-beside` resolves against the loading file.
+mkdir -p "$plugin_tmp/plugins/25-multi"
+cat > "$plugin_tmp/plugins/25-multi/init.scm" <<'MULTI'
+(load-beside "helper.scm")
+(define *multi-directory* (plugin-directory))
+(set! *load-order* (cons (string-append "multi:" (helper)) *load-order*))
+MULTI
+printf '%s\n' '(define (helper) "helped")' > "$plugin_tmp/plugins/25-multi/helper.scm"
+mkdir -p "$plugin_tmp/plugins/notaplugin"
+printf '%s\n' 'not scheme at all' > "$plugin_tmp/plugins/notaplugin/README.md"
+
+assert_eq "a plugin may be a directory, and load its own files" \
+    '("init" "first" "second" "multi:helped" "after-broken")' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x '(reverse *load-order*)')"
+
+# It sorts by the NAME in the directory, not by the path loaded, so 25-multi/
+# lands between 20- and 30- rather than after them -- converting a one-file
+# plugin into a directory must not silently reorder loading.
+assert_eq "a directory plugin sorts where its name says" \
+    '("10-first.scm" "20-second.scm" "25-multi/init.scm" "30-broken.scm" "40-after.scm")' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        "(map (lambda (path) (substring path (+ 1 (string-length \"$plugin_tmp/plugins\"))))
+              (user-plugin-files))")"
+
+# A directory without an init.scm is not a plugin, and neither is a README.
+assert_eq "only .scm files and directories with an init.scm count" '5' \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x '(length (user-plugin-files))')"
+
+# The binding is the loading file's own directory, and it is unwound after --
+# a plugin that failed half way must not leave the next one resolving
+# load-beside against its directory.
+assert_eq "the loading directory is the plugin's own, and only during the load" \
+    "(\"$plugin_tmp/plugins/25-multi\" #f)" \
+    "$(KMACS_INIT=$plugin_tmp/init.scm bin/kmacs-core kmacs.scm x \
+        '(list *multi-directory* (plugin-directory))')"
+
+assert_eq "load-beside outside a load says so rather than guessing" 'not-loading' \
+    "$(run x '(catch #t (lambda () (load-beside "anything.scm"))
+                (lambda failure (car failure)))')"
+
 # Reloading has one hazard: add-hook APPENDS, so re-running a config that adds
 # hooks would double them every time, and a handler running twice per save is a
 # worse bug than needing a restart. The hook table as it stood when the stock
