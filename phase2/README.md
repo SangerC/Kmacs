@@ -3066,13 +3066,41 @@ name, mode, diagnostic, completion item, picker entry, prompt, which-key column
 into a label breaks the row apart and shifts everything below it, which is the
 same injection one layer up.
 
-**A known limit, stated rather than left to be discovered.** The viewer counts
-one column per character everywhere: `visible_length`, `wrap_styled`, and the
-cell-to-offset mapping a mouse click uses. That is wrong for a tab (which
-advances to a tab stop), for East Asian wide characters (two cells), and for
-combining marks (zero). Wrapping, clipping and click resolution are therefore
-approximate on lines containing them. Fixing it properly means one shared cell
-model rather than a patch in each function, and it was not attempted here.
+### How wide a character is
+
+Every geometry function counted **one column per character**, and three kinds
+of text make that wrong: a CJK ideograph occupies two cells, a combining mark
+occupies none, and a tab occupies however many it takes to reach the next stop.
+`visible_length`, `wrap_styled`, `clip_pad`, the split-window grid and the
+cell-to-offset mapping a mouse click uses were all off by the difference — so
+on a line holding any of them, the caret sat somewhere other than under the
+byte it named and a click resolved to the wrong character.
+
+There is now one rule in one place. `advance(column, character)` says which
+column you are in after painting a character, and everything that measures goes
+through it; anything disagreeing with it disagrees with everything else.
+Neither clipping nor wrapping will split a wide character, because half of one
+is a cell the terminal fills with whatever it likes.
+
+**Tabs are expanded to spaces** rather than left for the terminal, and that is
+not a stylistic choice: a tab stop is counted from the terminal's *absolute*
+columns, while a window in a split starts at an arbitrary x. The same row
+painted at x=0 and at x=20 would land its text in different places. Expanding
+here makes a row mean the same thing wherever it is put.
+
+The two directions — byte to cell, and cell back to byte — are now **one shared
+walk** rather than two copies of the rules, which is what the bug really was.
+Two subtleties live in it, and both were wrong before. A tab's width is
+measured from the LINE rather than from the wrapped row, because expansion
+happens before wrapping — and for the same reason the spaces it becomes *can*
+be split by a wrap, while a wide character cannot. A property test asserts the
+inverse holds exactly over ten thousand offsets of text mixing tabs, CJK,
+emoji, Cyrillic and combining marks, in every layout mode.
+
+The one place the mapping is not injective is a **zero-width mark**: it shares
+its cell with the character it decorates, so two byte offsets have one cell and
+the cell can only name one of them. It names the base character, which is where
+a caret belongs.
 
 ### The viewport
 

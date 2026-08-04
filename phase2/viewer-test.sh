@@ -732,6 +732,77 @@ for row in visible[:-1]:
     assert len(row) == 40, (row, len(row))
 PY
 
+# --- how wide a character is ---------------------------------------------------
+# Every geometry function counted ONE COLUMN PER CHARACTER, and three kinds of
+# text make that wrong: a CJK ideograph occupies two cells, a combining mark
+# occupies none, and a tab occupies however many it takes to reach the next
+# stop. Wrapping, clipping, the split-window grid and the cell the mouse
+# resolves to were all off by the difference.
+
+python3 - ./kmacs-view.py <<'CELLS'
+import importlib.util
+import random
+import sys
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[1])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+
+assert viewer.cell_width("a") == 1
+assert viewer.cell_width("一") == 2 and viewer.cell_width("\U0001f389") == 2
+assert viewer.cell_width("́") == 0            # combining acute
+assert viewer.cell_width("é") == 1 and viewer.cell_width("Д") == 1
+
+# Tabs are expanded to SPACES rather than left for the terminal, because a tab
+# stop is counted from the terminal's absolute columns while a window in a
+# split starts at an arbitrary x -- the same row painted at x=0 and at x=20
+# would otherwise land its text in different places.
+assert viewer.expand_tabs("a\tb") == "a       b"
+assert viewer.expand_tabs("\tx") == "        x"
+assert viewer.expand_tabs("abcdefg\tx") == "abcdefg x"
+assert viewer.expand_tabs("\x1b[31ma\tb\x1b[0m") == "\x1b[31ma       b\x1b[0m"
+assert "\t" not in "".join(viewer.styled_rows(
+    {"text": "a\tb", "selections": [], "proposals": []}))
+
+assert viewer.visible_length("一二") == 4
+assert viewer.visible_length("é") == 1
+assert viewer.visible_length("a\tb") == 9
+
+# Neither clipping nor wrapping may split a wide character: half of one is a
+# cell the terminal fills with whatever it likes.
+assert viewer.ANSI.sub("", viewer.clip_pad("一二三", 3)) == "一 "
+assert [viewer.ANSI.sub("", piece) for piece in viewer.wrap_styled("一二三", 3)] \
+    == ["一", "二", "三"]
+
+# THE property, and the reason the walk is shared rather than written twice:
+# the cell a byte offset paints at must map back to that byte offset, in every
+# layout mode, for text mixing all three hard cases.
+alphabet = list("abc \t") + ["一", "二", "é", "→", "\U0001f389", "Д", "́", "\n"]
+random.seed(3)
+checked = 0
+for _ in range(120):
+    text = "".join(random.choice(alphabet) for _ in range(random.randint(1, 50)))
+    encoded = text.encode()
+    rows = viewer.styled_rows({"text": text, "selections": [], "proposals": []})
+    for width in (10, 20):
+        for wrap in (False, True):
+            for offset in range(len(encoded) + 1):
+                if offset < len(encoded) and 0x80 <= encoded[offset] < 0xC0:
+                    continue            # not a character boundary
+                before = encoded[:offset].decode(errors="replace")
+                if before and viewer.cell_width(before[-1]) == 0:
+                    continue            # a zero-width mark shares its cell
+                line, sub, column = viewer.cursor_cell(text, offset, width, wrap)
+                visual = sum((len(viewer.wrap_styled(rows[index], width)) if wrap
+                              else 1) for index in range(line)) + sub
+                back = viewer.offset_at_cell(text, visual, column, width, wrap)
+                assert back == offset, (text, width, wrap, offset, visual,
+                                        column, back)
+                checked += 1
+assert checked > 10000, checked
+CELLS
+
 # --- text that is not ASCII ----------------------------------------------------
 # The viewer used to die with a UnicodeDecodeError on ordinary files. s7 writes
 # a string back with its OWN escaping: bytes 0x00-0x1f and 0x7f-0x9f come back

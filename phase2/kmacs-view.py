@@ -10,6 +10,7 @@ import signal
 import socket
 import sys
 import termios
+import unicodedata
 import tty
 
 
@@ -251,34 +252,86 @@ def fold_skip(folds, index):
     return None
 
 
+def walk_line(encoded, start, stop, width, wrap):
+    """Where each character of one logical line lands, as (offset, sub, column).
+
+    THE shared walk. Everything that maps between a byte and a cell goes
+    through it, because the two directions disagreeing is the whole class of
+    bug this replaced: a caret one cell off, a click resolving to the wrong
+    character, a wrapped row counted twice.
+
+    It mirrors `expand_tabs` followed by `wrap_styled` exactly, and the two
+    subtleties are both there. A tab's width is measured from the LINE, not
+    from the wrapped row, because expansion happens before wrapping does -- and
+    for the same reason the spaces it becomes CAN be split by a wrap, while a
+    wide character never is. A final position is yielded so an offset at the
+    end of a line has a cell.
+    """
+    index = start
+    line_column = row_column = sub = 0
+    while index < stop:
+        size = utf8_length(encoded[index])
+        character = visible(encoded[index:index + size].decode(errors="replace"))
+        yield index, sub, row_column
+        if character == "\t":
+            for _ in range(TAB_WIDTH - (line_column % TAB_WIDTH)):
+                if wrap and width > 0 and row_column + 1 > width:
+                    sub += 1
+                    row_column = 0
+                row_column += 1
+                line_column += 1
+        else:
+            cells = cell_width(character) if character else 0
+            if wrap and width > 0 and cells and row_column + cells > width:
+                sub += 1
+                row_column = 0
+            row_column += cells
+            line_column += cells
+        index += size
+    yield stop, sub, row_column
+
+
+def line_bounds(encoded, start, folds):
+    """Where the line beginning at `start` ends, and where the next one begins.
+
+    A fold is (start, end) with `start` the newline ending the visible line, so
+    the next line resumes at `end` -- the rows the fold hides simply never
+    happen, which is why folding costs the cell arithmetic nothing else.
+    """
+    newline = encoded.find(b"\n", start)
+    if newline < 0:
+        return len(encoded), len(encoded)
+    resume = fold_skip(folds, newline)
+    return newline, (newline + 1 if resume is None else resume)
+
+
 def offset_at_cell(text, target_row, target_column, width, wrap, folds=()):
     """Byte offset of a screen cell within a rendered slice.
 
-    The inverse of how the slice was laid out, walked a character at a time:
-    only the viewer knows the wrap width and the gutter, so only the viewer can
-    do this. Clicking past the end of a line lands at the line's end.
+    The inverse of `walk_line`, and it uses the same walk rather than a second
+    copy of the rules. Only the viewer knows the wrap width and the gutter, so
+    only the viewer can do this. Clicking past the end of a line lands at the
+    line's end.
     """
     encoded = text.encode()
-    row = column = index = 0
-    while index < len(encoded):
-        if row == target_row and column >= target_column:
-            return index
-        if encoded[index] == 0x0A:
-            if row == target_row:
-                return index
-            row += 1
-            column = 0
-            resume = fold_skip(folds, index)
-            index = index + 1 if resume is None else resume
-            continue
-        index += utf8_length(encoded[index])
-        column += 1
-        if wrap and column >= width:
-            if row == target_row:
-                return index
-            row += 1
-            column = 0
-    return len(encoded)
+    start = 0
+    row = 0
+    while True:
+        stop, next_start = line_bounds(encoded, start, folds)
+        last_sub = 0
+        for offset, sub, column in walk_line(encoded, start, stop, width, wrap):
+            last_sub = sub
+            if row + sub > target_row:
+                return offset
+            if row + sub == target_row and column >= target_column:
+                return offset
+        # Past the end of the row that was clicked: the line's END, which is
+        # not the next line's start -- clicking in the blank beyond `alpha`
+        # must put the caret after the `a`, not on the `b` below it.
+        if row + last_sub >= target_row or stop >= len(encoded):
+            return stop
+        row += last_sub + 1
+        start = next_start
 
 
 def resolve_cell(frame, row, column):
@@ -523,7 +576,9 @@ def styled_rows(model):
             "\n", RESET + "\n" + painted) + RESET)
         cursor = end
     pieces.append(styled_source(encoded, cursor, len(encoded), ranges, highlights))
-    return "".join(pieces).split("\n")
+    # Per ROW, because a tab stop is counted from the start of the line and the
+    # pieces above were cut at highlight boundaries, which are not line starts.
+    return [expand_tabs(row) for row in "".join(pieces).split("\n")]
 
 
 # how many picker rows to paint; a fuzzy list can be thousands of entries
@@ -554,9 +609,91 @@ def terminal_size():
     return FALLBACK_SIZE
 
 
+# --- how wide a character is --------------------------------------------------
+# Every geometry function here used to count ONE COLUMN PER CHARACTER, and
+# three kinds of text make that wrong: a CJK ideograph occupies two cells, a
+# combining mark occupies none, and a tab occupies however many it takes to
+# reach the next tab stop. Wrapping, clipping, the split-window grid and the
+# cell the mouse resolves to were all off by the difference, so a line with any
+# of them put the caret somewhere other than under the byte it named.
+#
+# One rule, in one place, used by all of them: `advance` says which column you
+# are in after painting a character. Anything that disagrees with it disagrees
+# with everything else.
+
+TAB_WIDTH = 8
+
+_WIDTH_CACHE = {}
+
+
+def cell_width(character):
+    """Cells one character occupies: 0 for a combining mark, 2 for wide."""
+    code = ord(character)
+    if code < 0x7F:                         # the overwhelming majority
+        return 1
+    cached = _WIDTH_CACHE.get(character)
+    if cached is None:
+        category = unicodedata.category(character)
+        if category in ("Mn", "Me", "Cf") or unicodedata.combining(character):
+            cached = 0
+        elif unicodedata.east_asian_width(character) in ("W", "F"):
+            cached = 2
+        else:
+            cached = 1
+        _WIDTH_CACHE[character] = cached
+    return cached
+
+
+def advance(column, character):
+    """The column the caret is in after painting `character` at `column`."""
+    if character == "\t":
+        return column + TAB_WIDTH - (column % TAB_WIDTH)
+    return column + cell_width(character)
+
+
+def expand_tabs(text):
+    """Tabs to spaces, so the terminal's own tab stops never get a say.
+
+    They must not: a tab is expanded against the terminal's ABSOLUTE columns,
+    while a window in a split starts at an arbitrary x, so the same row painted
+    at x=0 and at x=20 would land its text in different places. Expanding here
+    makes a row mean the same thing wherever it is put. Escapes are stepped
+    over without counting, since they occupy no columns.
+    """
+    if "\t" not in text:
+        return text
+    out, column, index = [], 0, 0
+    while index < len(text):
+        match = ANSI.match(text, index)
+        if match:
+            out.append(match.group())
+            index = match.end()
+            continue
+        character = text[index]
+        if character == "\t":
+            filled = TAB_WIDTH - (column % TAB_WIDTH)
+            out.append(" " * filled)
+            column += filled
+        else:
+            out.append(character)
+            column = advance(column, character)
+        index += 1
+    return "".join(out)
+
+
 def visible_length(text):
     """Width on screen: styling sequences occupy no columns."""
-    return len(ANSI.sub("", text))
+    stripped = ANSI.sub("", text)
+    # Fast path only where every character is one cell. A tab is excluded even
+    # though it is ASCII: expansion happens before anything measures, but a
+    # fast path that quietly disagrees with `advance` is what this whole
+    # function exists to stop.
+    if stripped.isascii() and "\t" not in stripped:
+        return len(stripped)
+    column = 0
+    for character in stripped:
+        column = advance(column, character)
+    return column
 
 
 def clip_pad(text, width):
@@ -564,19 +701,24 @@ def clip_pad(text, width):
 
     Truncating a styled string naively can cut through an escape sequence or
     leave a colour switched on, so escapes are copied without being counted and
-    a reset is appended.
+    a reset is appended. A character that would straddle the edge is dropped
+    rather than half-drawn, and the cell it would have used is padded -- half a
+    wide character is a cell the terminal fills with whatever it likes.
     """
     out = []
     shown = 0
     index = 0
-    while index < len(text) and shown < width:
+    while index < len(text):
         match = ANSI.match(text, index)
         if match:
             out.append(match.group())
             index = match.end()
             continue
+        after = advance(shown, text[index])
+        if after > width:
+            break
         out.append(text[index])
-        shown += 1
+        shown = after
         index += 1
     out.append("\x1b[0m")
     if shown < width:
@@ -600,7 +742,8 @@ def wrap_styled(text, width):
     Styling has to survive the break: escapes are copied without being counted,
     and whatever style is still open at a break is reopened at the start of the
     next segment, so a selection or a syntax colour spanning a wrap does not
-    stop halfway across the screen.
+    stop halfway across the screen. A character that will not fit in what is
+    left starts the next segment instead of straddling the edge.
     """
     if width <= 0 or visible_length(text) <= width:
         return [text]
@@ -614,12 +757,14 @@ def wrap_styled(text, width):
             current.append(code)
             index = match.end()
             continue
-        if shown == width:
+        after = advance(shown, text[index])
+        if after > width:
             segments.append("".join(current) + RESET)
             current = [open_style] if open_style else []
             shown = 0
+            after = advance(0, text[index])
         current.append(text[index])
-        shown += 1
+        shown = after
         index += 1
     segments.append("".join(current))
     return segments
@@ -693,17 +838,30 @@ def cursor_offset(model):
     return selections[0][0]
 
 
-def cursor_cell(text, offset):
-    """Row and column of a byte offset within a slice.
+def cursor_cell(text, offset, width=0, wrap=False):
+    """Logical line, wrap sub-row and column of a byte offset within a slice.
 
-    Columns are counted in characters rather than bytes, since that is what the
-    terminal moves the caret by.
+    Columns are counted in CELLS through the same `advance` the painting side
+    uses -- a caret placed by counting characters lands in the wrong place on
+    any line holding a tab, a CJK ideograph or a combining mark.
+
+    The sub-row is WALKED rather than divided out of the column. Dividing
+    assumes every wrapped row holds exactly `width` cells, and one does not
+    when a wide character would have straddled the edge and started the next
+    row instead: from that point on, every caret on the line was a cell out.
     """
     encoded = text.encode()
     offset = max(0, min(offset, len(encoded)))
     row = encoded[:offset].count(b"\n")
     line_start = encoded.rfind(b"\n", 0, offset) + 1
-    return row, len(encoded[line_start:offset].decode(errors="replace"))
+    line_stop = encoded.find(b"\n", line_start)
+    if line_stop < 0:
+        line_stop = len(encoded)
+    sub = column = 0
+    for at, sub, column in walk_line(encoded, line_start, line_stop, width, wrap):
+        if at >= offset:
+            break
+    return row, sub, column
 
 
 class Viewports:
@@ -770,8 +928,7 @@ class Viewports:
             self.tops.pop(key, None)
         starts = row_starts(text)
         hidden, marked = fold_layout(starts, folds)
-        line, column = cursor_cell(text, cursor)
-        line = max(0, min(len(rows) - 1, line))
+        line = max(0, min(len(rows) - 1, cursor_cell(text, cursor)[0]))
 
         # The gutter has to be sized before wrapping, because it is what the
         # text has to fit beside -- so it is sized to the largest number that
@@ -810,9 +967,11 @@ class Viewports:
             return index if index in first_of else min(first_of)
 
         line = visible_line(line)
-        sub = column // content if wrap else 0
+        _line, sub, column = cursor_cell(text, cursor, content, wrap)
         here = min(first_of[line] + sub, len(visual) - 1)
-        caret = column % content if wrap else min(column, content - 1)
+        # A line that exactly fills the row leaves the caret one past the last
+        # cell, which is where a terminal would clamp it anyway.
+        caret = min(column, content - 1)
 
         if height >= len(visual):
             top = 0
