@@ -4729,6 +4729,30 @@ assert_eq "a line from the live connection still closes it" '(#f #f)' \
                 (tmux--receive 7 "%exit")
                 (list *tmux-job* *tmux-pane*))')"
 
+# Saving through a SYMLINK must not eat the symlink. The atomic technique --
+# write a temporary file, rename it over the target -- replaces whatever the
+# name refers to, and for a symlink that is the LINK and not the file it points
+# at. A dotfile symlinked into a repository is the ordinary case: you save, the
+# link quietly becomes a regular file, the repository stops seeing your edits,
+# and nothing says why.
+symlink_tmp=$(mktemp -d)
+mkdir "$symlink_tmp/repo"
+printf 'one\ntwo\n' > "$symlink_tmp/repo/config.txt"
+ln -s "$symlink_tmp/repo/config.txt" "$symlink_tmp/link.txt"
+assert_eq "saving through a symlink writes the file it points at" \
+    '(#t "ONE
+two
+" ())' \
+    "$(run x "(begin (core-buffer-open \"$symlink_tmp/link.txt\")
+                     (set-selections (list (list 0 3)))
+                     (replace-selections \"ONE\")
+                     (save-buffer)
+                     (list (= 0 (car (core-capture \"test -L $symlink_tmp/link.txt\")))
+                           (cadr (core-capture \"cat $symlink_tmp/repo/config.txt\"))
+                           (let ((listing (cadr (core-capture \"ls $symlink_tmp $symlink_tmp/repo\"))))
+                             (if (string-position \"kmacs-save\" listing) (quote STRAY-TEMPFILE) (list)))))")"
+rm -rf "$symlink_tmp"
+
 # --- quoting for the shell ------------------------------------------------------
 # One rule -- single-quote it, and every apostrophe inside becomes close-escape-
 # reopen -- and three modules had independently written it as a fold that

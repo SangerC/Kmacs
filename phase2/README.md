@@ -3454,6 +3454,24 @@ hand over kilobytes, so termination cannot rest on `st_size` being true.
 better answer: saving that buffer would have renamed a temporary file over
 `/dev/null`.
 
+### Saving through a symlink
+
+Saving writes a temporary file and renames it over the target, which is what
+makes a save atomic: a reader sees the old file or the new one and never a
+half-written one. But `rename` replaces **whatever the name refers to**, and
+for a symlink that is the link itself, not the file it points at.
+
+The ordinary case this breaks is a dotfile symlinked into a repository. You
+save, the link quietly becomes a regular file, the repository stops seeing your
+edits, and nothing indicates why — `git status` in the repo is clean because as
+far as it knows the file never changed.
+
+So the link is resolved before the save and the rename lands on the real file.
+Resolving also puts the temporary alongside its target, which the rename needed
+anyway: the two have to be on one filesystem, and a symlink across a mount
+point would otherwise have failed with `EXDEV`. A **dangling** link resolves to
+nothing, and there the name as given is the only thing left to write.
+
 ### Cheap buffer forks
 
 `fork-buffer` creates a named, independent buffer from the current immutable

@@ -1364,21 +1364,44 @@ static s7_pointer core_buffer_open(s7_scheme *sc, s7_pointer args)
     return s7_make_string(sc, buffer->name);
 }
 
+/* The real file behind a symlink, or NULL when the path is not one -- and
+   also NULL for a DANGLING link, where there is no real file to land on and
+   creating the name as given is the only thing left to do. */
+static char *resolved_save_path(const char *path)
+{
+    struct stat metadata;
+    if (lstat(path, &metadata) != 0 || !S_ISLNK(metadata.st_mode))
+        return NULL;
+    return realpath(path, NULL);
+}
+
 static s7_pointer core_buffer_save(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
     if (!active_buffer->path)
         return core_error(sc, "no-file", "buffer is not backed by a file");
-    size_t path_length = strlen(active_buffer->path);
+    /* Saving through a SYMLINK must not eat the symlink. The atomic technique
+       -- write a temporary file, rename it over the target -- replaces
+       whatever the name refers to, and for a symlink that is the LINK and not
+       the file it points at. A dotfile symlinked into a repository is the
+       ordinary case: you save, the link quietly becomes a regular file, the
+       repository stops seeing your edits, and nothing says why. So the link is
+       resolved first and the rename lands on the real file. Resolving also
+       puts the temporary alongside its target, which the rename needs anyway
+       -- the two must be on one filesystem. */
+    char *resolved = resolved_save_path(active_buffer->path);
+    const char *target = resolved ? resolved : active_buffer->path;
+    size_t path_length = strlen(target);
     char *temporary = checked_realloc(NULL, path_length + 32);
-    snprintf(temporary, path_length + 32, "%s.kmacs-save-XXXXXX", active_buffer->path);
+    snprintf(temporary, path_length + 32, "%s.kmacs-save-XXXXXX", target);
     int descriptor = mkstemp(temporary);
     if (descriptor < 0) {
         free(temporary);
+        free(resolved);
         return core_error(sc, "file-error", strerror(errno));
     }
     struct stat metadata;
-    if (stat(active_buffer->path, &metadata) == 0)
+    if (stat(target, &metadata) == 0)
         (void)fchmod(descriptor, metadata.st_mode & 07777);
     const char *text = snapshot_text(current);
     size_t written = 0;
@@ -1397,15 +1420,17 @@ static s7_pointer core_buffer_save(s7_scheme *sc, s7_pointer args)
         failed = true;
     if (close(descriptor) < 0)
         failed = true;
-    if (!failed && rename(temporary, active_buffer->path) < 0)
+    if (!failed && rename(temporary, target) < 0)
         failed = true;
     if (failed) {
         int saved = errno;
         unlink(temporary);
         free(temporary);
+        free(resolved);
         return core_error(sc, "file-error", strerror(saved));
     }
     free(temporary);
+    free(resolved);
     snapshot_free(active_buffer->saved_snapshot);
     active_buffer->saved_snapshot = snapshot_from_rope(rope_retain(current->root));
     active_buffer->modified = false;
