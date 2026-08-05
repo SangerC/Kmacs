@@ -262,8 +262,24 @@
                            (and (or (not maximum) (< seen maximum))
                                 (rx--match sub text at captures
                                   (lambda (next)
-                                    ;; a zero-width repeat would loop forever
-                                    (and (> next at) (optional (+ seen 1) next)))))))
+                                    ;; An iteration that consumed nothing ENDS
+                                    ;; the loop. Rejecting it instead -- which
+                                    ;; is the obvious way to stop a zero-width
+                                    ;; repeat spinning -- terminates just as
+                                    ;; well but quietly changes what the
+                                    ;; pattern means: it sends the matcher back
+                                    ;; to look for a non-empty way through the
+                                    ;; body, so `(x{0,3}|a)*` against "aaa"
+                                    ;; matched all three rather than matching
+                                    ;; empty. Every Perl-family engine -- which
+                                    ;; is every engine a user has met -- stops
+                                    ;; here, and a search that finds a
+                                    ;; different span than the user's mental
+                                    ;; model is a search that edits the wrong
+                                    ;; bytes under `replace-all`.
+                                    (if (> next at)
+                                        (optional (+ seen 1) next)
+                                        (k next))))))) 
                        (stop (lambda () (k at))))
                    (if greedy
                        (or (more) (stop))

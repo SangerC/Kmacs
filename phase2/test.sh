@@ -2083,6 +2083,26 @@ assert_eq "counted repetition honours its bounds" '(((2 4) (5 7)) ((2 4) (5 8)) 
                      (regex-matches "a{2,}" "a aa aaa")
                      (regex-matches "a{1,2}" "aaa"))')"
 
+# An iteration that consumed NOTHING ends the loop. Rejecting it instead --
+# which is the obvious way to stop a zero-width repeat spinning -- terminates
+# just as well, but quietly changes what the pattern means: the matcher goes
+# back to look for a non-empty way through the body, so `(x{0,3}|a)*` matched
+# all of "aaa" rather than matching empty. Every Perl-family engine stops here,
+# and a search that finds a different span than the user expects is a search
+# that edits the wrong bytes under `replace-all`. Found by differential testing
+# against another engine, which is the only way this kind of thing surfaces.
+assert_eq "a repeat whose body matches empty stops there" \
+    '(((0 0) (1 1) (2 2) (3 3)) ((0 2) (2 2) (3 3)) ((0 0) (1 1) (2 2) (3 3)))' \
+    "$(run x '(list (regex-matches "(x{0,3}|a)*" "aaa")
+                    (regex-matches "(a{0,2}|b)*" "aab")
+                    (regex-matches "(x*|a)*" "aaa"))')"
+
+# ...and it still terminates, which is what the rejection was there for
+assert_eq "a zero-width repeat still terminates" '(((0 3) (3 3)) ((0 1) (1 2) (2 3)) ((0 3)))' \
+    "$(run x '(list (regex-matches "(a*)*" "aaa")
+                    (regex-matches "(x*)*a" "aaa")
+                    (regex-matches "(a|)*b" "aab"))')"
+
 assert_eq "an escaped metacharacter is literal" '((4 7))' \
     "$(run x '(regex-matches "a\\.c" "abc a.c")')"
 

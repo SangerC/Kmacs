@@ -676,6 +676,58 @@ replace already supported by accepting one string per selection. So
 `(\w+)@(\w+)` with `\2:\1` rewrites `bob@host` to `host:bob` across a whole
 buffer in one transaction.
 
+### What a differential test finds that a written one does not
+
+Three of the hardest things here were checked against a second implementation
+rather than against expectations, and the difference in what that finds is the
+point.
+
+**The buffer, against a Python string.** Random sequences of transactions,
+undos and redos, comparing the text after *every* step. A rope bug is silent
+data corruption — nothing tells you, and the file on disk is already wrong. The
+model is deliberately stupid; where the two disagree, the fast one is wrong.
+4,837 states, no divergence.
+
+**Rebase, against a marked region.** `core-rebase-transaction` forwards an
+agent's stale edits through everything committed since, which is the most
+arithmetic-heavy path in `core.c`, and a bug in it is silent in the same way:
+the edit lands, just in the wrong place. The property is stated as a sentinel —
+put a unique mark in the old text, commit edits that avoid it, rebase onto the
+mark's *old* offsets, and check the mark is what got replaced. 750 rebases, no
+divergence.
+
+**The journal, against itself.** Replay reproduces the buffer byte for byte;
+and a journal cut off mid-write — which is what a journal from a crash *is* —
+recovers to a state the session was **actually in**, checked against every
+recorded intermediate state, rather than to a buffer that is subtly wrong and
+looks fine. 84 truncations, 96 corruptions and 8 hostile headers: no crash, no
+hang, and nothing recovered to a state that never existed.
+
+**The regex engine, against Python's.** This is the one that found something,
+and it is worth saying what kind of thing it was. Not a crash and not a wrong
+answer — a *different* answer, in the corner where a quantified group's body can
+match empty:
+
+```
+/(x{0,3}|a)*/  on "aaa"     was  one match of "aaa"     now  four empty matches
+/(a{0,2}|b)*/  on "aab"     was  one match of "aab"     now  "aa", then empty
+```
+
+The cause is one line. A repeat has to stop somehow when its body matches
+nothing, or `(a*)*` spins forever, and the obvious way to stop it is to *reject*
+the empty iteration. That terminates — but it also sends the matcher back to
+look for a non-empty way through the body, which changes what the pattern
+means. Every Perl-family engine, which is every engine a user has met, ends the
+loop instead. The fix keeps the same termination guarantee and gets the standard
+semantics: an iteration that consumed nothing ends the loop rather than being
+refused.
+
+It matters because `replace-all` is built on the match list. A search that finds
+a different span than the user's mental model is a search that rewrites the
+wrong bytes — and no test written from the same head as the engine would ever
+have asked. 800 patterns now agree, with the only remaining disagreements being
+patterns the step budget refuses as too complex, which is that budget working.
+
 ### Refining the selection list
 
 The selection list is the editor's working set, so the operations that
