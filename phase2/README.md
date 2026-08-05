@@ -3250,7 +3250,7 @@ an ACP agent, a `tmux -CC` client. An agent that survives the editor is not
 just a stray process — it holds a model session open and keeps costing money,
 and nothing will ever tell it to stop.
 
-Three defects, found by testing rather than by reasoning:
+Four defects, found by testing rather than by reasoning:
 
 **There were no signal handlers at all.** `stop_jobs` ran only at the end of a
 clean `run_server`, so a plain `SIGTERM` — closing the terminal, a service
@@ -3266,45 +3266,79 @@ through `job-kill`, which looked like it worked. Each child now leads its own
 **process group** and every kill targets the group, which is what `core-capture`
 had been doing all along for its timeouts.
 
-**A SIGKILLed editor can run nothing**, so the kernel has to do it:
-`PR_SET_PDEATHSIG` (Linux) makes the child receive `SIGTERM` when we die. There
-is a race — if the editor dies between the fork and the prctl the signal is
-never armed — closed by re-checking `getppid` and exiting if it already moved.
+**A SIGKILLed editor can run nothing**, and the mechanism that used to cover
+that only half worked. `PR_SET_PDEATHSIG` asks the kernel to signal a child
+when its parent dies — but it is **not inherited across `fork`**, so it reached
+the `/bin/sh` we forked and nothing that shell went on to fork. Six jobs left
+twelve orphans.
 
-What that leaves is exact, and `lifecycle-test.sh` asserts it rather than
-hoping:
+Each job now runs under a **supervisor**: a forked copy of the editor that
+leads the job's process group, forks the shell into it, and waits on two things
+at once — the shell exiting, and a **lifeline**.
 
-| editor ends by | the shell we forked | what it forked |
+The lifeline is a pipe whose write end nothing but the editor ever holds. It is
+created `O_CLOEXEC` so no exec'd child inherits it, and the supervisor closes
+its own copy before forking. So the read end reports end-of-file when, and only
+when, the editor's last descriptor is gone — which the kernel guarantees
+*however* the editor died, including `SIGKILL`, a segfault, and the OOM killer.
+On end-of-file the supervisor kills its whole group: the shell **and everything
+the shell started**.
+
+A pipe rather than `PDEATHSIG` for the supervisor itself, for three reasons: it
+needs no signal disposition, it has no fork race to close with a `getppid`
+re-check, and it is ordinary POSIX rather than Linux-only.
+
+| editor ends by | the shell we forked | what *it* forked |
 |---|---|---|
 | clean exit | killed, by group | killed, by group |
 | `SIGTERM` / `INT` / `HUP` | killed, by group | killed, by group |
-| `SIGKILL`, segfault | killed, by `PDEATHSIG` | **survives** |
+| `SIGKILL`, segfault | killed, by the supervisor | **killed, by the supervisor** |
 
-The residue is real: `PDEATHSIG` reaches the process we forked and not what
-that process went on to fork. The obvious patch — wrapping every command in
-`trap "kill 0" TERM` — does not work, because a shell defers a trap until the
-foreground command finishes, and the usual `cmd & wait` workaround redirects a
-background job's stdin from `/dev/null`, which breaks every stdio protocol
-child. Papering over the gap with something that breaks the main case is worse
-than naming it.
+Three details are load-bearing, and each was a bug on the way here.
 
-And the main case is covered anyway, by the protocol rather than by us: **an
-LSP or ACP agent reads stdin**, so when the editor dies its end of the pipe
-closes, the agent reads EOF, and it exits. That is asserted too — a real child
-blocked on `stdin.read()` is reaped after the editor is `SIGKILL`ed. The test
-also fails if the *shell* ever survives, which would mean `PDEATHSIG` had
-silently stopped working, and it fails loudly if grandchildren ever *stop*
-leaking, so an improvement cannot rot into a stale paragraph here.
+**The supervisor ignores `SIGTERM`.** A watchdog that dies from the very signal
+the editor sends at shutdown leaves the shell it was watching with nothing
+watching it. The job still receives that `SIGTERM` — the kill is to the group —
+so nothing is lost by the supervisor sitting it out.
 
-**A line from a connection already replaced.** Detaching and reattaching failed
-about one run in six against a cold tmux server, and the cause is a shape worth
-naming because any long-lived line protocol can have it: `%exit` and
-end-of-file arrive in *different reads*. So `%exit` closed the connection, the
-caller saw `tmux-running?` go false and started a new client, and then the old
-connection's end-of-file landed — on the new client's state, wiping its pane.
-The view then stayed blank forever with nothing to read. The handler is given
-the job id and was ignoring it; it now drops anything that is not the current
-connection. The ACP client, which keys everything on the id, never had this.
+**`stop_jobs` escalates.** Its wait used to be unconditional, so a job ignoring
+`SIGTERM` hung the editor's exit *forever*; the supervisor makes that easier to
+reach on purpose. It now gives a 300 ms grace period and then takes the group
+by force, which is also what makes the supervisor unnecessary on a clean exit.
+
+**The supervisor exits *as* the shell did**, mapping a signal death to
+128 + signal, so the editor's reaping arithmetic is unchanged by there being a
+process in between. A test asserts an exit code and a signal death both arrive
+intact.
+
+It costs one extra fork per job. On `core-capture` — the hot path, used by the
+git gutter and the magit surface — that is 9.1 ms → 10.0 ms for a real `git
+status`, and 1.5 ms → 1.95 ms for a command that does nothing. Capture is
+supervised anyway, and for a reason worth stating: its timeout is enforced by
+the *editor*, so an orphaned captured command has nothing left to bound it and
+runs forever.
+
+The other worry did not materialise. A supervisor is a `fork`, so it holds
+copy-on-write pages, and a connection lasting hours could in principle pin the
+heap as it stood when the job started. Measured over a 20 MB buffer rewritten
+twelve times with three long-lived connections attached: **1.5 MB private
+across nine helper processes**. `ps` shows them much larger, but that is shared
+memory counted once per process.
+
+**And they no longer inherit the session.** A forked child got every descriptor
+the editor held — the listening socket, every attached client's socket, the
+journal, other jobs' pipes — none of it close-on-exec. The shell running `git
+status` was holding the session's listening socket, so a client connecting
+after the editor exited would find something still bound there and hang rather
+than fail fast. That predates the supervisor; making it durable rather than
+momentary is what turned it into something worth closing. A job's shell now
+holds three descriptors: its own stdin, stdout and stderr.
+
+The main case was covered even before all this, by the protocol rather than by
+us: **an LSP or ACP agent reads stdin**, so when the editor dies its end of the
+pipe closes, the agent reads EOF, and it exits. That is still asserted — a real
+child blocked on `stdin.read()` is reaped after the editor is `SIGKILL`ed —
+because it is the path that works when everything else has failed.
 
 **tmux is the opposite case, deliberately.** A `tmux -CC` client is our child
 and dies with us; the tmux *server* is designed to outlive its clients, and

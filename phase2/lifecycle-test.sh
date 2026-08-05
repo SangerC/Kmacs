@@ -12,14 +12,23 @@ set -eu
 #
 #   clean exit        stop_jobs kills each job's PROCESS GROUP
 #   TERM / INT / HUP  a handler drops out of the loop, so stop_jobs runs
-#   KILL / segfault   PR_SET_PDEATHSIG on Linux; the kernel has to do it,
-#                     because nothing of ours can run
+#   KILL / segfault   a SUPERVISOR per job, watching a LIFELINE pipe
 #
-# The residue is exact and is asserted below rather than hoped about:
-# PDEATHSIG reaches the process we forked, which is `/bin/sh`, and NOT what
-# that shell went on to fork. So a SIGKILLed editor leaves a job's grandchildren
-# behind -- unless they exit on stdin EOF, which every stdio protocol child
-# (LSP, ACP) does, and which is the case that actually matters.
+# The last one is the interesting one, and it replaced a mechanism that only
+# half worked. PR_SET_PDEATHSIG is not inherited across fork, so it reached the
+# `/bin/sh` we forked and nothing that shell went on to fork: six jobs left
+# twelve orphans behind a SIGKILLed editor.
+#
+# Now each job runs under a supervisor -- a forked copy of the editor that
+# leads the job's process group and waits on two things: the shell exiting, and
+# the read end of a pipe whose only writer is the editor. That pipe reports
+# end-of-file when and only when the editor's last descriptor is gone, which
+# the kernel guarantees however the editor died. On end-of-file the supervisor
+# kills its whole group -- the shell AND everything the shell started.
+#
+# Both directions are asserted below: nothing may survive, and the supervisor
+# must not cost anything either -- an exit status has to arrive unchanged
+# through the process now standing in between.
 
 cd "$(dirname "$0")"
 export KMACS_INIT=""
@@ -99,23 +108,69 @@ expect_reaped "SIGHUP reaps a job's whole pipeline" HUP "sleep 120 | cat"
 expect_reaped "a stdio protocol child exits on EOF when the editor is killed" \
     KILL "python3 -c 'import sys; sys.stdin.read()'"
 
-# ...and the honest residue, asserted so it cannot rot into a surprise: a child
-# that ignores stdin and was forked BY the shell survives a SIGKILLed editor.
-# The shell itself does not -- PR_SET_PDEATHSIG reaches it.
-leaked=$(probe KILL "sleep 120")
-if [ -z "$leaked" ]; then
-    printf 'NOTE: grandchildren now survive a SIGKILL; the docs say they do not\n'
-    printf '      (this is an improvement -- update lifecycle-test.sh and the README)\n'
+# THE case PDEATHSIG could not reach: a child that ignores stdin, was forked BY
+# the shell, and has no reason of its own to stop. This is where six jobs used
+# to leave twelve orphans.
+expect_reaped "a SIGKILLed editor takes its GRANDCHILDREN with it" \
+    KILL "sleep 120"
+expect_reaped "and a pipeline of them" KILL "sleep 120 | cat"
+expect_reaped "and one the shell backgrounded and stopped waiting for" \
+    KILL "sleep 120 & sleep 120"
+
+# A segfault is the other death nothing of ours can run through, and it is not
+# the same code path as a signal from outside.
+expect_reaped "a segfaulting editor takes them too" SEGV "sleep 120 & sleep 120"
+
+# The supervisor must be invisible in every way except that one. An exit status
+# has to arrive unchanged through the process now standing between the editor
+# and the shell -- both a plain exit code and a death by signal, which the
+# editor reports as 128 plus the signal.
+status_tmp=$(mktemp -d)
+status_socket=$status_tmp/session.sock
+bin/kmacs-core --server kmacs.scm '' "$status_socket" >"$status_tmp/log" 2>&1 &
+status_pid=$!
+attempt=0
+while [ ! -S "$status_socket" ] && [ "$attempt" -lt 300 ]; do
+    sleep 0.01
+    attempt=$((attempt + 1))
+done
+statuses=$(./kmacs-client.py --client runner "$status_socket" \
+    '(list (car (core-capture "exit 7"))
+           (car (core-capture "kill -TERM $$"))
+           (car (core-capture "exit 0")))')
+if [ "$statuses" != "(7 143 0)" ]; then
+    printf 'FAIL: an exit status did not survive the supervisor\n  got: %s\n' \
+        "$statuses" >&2
+    kill -9 "$status_pid" 2>/dev/null || true
     exit 1
 fi
-for process in $leaked; do
-    name=$(ps -o comm= -p "$process" 2>/dev/null || true)
-    case "$name" in
-        sh | dash | bash)
-            printf 'FAIL: the shell we forked survived a SIGKILL; PDEATHSIG is not working\n' >&2
-            exit 1
-            ;;
-    esac
+
+# And a job that ignores SIGTERM must not hang the editor's own exit: the
+# supervisor waits on the shell, so a shell that will not die is a shell the
+# editor would wait on forever if nothing escalated.
+./kmacs-client.py --client runner "$status_socket" \
+    "(spawn-job \"trap '' TERM; sleep 120\")" >/dev/null 2>&1
+sleep 0.4
+stubborn=$(descendants "$status_pid")
+kill -TERM "$status_pid" 2>/dev/null || true
+waited=0
+while alive "$status_pid" && [ "$waited" -lt 100 ]; do
+    sleep 0.05
+    waited=$((waited + 1))
 done
+if alive "$status_pid"; then
+    printf 'FAIL: a job that ignores SIGTERM hung the editor on the way out\n' >&2
+    kill -9 "$status_pid" 2>/dev/null || true
+    for process in $stubborn; do kill -9 "$process" 2>/dev/null || true; done
+    exit 1
+fi
+left=$(survivors "$stubborn")
+for process in $stubborn; do kill -9 "$process" 2>/dev/null || true; done
+rm -rf "$status_tmp"
+if [ -n "$left" ]; then
+    printf 'FAIL: a job that ignores SIGTERM survived the editor\n  leaked:%s\n' \
+        "$left" >&2
+    exit 1
+fi
 
 printf 'phase2 subprocess lifecycle: ok\n'

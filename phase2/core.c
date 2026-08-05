@@ -14,9 +14,6 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
-#ifdef __linux__
-#include <sys/prctl.h>
-#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -3010,30 +3007,213 @@ static void notify_job(s7_scheme *sc, s7_int id, const char *bytes, size_t lengt
                         done ? s7_make_integer(sc, status) : s7_f(sc)));
 }
 
-/* What a spawned child does before exec, and the reason it is worth doing.
+/* --- outliving the editor ----------------------------------------------------
 
-   A job is `sh -c <command>`, so a pipeline or a command the shell does not
-   exec into is TWO processes or more. Signalling only the pid we forked kills
-   the shell and orphans everything it started -- which is why the child leads
-   its own PROCESS GROUP here and every kill below targets the group.
+   A job is `sh -c <command>`, so a pipeline, or a command the shell does not
+   exec into, is TWO processes or more. Signalling only the pid we forked kills
+   the shell and orphans everything it started, which is why every job leads
+   its own PROCESS GROUP and every kill targets the group.
 
-   PR_SET_PDEATHSIG is the only mechanism that survives the editor being
-   SIGKILLed or segfaulting: no handler of ours can run then, so the kernel has
-   to do it. It is Linux-only and it applies to this child alone, not to a
-   pipeline it may go on to build, so it is a floor and not a guarantee -- see
-   stop_jobs for the part that covers the rest. The getppid check closes the
-   race where the parent dies between the fork and the prctl, in which case the
-   signal would never be armed and this child would already be an orphan. */
-static void prepare_child(pid_t parent)
+   That covers the deaths we can run code for. It does not cover being
+   SIGKILLed or segfaulting, and PR_SET_PDEATHSIG -- which used to be the
+   answer -- only half covers it: it is not inherited across fork, so it
+   reaches the shell we forked and nothing that shell went on to fork. Six jobs
+   left twelve orphans. For an agent that is not a stray process, it is a model
+   session nobody will ever close.
+
+   So each job is now run under a SUPERVISOR: a forked copy of us that leads
+   the job's process group, forks the shell into it, and waits. It watches two
+   things at once -- the shell exiting, and a LIFELINE.
+
+   The lifeline is a pipe the editor holds the write end of and nothing else
+   ever does: it is created O_CLOEXEC so no exec'd child inherits it, and the
+   supervisor closes its own copy of the write end before forking. So the read
+   end reports end-of-file when, and only when, the editor's last file
+   descriptor is gone -- which the kernel guarantees however the editor died,
+   including SIGKILL, a segfault, or the OOM killer. On end-of-file the
+   supervisor kills its whole group, which is the shell AND everything the
+   shell started.
+
+   A pipe rather than PR_SET_PDEATHSIG for the supervisor itself, for three
+   reasons: it needs no signal disposition, it has no fork race to close with a
+   getppid re-check, and it is ordinary POSIX rather than Linux-only. */
+
+static int lifeline_read = -1;
+static int lifeline_write = -1;
+
+static void install_lifeline(void)
 {
-    setpgid(0, 0);
-#ifdef __linux__
-    prctl(PR_SET_PDEATHSIG, SIGTERM);
-    if (getppid() != parent)
-        _exit(0);
+    int fds[2];
+#if defined(__linux__)
+    if (pipe2(fds, O_CLOEXEC) < 0)
+        return;
 #else
-    (void)parent;
+    if (pipe(fds) < 0)
+        return;
+    (void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(fds[1], F_SETFD, FD_CLOEXEC);
 #endif
+    lifeline_read = fds[0];
+    lifeline_write = fds[1];
+}
+
+/* Deliberately does nothing. Its only job is to EXIST: a handled signal
+   interrupts poll with EINTR, and SIG_IGN would not. */
+static void supervisor_note_child(int signal_number)
+{
+    (void)signal_number;
+}
+
+/* The supervisor's whole life. Never returns. */
+static void supervise(pid_t worker)
+{
+    /* SIGCHLD so that the shell exiting interrupts the poll below rather than
+       leaving it blocked until the editor happens to die. Installing it before
+       the first wait is what makes the loop race free: a child that exits in
+       the gap sets a pending signal, poll returns EINTR, and the next turn of
+       the loop reaps it. No SA_RESTART, for the same reason. */
+    struct sigaction child_action = {0};
+    child_action.sa_handler = supervisor_note_child;
+    sigemptyset(&child_action.sa_mask);
+    sigaction(SIGCHLD, &child_action, NULL);
+    /* IGNORED, not defaulted. A supervisor that dies on the group SIGTERM the
+       editor sends at shutdown is a watchdog decapitated by the very signal it
+       is there to survive: the shell it was watching then has nothing left
+       watching it. The job still receives that SIGTERM directly -- the kill is
+       to the group -- and stop_jobs escalates to SIGKILL if it is ignored. */
+    signal(SIGTERM, SIG_IGN);
+    signal(SIGINT, SIG_IGN);
+    signal(SIGHUP, SIG_IGN);
+
+    struct pollfd probe = {.fd = lifeline_read, .events = 0};
+    for (;;) {
+        int status = 0;
+        pid_t done = waitpid(worker, &status, WNOHANG);
+        if (done == worker) {
+            /* Exit AS the shell did, so the editor's reaping arithmetic is
+               unchanged by there being a process in between. */
+            _exit(WIFEXITED(status) ? WEXITSTATUS(status) :
+                  WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1);
+        }
+        /* POLLHUP arrives whatever `events` asks for: it is the read end
+           learning that every write end is gone. */
+        int ready = poll(&probe, 1, -1);
+        if (ready > 0 && (probe.revents & (POLLHUP | POLLERR | POLLNVAL)))
+            break;
+        if (ready < 0 && errno != EINTR)
+            break;
+    }
+    kill(0, SIGKILL);                   /* our group: the shell and its children */
+    _exit(0);
+}
+
+/* What the shell needs done to its descriptors before exec. Each site fills
+   this in rather than running its own code in the child, because the
+   SUPERVISOR has to drop exactly the same pipe ends -- one of them holding a
+   job's stdout open would mean the editor never saw end-of-file on it, and the
+   job would look like it was still running forever. */
+typedef struct ChildPlan {
+    int stdin_fd;                       /* dup2 onto stdin, or -1 */
+    int stdout_fd;
+    int stderr_fd;
+    bool stdin_null;                    /* /dev/null on stdin instead */
+    int close_fds[8];                   /* every pipe end this site created */
+    int close_count;
+} ChildPlan;
+
+static void plan_close_all(const ChildPlan *plan)
+{
+    for (int index = 0; index < plan->close_count; ++index)
+        if (plan->close_fds[index] >= 0)
+            close(plan->close_fds[index]);
+}
+
+/* Everything a job must not keep, which was everything.
+
+   A forked child inherits every descriptor the editor holds -- the LISTENING
+   SOCKET, every attached client's socket, the journal, and other jobs' pipes
+   -- and none of them is close-on-exec. So the shell running `git status` was
+   holding the session's listening socket open: a client connecting after the
+   editor exited would find something still bound there and hang instead of
+   failing fast, and a job's pipe held by an unrelated job never reported
+   end-of-file. The supervisor makes it durable rather than momentary, which is
+   what turned a latent leak into one worth closing.
+
+   The directory is read to the end BEFORE anything is closed, because closing
+   descriptors while its own stream is open invalidates the walk. */
+static void close_inherited_fds(int keep)
+{
+    int doomed[256];
+    int count = 0;
+    DIR *directory = opendir("/proc/self/fd");
+    if (directory) {
+        struct dirent *entry;
+        bool overflowed = false;
+        while ((entry = readdir(directory)) != NULL) {
+            int fd = atoi(entry->d_name);
+            if (fd <= 2 || fd == keep || fd == dirfd(directory))
+                continue;
+            if (count == (int)(sizeof doomed / sizeof *doomed)) {
+                overflowed = true;
+                break;
+            }
+            doomed[count++] = fd;
+        }
+        closedir(directory);
+        if (!overflowed) {
+            for (int index = 0; index < count; ++index)
+                close(doomed[index]);
+            return;
+        }
+    }
+    long limit = sysconf(_SC_OPEN_MAX);
+    if (limit < 3 || limit > 4096)
+        limit = 4096;
+    for (int fd = 3; fd < (int)limit; ++fd)
+        if (fd != keep)
+            close(fd);
+}
+
+/* Fork a supervised job. Returns the SUPERVISOR's pid -- which is what the
+   editor waits on, kills by group, and stores as the job's pid. */
+static pid_t fork_supervised(const ChildPlan *plan, const char *command)
+{
+    pid_t pid = fork();
+    if (pid != 0)
+        return pid;                     /* the editor, or -1 */
+
+    /* --- supervisor --- */
+    setpgid(0, 0);
+    if (lifeline_write >= 0)
+        close(lifeline_write);          /* or end-of-file would never come */
+    pid_t worker = fork();
+    if (worker < 0)
+        _exit(127);
+    if (worker == 0) {
+        if (lifeline_read >= 0)
+            close(lifeline_read);
+        if (plan->stdin_null) {
+            int null_fd = open("/dev/null", O_RDONLY);
+            if (null_fd >= 0) {
+                dup2(null_fd, STDIN_FILENO);
+                close(null_fd);
+            }
+        } else if (plan->stdin_fd >= 0) {
+            dup2(plan->stdin_fd, STDIN_FILENO);
+        }
+        if (plan->stdout_fd >= 0)
+            dup2(plan->stdout_fd, STDOUT_FILENO);
+        if (plan->stderr_fd >= 0)
+            dup2(plan->stderr_fd, STDERR_FILENO);
+        plan_close_all(plan);
+        close_inherited_fds(-1);
+        execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+        _exit(127);
+    }
+    plan_close_all(plan);
+    close_inherited_fds(lifeline_read);
+    supervise(worker);
+    _exit(0);                           /* not reached */
 }
 
 static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
@@ -3049,22 +3229,17 @@ static s7_pointer core_spawn_job(s7_scheme *sc, s7_pointer args)
     int descriptors[2];
     if (pipe(descriptors) < 0)
         return core_error(sc, "process-error", strerror(errno));
-    pid_t parent = getpid();
-    pid_t pid = fork();
+    ChildPlan plan = {.stdin_fd = -1,
+                      .stdout_fd = descriptors[1],
+                      .stderr_fd = descriptors[1],
+                      .close_fds = {descriptors[0], descriptors[1]},
+                      .close_count = 2};
+    pid_t pid = fork_supervised(&plan, s7_string(command));
     if (pid < 0) {
         int saved = errno;
         close(descriptors[0]);
         close(descriptors[1]);
         return core_error(sc, "process-error", strerror(saved));
-    }
-    if (pid == 0) {
-        prepare_child(parent);
-        close(descriptors[0]);
-        dup2(descriptors[1], STDOUT_FILENO);
-        dup2(descriptors[1], STDERR_FILENO);
-        close(descriptors[1]);
-        execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
-        _exit(127);
     }
     setpgid(pid, pid);                  /* also here; the child races us */
     close(descriptors[1]);
@@ -3103,8 +3278,13 @@ static s7_pointer core_spawn_process(s7_scheme *sc, s7_pointer args)
         close(out_pipe[1]);
         return core_error(sc, "process-error", strerror(saved));
     }
-    pid_t parent = getpid();
-    pid_t pid = fork();
+    ChildPlan plan = {.stdin_fd = in_pipe[0],
+                      .stdout_fd = out_pipe[1],
+                      .stderr_fd = -1,
+                      .close_fds = {in_pipe[0], in_pipe[1],
+                                    out_pipe[0], out_pipe[1]},
+                      .close_count = 4};
+    pid_t pid = fork_supervised(&plan, s7_string(command));
     if (pid < 0) {
         int saved = errno;
         close(out_pipe[0]);
@@ -3112,17 +3292,6 @@ static s7_pointer core_spawn_process(s7_scheme *sc, s7_pointer args)
         close(in_pipe[0]);
         close(in_pipe[1]);
         return core_error(sc, "process-error", strerror(saved));
-    }
-    if (pid == 0) {
-        prepare_child(parent);
-        dup2(in_pipe[0], STDIN_FILENO);
-        dup2(out_pipe[1], STDOUT_FILENO);
-        close(in_pipe[0]);
-        close(in_pipe[1]);
-        close(out_pipe[0]);
-        close(out_pipe[1]);
-        execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
-        _exit(127);
     }
     setpgid(pid, pid);                  /* also here; the child races us */
     close(out_pipe[1]);
@@ -3247,35 +3416,28 @@ static s7_pointer core_capture(s7_scheme *sc, s7_pointer args)
     int descriptors[2];
     if (pipe(descriptors) < 0)
         return core_error(sc, "process-error", strerror(errno));
-    pid_t pid = fork();
+    /* Supervised like an asynchronous job, and for the same reason even though
+       this one is short and the editor waits for it: "the editor was killed
+       during a two-second `git status`" is a narrow window, but it is the same
+       window that used to be argued away for everything else.
+
+       stdin is /dev/null because a captured command is non-interactive by
+       definition and this call blocks the event loop until it exits.
+       Inheriting stdin lets a tool that reads it when not on a terminal --
+       ripgrep searches stdin rather than the tree -- block the whole session
+       forever. A pipeline inside the command still supplies its own stdin. */
+    ChildPlan plan = {.stdin_fd = -1,
+                      .stdout_fd = descriptors[1],
+                      .stderr_fd = descriptors[1],
+                      .stdin_null = true,
+                      .close_fds = {descriptors[0], descriptors[1]},
+                      .close_count = 2};
+    pid_t pid = fork_supervised(&plan, s7_string(command));
     if (pid < 0) {
         int saved = errno;
         close(descriptors[0]);
         close(descriptors[1]);
         return core_error(sc, "process-error", strerror(saved));
-    }
-    if (pid == 0) {
-        close(descriptors[0]);
-        dup2(descriptors[1], STDOUT_FILENO);
-        dup2(descriptors[1], STDERR_FILENO);
-        close(descriptors[1]);
-        /* A captured command is non-interactive by definition, and this
-           call blocks the event loop until it exits. Inheriting stdin lets
-           a tool that reads it when not on a terminal — ripgrep searches
-           stdin rather than the tree — block the whole session forever, so
-           give the child an immediately-empty stdin. A pipeline inside the
-           command still supplies its own stdin. */
-        int null_fd = open("/dev/null", O_RDONLY);
-        if (null_fd >= 0) {
-            dup2(null_fd, STDIN_FILENO);
-            close(null_fd);
-        }
-        /* Lead a new process group. The shell may fork its own children, and
-           killing only the shell would orphan them, leaving the work we timed
-           out on still running. */
-        setpgid(0, 0);
-        execl("/bin/sh", "sh", "-c", s7_string(command), (char *)NULL);
-        _exit(127);
     }
     close(descriptors[1]);
     setpgid(pid, pid);                  /* also set here; the child races us */
@@ -3979,25 +4141,57 @@ static void reap_jobs(s7_scheme *sc)
     }
 }
 
-/* Every child, by process group, on the way out. PR_SET_PDEATHSIG covers the
-   direct child when the editor is killed outright; this covers everything that
-   child started, which nothing in the kernel will do for us. */
+/* How long a job may take to honour SIGTERM before it is taken by force. Long
+   enough for a language server to finish the shutdown it was already asked for
+   through its own protocol, short enough that quitting the editor never feels
+   like it hung. */
+#define STOP_GRACE_MS 300
+
+/* Every child, by process group, on the way out.
+
+   Politely first, then not. The blocking wait used to be unconditional, so a
+   job that ignored SIGTERM hung the editor's exit FOREVER -- and the
+   supervisor makes that easier to reach on purpose, since it ignores SIGTERM
+   rather than letting a stray one decapitate the watchdog. Escalating is also
+   what makes the supervisor unnecessary here: on a clean exit this reaps
+   everything before the lifeline is ever closed. */
 static void stop_jobs(void)
 {
+    bool finished[MAX_JOBS] = {false};
     for (size_t i = 0; i < MAX_JOBS; ++i)
         if (jobs[i].pid > 0) {
             kill(-jobs[i].pid, SIGTERM);
             kill(jobs[i].pid, SIGTERM);
         }
+    long deadline = monotonic_millis() + STOP_GRACE_MS;
+    for (;;) {
+        bool waiting = false;
+        for (size_t i = 0; i < MAX_JOBS; ++i) {
+            if (jobs[i].pid <= 0 || finished[i])
+                continue;
+            if (waitpid(jobs[i].pid, NULL, WNOHANG) > 0)
+                finished[i] = true;
+            else
+                waiting = true;
+        }
+        if (!waiting || monotonic_millis() >= deadline)
+            break;
+        poll(NULL, 0, 10);
+    }
     for (size_t i = 0; i < MAX_JOBS; ++i) {
         if (jobs[i].pid <= 0)
             continue;
+        if (!finished[i]) {
+            kill(-jobs[i].pid, SIGKILL);
+            kill(jobs[i].pid, SIGKILL);
+        }
         if (jobs[i].fd >= 0)
             close(jobs[i].fd);
         if (jobs[i].in_fd >= 0)
             close(jobs[i].in_fd);
         free(jobs[i].input);
-        (void)waitpid(jobs[i].pid, NULL, 0);
+        if (!finished[i])
+            (void)waitpid(jobs[i].pid, NULL, 0);
         jobs[i] = (AsyncJob){.fd = -1, .in_fd = -1};
     }
 }
@@ -4246,6 +4440,7 @@ int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN);
     install_shutdown_handlers();
+    install_lifeline();
     if (argc == 4)
         return run_batch(argv[1], argv[2], argv[3]);
     if (argc == 5 && strcmp(argv[1], "--server") == 0)
