@@ -676,6 +676,50 @@ replace already supported by accepting one string per selection. So
 `(\w+)@(\w+)` with `\2:\1` rewrites `bob@host` to `host:bob` across a whole
 buffer in one transaction.
 
+### Selections that survived the text moving under them
+
+The whole image is byte-indexed, which is the right call: one coordinate system
+for selections, folds, highlights, the journal and the wire. The price is that
+an offset is *just a number*, so an offset that has stopped making sense looks
+exactly like one that still does.
+
+Nothing recomputed a selection when the buffer changed without going through
+the selection operators — and three ordinary paths do exactly that: **undo,
+redo and reload**. The offsets simply stayed where they were.
+
+```scheme
+(set-selections '((0 2))) (replace-selections "a")   ; "éb" -> "ab", cursor at 1
+(undo)                                               ; back to "éb", cursor STILL 1
+(insert-text "X")                                    ; and 1 is inside the é
+```
+
+That last line wrote a stray UTF-8 continuation byte into the buffer: mojibake,
+saved to disk on the next write, with nothing said. The other half of the same
+defect is kinder and more confusing — an offset left past the end of a shorter
+buffer, where the transaction is refused and the refusal lands on whatever the
+user pressed *next*, several keys away from the thing that invalidated it.
+
+Validated on **read** rather than at each of those three sites, because a fourth
+one is only a matter of time, and read time is where the funnels are: every
+selection-driven edit is built from `selection-ranges`, and everything else asks
+`selections`. An offset is clamped into the buffer and snapped back to the start
+of the character containing it — a continuation byte is `10xxxxxx` and can never
+begin one, so landing on it *is* the test.
+
+The affordability comes from a **stamp**. Checking a boundary costs a one-byte
+read, which at ten thousand multicursors is milliseconds, so it happens once per
+`(buffer, version)` rather than once per call; the steady state, where nothing
+has changed, costs a comparison. Measured on the paths that matter: single
+cursor edits and a five-thousand-cursor replace are unchanged, and the render
+loop is 0.36 ms → 0.38 ms a frame.
+
+Found by driving random key sequences over deliberately multibyte text —
+two-, three- and four-byte characters, plus a combining mark — and asserting
+after **every** step that each endpoint is still a character boundary, still in
+range, and that the buffer's length and its own codepoint table agree. It took
+about fifty sessions to surface, and all three failures were the key after an
+undo.
+
 ### What a differential test finds that a written one does not
 
 Three of the hardest things here were checked against a second implementation

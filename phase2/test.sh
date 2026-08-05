@@ -4773,6 +4773,42 @@ two
                              (if (string-position \"kmacs-save\" listing) (quote STRAY-TEMPFILE) (list)))))")"
 rm -rf "$symlink_tmp"
 
+# --- selections that survived the text moving under them ------------------------
+# Nothing recomputed a selection when the buffer changed WITHOUT going through
+# the selection operators, and three ordinary paths do exactly that: undo, redo
+# and reload. An offset is just a number, so nothing noticed it now pointed at
+# the middle of a character -- and the next edit wrote a stray continuation
+# byte into the file. Mojibake, saved to disk, with nothing said.
+#
+# Found by driving random key sequences over deliberately multibyte text and
+# asserting after every step that each offset is still a character boundary.
+
+assert_eq "undo does not leave the cursor inside a character" \
+    '("éb" ((0 0)) "Xéb")' \
+    "$(run "éb" '(begin (set-selections (list (list 0 2)))
+                       (replace-selections "a")
+                       (undo)
+                       (list (core-buffer-text) (selections)
+                             (begin (insert-text "X") (core-buffer-text))))')"
+
+# ...and the same offset asked for directly is snapped on the way to an edit,
+# so no route reaches a transaction with a half-character in it
+assert_eq "an offset inside a character snaps back to its start" \
+    '(((0 0) (2 2) (4 4)) "XéXéXé")' \
+    "$(run "ééé" '(begin
+        (set-raw-selections (list (list 1 1) (list 3 3) (list 5 5)))
+        (list (selections) (begin (replace-selections "X") (core-buffer-text))))')"
+
+# An offset past the end is the kinder half of the same defect: the
+# transaction is refused, but the refusal lands on whatever the user pressed
+# next rather than on the thing that invalidated it.
+assert_eq "a selection past the end is brought back in" '(2 ((2 2)) "abX")' \
+    "$(run "abc" '(begin (set-raw-selections (list (list 3 3)))
+                     (core-apply-transaction "x" (core-buffer-version)
+                                             (list (list 2 3 "")))
+                     (list (core-buffer-length) (selections)
+                           (begin (insert-text "X") (core-buffer-text))))')"
+
 # --- quoting for the shell ------------------------------------------------------
 # One rule -- single-quote it, and every apostrophe inside becomes close-escape-
 # reopen -- and three modules had independently written it as a fold that

@@ -13,6 +13,8 @@
 (define (restore-selection-context)
   (set! *selections*
         (or (get-entry (selection-context-key) *selection-states*) '((0 0))))
+  ;; These were saved against a buffer another client may have edited since.
+  (set! *selection-stamp* #f)
   *selections*)
 
 ;; Seed another client's selection for a named buffer, so a subsequent native
@@ -117,13 +119,60 @@
       (error 'invalid-selection "selection is outside the buffer")))
   (if (<= (car range) (cadr range)) range (list (cadr range) (car range))))
 
+;; --- selections that survived the text moving under them --------------------
+;; Nothing recomputed a selection when the BUFFER changed without going through
+;; the selection operators, and three ordinary paths do exactly that: undo,
+;; redo, and reload. The offsets simply stayed where they were, and an offset
+;; is just a number -- nothing notices it now points at the middle of a
+;; character, or past the end.
+;;
+;; Both outcomes are real. `(0 1)` in a buffer that undo restored to "éb" is
+;; mid-`é`, so the next edit writes a stray continuation byte into the file:
+;; mojibake, saved to disk, with nothing said. An offset past the end is
+;; kinder, because the transaction is refused -- but the refusal lands on
+;; whatever the user pressed next.
+;;
+;; Validated on READ rather than at each of those three sites, because a fourth
+;; one is only a matter of time -- and read time is where the two funnels are:
+;; every selection-driven edit is built from `selection-ranges`, and everything
+;; else asks `selections`.
+;;
+;; The stamp is what makes that affordable. Checking a boundary costs a
+;; one-byte read, which at ten thousand multicursors is milliseconds, so it is
+;; done once per (buffer, version) rather than once per call -- and the steady
+;; state, where nothing has changed, costs a comparison.
+
+(define *selection-stamp* #f)
+
+(define (selection--boundary offset limit)
+  (let ((at (clamp offset 0 limit)))
+    (if (or (<= at 0) (>= at limit))
+        at
+        ;; a continuation byte is 10xxxxxx and never starts a character, so
+        ;; landing on one means the offset is inside one
+        (if (continuation-byte? (byte-value (core-buffer-slice at (+ at 1)) 0))
+            (backward-character at)
+            at))))
+
+(define (selection--checked)
+  (let ((stamp (cons (core-buffer-name) (core-buffer-version))))
+    (unless (equal? stamp *selection-stamp*)
+      (let ((limit (core-buffer-length)))
+        (set! *selections*
+              (map (lambda (range)
+                     (list (selection--boundary (car range) limit)
+                           (selection--boundary (cadr range) limit)))
+                   *selections*)))
+      (set! *selection-stamp* stamp))
+    *selections*))
+
 (define (selection-range selection)
   (if (<= (car selection) (cadr selection))
       selection
       (list (cadr selection) (car selection))))
 
 (define (selection-ranges)
-  (map selection-range *selections*))
+  (map selection-range (selection--checked)))
 
 (define (insert-range range ranges)
   (cond ((null? ranges) (list range))
@@ -147,15 +196,19 @@
   (unless (and (list? ranges) (not (null? ranges)))
     (error 'invalid-selection "the selection list must not be empty"))
   (set! *selections* (merge-ranges (sort-ranges ranges)))
+  ;; A caller may name any byte it likes; the next read is what decides whether
+  ;; that byte is somewhere an edit can happen.
+  (set! *selection-stamp* #f)
   *selections*)
 
-(define (selections) *selections*)
+(define (selections) (selection--checked))
 
 (define (set-raw-selections selections)
   (unless (and (list? selections) (not (null? selections)))
     (error 'invalid-selection "the selection list must not be empty"))
   (for-each normalize-range selections)
   (set! *selections* selections)
+  (set! *selection-stamp* #f)
   *selections*)
 
 (define (replacement-list replacements)
