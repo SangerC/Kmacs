@@ -46,6 +46,7 @@ test: $(BIN)
 	./lifecycle-test.sh
 	./tmux-test.sh
 	./property-test.sh
+	./surface-test.sh
 
 clean:
 	rm -rf bin

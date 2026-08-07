@@ -890,6 +890,47 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### Every signed procedure, called with nonsense
+
+The signature registry is the editor's entire public surface — 267 entries
+across every module — and it is also a machine-readable description of *how to
+call each one*. That makes a breadth sweep possible that no hand-written suite
+would reach: walk the registry, build arguments satisfying each declared type,
+and call.
+
+The bar is deliberately low and deliberately absolute. A procedure handed an
+offset past the end of the buffer, an empty string where a name was wanted, a
+negative count, 200 bytes of padding or `../../etc/passwd` may do anything it
+likes **except** take the process down or fail to come back. Agents reach this
+surface through `invoke-tool`, so "raises cleanly" is a fine answer and a
+segfault is the session's other clients losing their unsaved work.
+
+1,567 calls across 231 procedures. Nothing crashed, nothing hung.
+
+Two things had to be got right for that number to mean anything:
+
+**The sweep was running shell commands.** Four signed procedures take a shell
+command as a string — `pipe-selections`, `pipe-to-selections`, `spawn-job`,
+`spawn-process` — and the sweep was cheerfully feeding them its garbage. They
+are skipped now, and their *confinement* is asserted directly instead, which is
+the question that actually matters: `readonly` reaches none of the four, and
+`spawn-job`, `spawn-process` and `core-capture` are not in `editor` either.
+Only the two pipes are, which is the point of a pipe. That check is the same
+shape as the `unlet`-to-`system` escape that was once open here.
+
+**A sweep can pass by doing nothing.** A call that empties the buffer would
+make every later call a trivial no-op, so the buffer and selection are restored
+between procedures.
+
+Both failure modes are verified by injection: granting `pipe-selections` to
+`readonly` is reported by name, and a procedure rewritten to loop forever hangs
+the sweep — which is why it runs under a `timeout`, so a hang fails the build
+instead of stalling it.
+
+What this cannot check is whether the answers are *right*. That is what the
+property suite and the differentials are for; this one checks that the surface
+is total.
+
 ### A contract with no way to say "optional"
 
 `define-signature` wraps a procedure and **replaces its rootlet binding**, so
