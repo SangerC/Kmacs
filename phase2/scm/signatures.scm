@@ -12,13 +12,37 @@
     ((list-of-string) (and (list? value) (all? string? value)))
     (else #t)))
 
+;; A parameter marked `optional` may be omitted, and only trailing ones may be.
+;;
+;; The concept was missing entirely, which mattered because the wrapper
+;; REPLACES the rootlet binding: every caller goes through it, including the
+;; editor's own Scheme. So four procedures written with `. rest` had their
+;; optional argument silently disabled -- `investigation-export` could not
+;; export anything but the active investigation despite being written to take a
+;; root, and `register-typed-entries` documented an omission that could not
+;; work from anywhere. The signature always won, and never said so.
+(define (signature-optional? parameter)
+  (and (pair? (cdddr parameter)) (eq? (cadddr parameter) 'optional)))
+
+(define (signature-required parameters)
+  (let loop ((rest parameters) (count 0))
+    (cond ((null? rest) count)
+          ((signature-optional? (car rest)) count)
+          (else (loop (cdr rest) (+ count 1))))))
+
 (define (check-signature-arguments name parameters arguments)
-  (unless (= (length parameters) (length arguments))
-    (error 'contract-violation
-           (format #f "~A expected ~D argument(s), got ~D"
-                   name (length parameters) (length arguments))))
+  (let ((given (length arguments))
+        (required (signature-required parameters))
+        (most (length parameters)))
+    (unless (and (>= given required) (<= given most))
+      (error 'contract-violation
+             (format #f "~A expected ~A argument(s), got ~D"
+                     name (if (= required most)
+                              (number->string required)
+                              (format #f "~D to ~D" required most))
+                     given))))
   (let loop ((remaining-parameters parameters) (remaining-arguments arguments))
-    (unless (null? remaining-parameters)
+    (unless (or (null? remaining-parameters) (null? remaining-arguments))
       (let ((parameter (car remaining-parameters))
             (argument (car remaining-arguments)))
         (unless (signature-type-valid? (cadr parameter) argument)
@@ -149,7 +173,11 @@
         ",")
       "},\"required\":["
       (join (map (lambda (parameter) (string-append "\"" (canonical-name (car parameter)) "\""))
-                 parameters) ",")
+                 (let keep ((rest parameters) (out '()))
+                   (cond ((null? rest) (reverse out))
+                         ((signature-optional? (car rest)) (reverse out))
+                         (else (keep (cdr rest) (cons (car rest) out))))))
+           ",")
       "]}}")))
 
 (define (signature-authorized? entry)
@@ -232,7 +260,7 @@
   '(shared-name string "Shared register name.") '(register-name string "Session register name."))
 (define-signature "register-typed-entries"
   "List addressed register lanes as (address type value), optionally filtered by type." 'list #f 'read
-  '(type string "Lane type such as mark or copy; omit only in direct Scheme calls."))
+  '(type string "Lane type such as mark or copy; omit for every lane." optional))
 (define-signature "mark" "Return a named or internal unnamed mark record, or false." 'any #f 'read
   '(address string "Alphabetic address or internal unnamed mark id."))
 (define-signature "mark-entries" "Return all global marks as typed register entries." 'list #f 'read)
@@ -243,7 +271,7 @@
   '(address string "Named address or internal unnamed mark id."))
 (define-signature "open-mark-picker" "Open the current client's buffer-grouped global mark picker." 'integer #f 'edit)
 (define-signature "open-register-picker" "Open typed register entries filtered by all, mark, or copy." 'integer #f 'edit
-  '(type string "all, mark, or copy."))
+  '(type string "all, mark, or copy; omit for all." optional))
 (define-signature "sidecar-note-configure"
   "Configure the owner-only atomic store used for durable sidecar notes." 'string #t 'trusted
   '(directory string "Owner-only durable note directory."))
@@ -260,7 +288,8 @@
 (define-signature "sidecar-note-save-current"
   "Persist the current sidecar note when one is active." 'any #f 'edit)
 (define-signature "investigation-export"
-  "Export the active investigation as versioned portable JSON." 'string #f 'read)
+  "Export an investigation as versioned portable JSON." 'string #f 'read
+  '(root string "Root node id; omit for the active investigation." optional))
 (define-signature "investigation-import"
   "Import versioned investigation JSON with fresh graph identities." 'string #f 'edit
   '(payload string "Portable investigation JSON."))
@@ -496,7 +525,8 @@
   '(session string "Session name to activate.")
   '(buffer string "Buffer name resolved from the session's fresh advertisement."))
 (define-signature "workspace-context"
-  "Return the requesting identity's saved local workspace context." 'object #f 'read)
+  "Return an identity's saved local workspace context." 'object #f 'read
+  '(identity string "Identity to read; omit for the requesting one." optional))
 (define-signature "workspace-switcher"
   "Present discovered workspace sessions in the requesting client's picker." 'integer #f 'edit)
 (define-signature "set-tmux-command-provider"

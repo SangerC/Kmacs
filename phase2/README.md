@@ -890,6 +890,41 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### A contract with no way to say "optional"
+
+`define-signature` wraps a procedure and **replaces its rootlet binding**, so
+every caller goes through the arity check — including the editor's own Scheme,
+not just agents coming in over the wire. And the parameter vocabulary had no
+way to mark one optional.
+
+Four procedures were written with `. rest` anyway. The signature won, silently,
+every time:
+
+```scheme
+(investigation-export root)   ; contract-violation: expected 0 argument(s), got 1
+(register-typed-entries)      ; contract-violation: expected 1 argument(s), got 0
+```
+
+So an investigation could only ever be exported if it was the *active* one,
+though the code was written to take a root — and `register-typed-entries`
+carried the doc string "omit only in direct Scheme calls", describing something
+that could not work from anywhere, because there are no callers that bypass the
+wrapper.
+
+Nothing was broken at runtime, since every live call site happened to pass the
+arity the signature demanded. That is what made it worth fixing rather than
+shrugging at: the disagreement was silent, and the next person to add an
+optional parameter would have got the same treatment.
+
+A trailing parameter may now be marked `optional`; the check accepts a range,
+still refuses extra and wrong-typed arguments, and the agent-facing tool schema
+stops advertising an optional parameter as required.
+
+With that, `investigation-export` on a named root is reachable, and the graph
+round trip it enables is now checked: every node, every relation, every label
+and kind survives export → import → export. Losing that is losing the user's
+notes.
+
 ### Staging a file whose name is not English
 
 `git status --porcelain` runs paths through git's own C quoting whenever

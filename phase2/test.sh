@@ -3296,6 +3296,54 @@ assert_eq "readonly may read git but neither open its buffer nor run shell" \
                      (lambda error "denied")))')"
 rm -rf "$git_repo" "$git_reset_repo"
 
+# The signature layer REPLACES the rootlet binding, so every caller goes
+# through its arity check -- including the editor's own Scheme. There was no
+# way to declare an optional parameter, so four procedures written with `. rest`
+# had their optional argument silently disabled: `investigation-export` could
+# not export anything but the ACTIVE investigation despite being written to
+# take a root, and `register-typed-entries` documented an omission that could
+# not work from anywhere. The signature always won and never said so.
+assert_eq "an optional parameter may be omitted or supplied" '(() () 0 #f)' \
+    "$(run x '(list (register-typed-entries) (register-typed-entries "mark")
+                    (open-register-picker) (workspace-context))')"
+assert_eq "an optional parameter still refuses extra and wrong-typed arguments" \
+    '("register-typed-entries expected 0 to 1 argument(s), got 2" "register-typed-entries expected string for type, got 42")' \
+    "$(run x '(let ((why (lambda (thunk) (catch #t thunk (lambda e (car (cadr e)))))))
+                (list (why (lambda () (register-typed-entries "mark" "extra")))
+                      (why (lambda () (register-typed-entries 42)))))')"
+# ...and an omitted parameter is not advertised as required to an agent
+assert_eq "an optional parameter is not required in the tool schema" '(#t #f)' \
+    "$(run x '(let* ((all (tool-schemas))
+                     (at (string-position "\"register_typed_entries\"" all 0))
+                     (chunk (substring all at (min (string-length all) (+ at 400)))))
+                (list (if (string-position "\"type\":{" chunk 0) #t #f)
+                      (if (string-position "\"required\":[\"type\"]" chunk 0) #t #f)))')"
+
+# Exporting a NAMED investigation, which the arity check had made unreachable:
+# the graph must survive the JSON round trip whole -- every node, every
+# relation, every label -- because losing it is losing the user's notes.
+assert_eq "an investigation survives export and import intact" '(4 4 #t #t #t)' \
+    "$(run x '(begin
+       (core-buffer-create "inv" "hello\nworld\n") (core-buffer-switch "inv")
+       (set-selections (list (list 0 5)))
+       (let* ((root (investigation-add-current "root note"))
+              (a (investigation-add-child root "finding" "child A" (list (cons "note" "aaa"))))
+              (b (investigation-add-child root "question" "child B" (list)))
+              (c (investigation-add-child a "finding" "grandchild" (list))))
+         (investigation-relate b "supports" c)
+         (let* ((exported (investigation-export root))
+                (new-root (investigation-import exported))
+                (one (json-parse exported))
+                (two (json-parse (investigation-export new-root)))
+                (field (lambda (doc key which)
+                         (sort! (map (lambda (n) (jget n key))
+                                     (vector->list (jget doc which))) string<?))))
+           (list (length (jget two "nodes")) (length (jget two "relations"))
+                 (equal? (field one "label" "nodes") (field two "label" "nodes"))
+                 (equal? (field one "kind" "nodes") (field two "kind" "nodes"))
+                 (equal? (field one "type" "relations")
+                         (field two "type" "relations"))))))')"
+
 # JSON reader/writer (scm/json.scm): object=alist, array=vector, null='null.
 # These name the awkward cases a real LSP byte stream hits.
 assert_eq "json parses nested objects and arrays" '2' \
