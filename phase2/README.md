@@ -890,6 +890,51 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### What is checked, and how
+
+The subsections that follow are individual findings. This is the map, because
+"it has tests" is not a useful claim on its own — what matters is which
+question each kind of test can answer.
+
+**Differential, against a second implementation.** The strongest kind, and the
+only one that finds a *different* answer rather than a wrong one. The buffer
+against a Python string model; `core-rebase-transaction` against a sentinel;
+the regex engine against Python's `re`; three-way merge against GNU `diff3`,
+but only where diff3 is a sound oracle; LSP position conversion against
+`.encode("utf-16-le")`; JSON against Python's `json`, once it was clear which
+of the two was the lenient one; incremental repaint against a full repaint
+through a modelled terminal; the ghost of a proposal against where accepting it
+actually lands.
+
+**Property, checked after every step.** For the things with no second
+implementation. Selection endpoints stay on character boundaries through random
+key sequences; `replace-all` leaves the buffer well-formed UTF-8 whatever the
+pattern; fold lists stay sorted, disjoint and merged; a macro replay does what
+pressing the keys does; window layout stays a tree; operators are inverse or
+idempotent but never confused for each other. 46,152 cases in a quarter of a
+second, in one image.
+
+**Breadth, over the whole signed surface.** All 231 callable signed procedures
+handed type-correct nonsense, to establish only that the surface is *total* —
+raising is fine, crashing or hanging is not.
+
+**Concurrency and durability, with real processes.** Journal truncation and
+corruption; the supervisor against SIGKILL; eight sessions writing one shared
+register while four read it.
+
+Two disciplines make the numbers mean anything, and both were learned the hard
+way here. **Every suite has a fault injected into it** to prove it can fail —
+several were worth nothing until that was done, most memorably a proposal test
+that an off-by-one sailed straight through because it was exercising the C path
+while the bug was in the Scheme one. And **blocks that drive state count their
+own effects**, failing if a counter is zero, because a property that passes
+because nothing happened is worth exactly as much as no property.
+
+Not covered to this depth, and honest about it: tree-sitter's own parsing (the
+spans it produces are checked, its correctness is upstream's), the ACP and tmux
+integrations beyond their own suites, and the multi-session workspace switcher
+beyond its written tests.
+
 ### Two sessions writing the same register
 
 A shared register is how separate Kmacs sessions hand each other state, so two
