@@ -4773,6 +4773,52 @@ two
                              (if (string-position \"kmacs-save\" listing) (quote STRAY-TEMPFILE) (list)))))")"
 rm -rf "$symlink_tmp"
 
+# --- three-way merge ------------------------------------------------------------
+# A conflict used to take exactly ONE hunk from each side and then jump the
+# cursor to the far end of the pair. Anything else starting inside that span
+# stayed in its list: its text was never emitted -- a change silently dropped
+# from the middle of a conflict -- and the next turn of the loop was handed a
+# hunk beginning BEFORE the position it had already reached, which fell through
+# to a branch assuming the other side still had hunks and took `cdr` of the
+# empty list. `merge-disk-buffer` RAISED instead of merging: a feature failing
+# at the one moment it exists for.
+#
+# Here the buffer deletes line2 and rewrites line4; the disk rewrites line3 and
+# line4 and deletes line5. The disk's single hunk spans both of the buffer's,
+# so the conflict has to cover all of them.
+#
+# The blocks are each side's version of the REGION, not just the lines it
+# changed: the buffer kept line3 and line5 inside that span, and leaving them
+# out offers a choice neither side ever wrote. GNU diff3 produces exactly these
+# two blocks, which is what makes this right rather than merely different.
+assert_eq "a conflict spanning two hunks on one side merges rather than raising" \
+    '("line0
+line1
+<<<<<<< buffer
+line3
+LINE4!
+line5
+=======
+LINE3!
+LINE4!
+>>>>>>> disk
+" . 1)' \
+    "$(run x '(merge-diff3 "line0\nline1\nline2\nline3\nline4\nline5\n"
+                           "line0\nline1\nline3\nLINE4!\nline5\n"
+                           "line0\nline1\nLINE3!\nLINE4!\n")')"
+
+# the ordinary single-hunk conflict is unchanged by that
+assert_eq "a plain conflict still reads the same" \
+    '("a
+<<<<<<< buffer
+X
+=======
+Y
+>>>>>>> disk
+c
+" . 1)' \
+    "$(run x '(merge-diff3 "a\nb\nc\n" "a\nX\nc\n" "a\nY\nc\n")')"
+
 # --- selections that survived the text moving under them ------------------------
 # Nothing recomputed a selection when the buffer changed WITHOUT going through
 # the selection operators, and three ordinary paths do exactly that: undo, redo

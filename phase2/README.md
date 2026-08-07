@@ -676,6 +676,46 @@ replace already supported by accepting one string per selection. So
 `(\w+)@(\w+)` with `\2:\1` rewrites `bob@host` to `host:bob` across a whole
 buffer in one transaction.
 
+### A conflict that covered only half of itself
+
+`merge-disk-buffer` runs when a file changed on disk under a buffer with
+unsaved edits — the moment where a wrong answer costs somebody real work and
+does it quietly.
+
+A conflict used to take exactly **one hunk from each side** and then jump the
+cursor to the far end of the pair. Anything else starting inside that span
+stayed in its list. Two things followed, and the loud one was the smaller one:
+
+- its text was **never emitted** — a change silently dropped from the middle of
+  a conflict;
+- the next turn of the loop was handed a hunk beginning *before* the position it
+  had already reached, fell through to a branch that assumed the other side
+  still had hunks, and took `cdr` of the empty list. `merge-disk-buffer` raised
+  instead of merging.
+
+A conflicting region now grows until neither side has another hunk starting
+inside it — draining the two alternately, because taking from one can push the
+edge out far enough to pull in another from the other. And each side's block is
+**that side's version of the region**, reconstructed by applying its hunks to
+the base lines the region covers, rather than a concatenation of its hunks. The
+difference is the lines a side *kept* inside a widened span: leaving them out
+presents its version as something it never was, and offers the user a choice
+neither of them wrote.
+
+GNU `diff3` produces exactly the two blocks this now produces for the case that
+raised, which is what makes the fix right rather than merely different.
+
+**On diff3 as an oracle**, since the temptation is to compare everything against
+it: merge is not a function with one right answer at the boundaries. Two correct
+implementations legitimately differ on where a conflict begins, and `diff3 -m`
+conflicts on adjacent *independent* changes that this one merges cleanly — and
+reports a conflict when both sides made the *same* change. So the differential
+is confined to the case where both call the merge clean; there the answer is not
+a judgement call and the texts must be identical. The rest is checked as
+invariants: only one side changed means the answer is that side exactly,
+swapping the sides preserves the conflict count, a counted conflict is a marked
+one, and no line appears in the output that was not in one of the three inputs.
+
 ### Selections that survived the text moving under them
 
 The whole image is byte-indexed, which is the right call: one coordinate system

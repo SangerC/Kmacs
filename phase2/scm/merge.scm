@@ -65,6 +65,53 @@
           (list merge-conflict-mid) theirs
           (list merge-conflict-end)))
 
+;; Every hunk from either side that falls inside the conflicting region, and
+;; where that region ends.
+;;
+;; A conflict used to take exactly ONE hunk from each side and then jump the
+;; cursor to the far end of the pair. Anything else starting inside that span
+;; stayed in its list: its text was never emitted -- a change silently dropped
+;; from the middle of a conflict -- and the next turn of the loop was handed a
+;; hunk beginning BEFORE the position it had already reached, which fell
+;; through to a branch that assumed the other side still had hunks and took
+;; `cdr` of the empty list. The raise was the visible half of it.
+;;
+;; Taking one side can push the edge out far enough to pull in another hunk
+;; from the other, so the two are drained alternately until neither reaches.
+(define (merge-conflict-span mine theirs)
+  (let loop ((rest-mine (cdr mine)) (rest-theirs (cdr theirs))
+             (mine-taken (list (car mine))) (their-taken (list (car theirs)))
+             (edge (max (cadar mine) (cadar theirs))))
+    (cond ((and (pair? rest-mine) (< (caar rest-mine) edge))
+           (loop (cdr rest-mine) rest-theirs
+                 (cons (car rest-mine) mine-taken) their-taken
+                 (max edge (cadar rest-mine))))
+          ((and (pair? rest-theirs) (< (caar rest-theirs) edge))
+           (loop rest-mine (cdr rest-theirs)
+                 mine-taken (cons (car rest-theirs) their-taken)
+                 (max edge (cadar rest-theirs))))
+          (else (list (reverse mine-taken) (reverse their-taken)
+                      rest-mine rest-theirs edge)))))
+
+;; One side's version of the conflicting region: its hunks applied to the base
+;; lines the region covers.
+;;
+;; Reconstructing it, rather than concatenating the hunks, matters as soon as
+;; the region is WIDER than a single hunk -- which is exactly when the span
+;; above had to grow. The base lines between two of a side's hunks are lines
+;; that side KEPT, and leaving them out shows its version as something it never
+;; was: a conflict offering the user a choice neither of them wrote.
+(define (merge-region base-vector start edge hunks)
+  (let loop ((at start) (rest hunks) (out '()))
+    (if (null? rest)
+        (append (reverse out) (merge-slice base-vector at (max 0 (- edge at))))
+        (let ((hunk-start (caar rest)) (hunk-end (cadar rest)))
+          (loop (max at hunk-end) (cdr rest)
+                (append (reverse (caddar rest))
+                        (reverse (merge-slice base-vector at
+                                              (max 0 (- hunk-start at))))
+                        out))))))
+
 (define (merge-diff3 base mine theirs)
   (let* ((base-lines (merge-lines base))
          (base-vector (list->vector base-lines))
@@ -94,18 +141,32 @@
                         (and (< mine-start their-end) (< their-start mine-end))))
                (if (and (= mine-start their-start) (= mine-end their-end)
                         (equal? (caddar mine) (caddar theirs)))
+                   ;; both sides made the SAME change: take it once
                    (loop mine-end (cdr mine) (cdr theirs)
                          (append (reverse (caddar mine)) result) conflicts)
-                   (loop (max mine-end their-end) (cdr mine) (cdr theirs)
-                         (append (reverse (merge-conflict-block
-                                           (caddar mine) (caddar theirs))) result)
-                         (+ conflicts 1))))
-              ((= position mine-start)
+                   (let* ((span (merge-conflict-span mine theirs))
+                          (edge (list-ref span 4)))
+                     (loop edge (list-ref span 2) (list-ref span 3)
+                           (append (reverse (merge-conflict-block
+                                             (merge-region base-vector position
+                                                           edge (car span))
+                                             (merge-region base-vector position
+                                                           edge (cadr span))))
+                                   result)
+                           (+ conflicts 1)))))
+              ((and (not (null? mine)) (= position mine-start))
                (loop mine-end (cdr mine) theirs
                      (append (reverse (caddar mine)) result) conflicts))
-              (else
+              ((and (not (null? theirs)) (= position their-start))
                (loop their-end mine (cdr theirs)
-                     (append (reverse (caddar theirs)) result) conflicts))))))))
+                     (append (reverse (caddar theirs)) result) conflicts))
+              ;; A hunk that begins behind the cursor was already emitted as
+              ;; part of a conflict; dropping it is what keeps the walk moving.
+              ((and (not (null? mine)) (< mine-start position))
+               (loop position (cdr mine) theirs result conflicts))
+              ((and (not (null? theirs)) (< their-start position))
+               (loop position mine (cdr theirs) result conflicts))
+              (else (loop (max position first) '() '() result conflicts))))))))
 
 (define (merge-disk-buffer)
   (let ((base (core-buffer-saved-text))
