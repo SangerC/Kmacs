@@ -890,6 +890,29 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### Two sessions writing the same register
+
+A shared register is how separate Kmacs sessions hand each other state, so two
+of them writing at once is the normal case rather than the exotic one. The
+write is `mkstemp` → `fsync` → `rename` → `fsync` on the directory, which POSIX
+makes atomic — but "the code looks atomic" and "a reader never sees half a
+value" are different claims, and only the second one matters.
+
+Eight concurrent writers, twelve rounds each, four readers polling throughout.
+The payloads are deliberately **different lengths** — a torn write between two
+values of the same size is invisible, one between ten bytes and two megabytes
+is not — and each writer owns a distinct byte, so any mixture is detectable on
+sight. 864 complete reads across three runs: every one was exactly a value
+somebody wrote, no staging files left behind, and the surviving register whole.
+
+Removing the `rename` and writing straight to the target produces 87 torn reads
+immediately, which is how the clean result earns belief.
+
+The name check is a strict allowlist rather than a blocklist, and it holds:
+`../escape`, `/abs`, `a/b`, `.`, `..`, an embedded NUL, a 200-byte name and a
+name with a space are all refused, and nothing was created outside the register
+directory. Configuring the directory at all requires it to be owner-only first.
+
 ### The sweep wrote a file into the repository
 
 Worth recording because it is the failure the sweep itself was built to find,
