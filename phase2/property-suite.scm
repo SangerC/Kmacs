@@ -573,6 +573,176 @@
     (check "a closed picker reports itself closed" (not (picker-open?))
            (picker-open?))))
 
+;; ============================================================ operators =====
+;; The commands a user runs a hundred times an hour. Two shapes of property,
+;; kept apart because conflating them is how a test ends up asserting
+;; something false: an INVERSE pair must give back the original byte for byte,
+;; while `downcase` and `trim` are IDEMPOTENT and were never identity.
+(define operator-fragments
+  (list "abc" "  indented" "\ttabbed" "" "   " "x" "MiXeD CaSe"
+        "caf\xc3;\xa9;" "\xe4;\xbd;\xa0;\xe5;\xa5;\xbd;" "a\tb" "trailing   "
+        "\t\t  mixed" "# commented" "  // slashes" "(parens)" "\"quoted\""
+        "\xf0;\x9f;\x8e;\x89;" "((nested))" "#" "//" "     "))
+
+(core-buffer-create "operating" "x")
+(define (operator-text)
+  (let build ((n (+ 1 (roll 4))) (out '()))
+    (if (= n 0)
+        (let join ((rest out) (text ""))
+          (cond ((null? rest) (if (= 0 (roll 2)) (string-append text "\n") text))
+                ((string=? text "") (join (cdr rest) (car rest)))
+                (else (join (cdr rest) (string-append text "\n" (car rest))))))
+        (build (- n 1) (cons (pick operator-fragments) out)))))
+
+(define (run-operators text operations)
+  (core-buffer-switch "operating")
+  (core-apply-transaction "t" (core-buffer-version)
+                          (list (list 0 (core-buffer-length) text)))
+  (for-each (lambda (operation)
+              (set-selections (list (list 0 (core-buffer-length))))
+              (catch #t operation (lambda e #f)))
+            operations)
+  (core-buffer-text))
+
+(define inverse-pairs
+  (list (list "indent then dedent"
+              (lambda () (indent-selections)) (lambda () (dedent-selections)))
+        (list "surround then unsurround"
+              (lambda () (surround-selections "(")) (lambda () (unsurround-selections)))
+        (list "swap-case twice"
+              (lambda () (swap-case-selections)) (lambda () (swap-case-selections)))
+        (list "toggle-comment twice"
+              (lambda () (toggle-comment)) (lambda () (toggle-comment)))))
+
+(do ((i 0 (+ i 1))) ((= i 120))
+  (let ((text (operator-text)))
+    (unless (string=? text "")
+      (for-each
+        (lambda (entry)
+          ;; The INTERMEDIATE is what proves the property is not vacuous: "op
+          ;; then its inverse gives back the original" is trivially true when
+          ;; op does nothing at all.
+          (let ((half (run-operators text (list (cadr entry))))
+                (back (run-operators text (list (cadr entry) (caddr entry)))))
+            (unless (string=? half text)
+              (did! "an inverse pair's first half actually changed the text"))
+            (check (string-append (car entry) " gives back the original")
+                   (string=? back text) (list (car entry) text half back))))
+        inverse-pairs))))
+
+(define idempotent-operators
+  (list (list "downcase" (lambda () (downcase-selections)))
+        (list "upcase" (lambda () (upcase-selections)))
+        (list "trim trailing whitespace" (lambda () (trim-trailing-whitespace)))))
+
+(do ((i 0 (+ i 1))) ((= i 120))
+  (let ((text (operator-text)))
+    (unless (string=? text "")
+      (for-each
+        (lambda (entry)
+          (let ((once (run-operators text (list (cadr entry))))
+                (twice (run-operators text (list (cadr entry) (cadr entry)))))
+            (unless (string=? once text) (did! "an idempotent operator did something"))
+            (check (string-append (car entry) " twice equals once")
+                   (string=? once twice) (list (car entry) text once twice))))
+        idempotent-operators))))
+
+;; `dedent` removes ONE level per press, like the key it is bound to, so it is
+;; not idempotent -- it reaches a FIXED POINT. That point must be reached, and
+;; reaching it must not have eaten anything but indentation.
+(do ((i 0 (+ i 1))) ((= i 120))
+  (let ((text (operator-text)))
+    (unless (string=? text "")
+      (let ((settled (run-operators text (make-list 12 (lambda () (dedent-selections)))))
+            (again (run-operators text (make-list 15 (lambda () (dedent-selections))))))
+        (check "dedent reaches a fixed point" (string=? settled again)
+               (list text settled again))))))
+
+;; ============================================================== syntax ======
+;; Highlight spans are byte ranges the viewer paints. A span that runs past the
+;; buffer, or starts inside a character, is a wrong-coloured screen at best and
+;; an out-of-range slice at worst -- and they are produced from a parse of text
+;; the user is editing as it changes.
+(define syntax-sources
+  (list "int main(void) { return 0; }\n"
+        "/* caf\xc3;\xa9; */ int x = 1;\n"
+        "char *s = \"\xe4;\xbd;\xa0;\xe5;\xa5;\xbd;\";\n"
+        "#include <stdio.h>\nint f(int a) { return a; }\n"
+        "int broken( {{{ \n"
+        ""
+        "// \xf0;\x9f;\x8e;\x89;\nint y;\n"))
+
+(core-buffer-create "syntaxed" "int x;\n")
+(core-buffer-switch "syntaxed")
+(set-buffer-filetype "c")
+
+(define (syntax-boundary? text offset)
+  (or (<= offset 0) (>= offset (string-length text))
+      (let ((byte (char->integer (string-ref text offset))))
+        (not (and (>= byte 128) (< byte 192))))))
+
+(for-each
+  (lambda (source)
+    (core-buffer-switch "syntaxed")
+    (core-apply-transaction "t" (core-buffer-version)
+                            (list (list 0 (core-buffer-length) source)))
+    (let* ((text (core-buffer-text))
+           (limit (string-length text))
+           (spans (catch #t (lambda () (ts-current-highlight-spans))
+                         (lambda e 'raised))))
+      (check "highlighting does not raise" (not (eq? spans 'raised)) source)
+      (when (list? spans)
+        (when (pair? spans) (did! "syntax highlighting actually produced spans"))
+        (for-each
+          (lambda (span)
+            (check "a highlight span is inside the buffer"
+                   (and (>= (car span) 0) (<= (cadr span) limit)
+                        (<= (car span) (cadr span)))
+                   (list source span limit))
+            (check "a highlight span lands on character boundaries"
+                   (and (syntax-boundary? text (car span))
+                        (syntax-boundary? text (cadr span)))
+                   (list source span))
+            (check "a highlight span names a face"
+                   (and (string? (caddr span)) (> (string-length (caddr span)) 0))
+                   (list source span)))
+          spans))))
+  syntax-sources)
+
+;; ...and the spans must survive an edit under them, because that is when they
+;; are recomputed against a buffer that has already moved
+(do ((i 0 (+ i 1))) ((= i 120))
+  (core-buffer-switch "syntaxed")
+  (let* ((text (core-buffer-text))
+         (limit (string-length text))
+         (at (roll (+ 1 limit)))
+         (start (if (syntax-boundary? text at) at 0)))
+    (catch #t
+      (lambda ()
+        (core-apply-transaction
+          "t" (core-buffer-version)
+          (list (list start start (pick (list "x" "{" "\"" "caf\xc3;\xa9;" "\n" "/*"))))))
+      (lambda e #f))
+    (let* ((now (core-buffer-text))
+           (bound (string-length now))
+           (spans (catch #t (lambda () (ts-current-highlight-spans))
+                         (lambda e 'raised))))
+      (check "highlighting survives an edit under it" (not (eq? spans 'raised)) i)
+      (when (and (list? spans) (pair? spans))
+        (did! "syntax spans were produced after an edit"))
+      (when (list? spans)
+        (for-each
+          (lambda (span)
+            (check "a span after an edit is still inside the buffer"
+                   (and (>= (car span) 0) (<= (cadr span) bound)
+                        (<= (car span) (cadr span)))
+                   (list span bound))
+            (check "a span after an edit is still on character boundaries"
+                   (and (syntax-boundary? now (car span))
+                        (syntax-boundary? now (cadr span)))
+                   (list span)))
+          spans)))))
+
 ;; ============================================================== report ======
 ;; a zero counter means a block stopped exercising anything, which is a
 ;; failure of the suite even though every assertion in it passed

@@ -890,6 +890,27 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### The sweep wrote a file into the repository
+
+Worth recording because it is the failure the sweep itself was built to find,
+turned back on the sweep.
+
+Several signed procedures take a *path* and create a file there. The sweep
+feeds every string parameter its garbage, so `journal-ledger-enable` was called
+with `"x"` — and quietly dropped a 41-byte ledger named `x` into the source
+tree, which then went into a commit. It was caught by reading `git status`
+before the next one, not by anything in the suite.
+
+The fix is not another skip list. A list has to stay complete forever, and the
+last thing this sweep taught was that mine was already wrong about which
+procedures shell out. So the sweep now runs from a **throwaway working
+directory** that is deleted afterwards, and the test then asserts the source
+tree has no untracked files — a guarantee rather than an enumeration. Both
+halves are verified: touching a stray file in the tree fails the run by name.
+
+The same argument list also contained `../../etc/passwd`, which is the point of
+including it, and nothing was created there.
+
 ### Every signed procedure, called with nonsense
 
 The signature registry is the editor's entire public surface — 267 entries
