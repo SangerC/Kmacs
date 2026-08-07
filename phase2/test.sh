@@ -3313,6 +3313,39 @@ assert_eq "json distinguishes empty object from empty array both ways" \
     '("{}" "[]" () #())' \
     "$(run x '(list (json-serialize (quote ())) (json-serialize (vector)) (json-parse "{}") (json-parse "[]"))')"
 
+# A surrogate is HALF of a character and is never one on its own. Requiring a
+# following \u after a high surrogate was not enough: whatever came next went
+# into the pairing arithmetic unchecked, so "\ud800A" produced U+2441 and ate
+# the A -- and a LOW surrogate arriving first was not examined at all, so it
+# was encoded as three bytes of invalid UTF-8 and written into the buffer.
+# Both silent, both the mojibake class: text that is wrong and looks like text.
+assert_eq "json refuses a high surrogate followed by an ordinary escape" 'json-parse' \
+    "$(run x '(catch #t (lambda () (json-parse "\"\\ud800\\u0041\"")) (lambda e (car e)))')"
+assert_eq "json refuses two high surrogates in a row" 'json-parse' \
+    "$(run x '(catch #t (lambda () (json-parse "\"\\ud800\\ud800\"")) (lambda e (car e)))')"
+assert_eq "json refuses a lone low surrogate" 'json-parse' \
+    "$(run x '(catch #t (lambda () (json-parse "\"\\udc00\"")) (lambda e (car e)))')"
+assert_eq "json still combines the boundary pair" '4' \
+    "$(run x '(string-length (json-parse "\"\\udbff\\udfff\""))')"
+
+# `number->string` writes every number scheme has, and JSON has four of them.
+# `1e400` overflowed to +inf.0 on the way IN and came back out as the text
+# "+inf.0" -- so one oversized number from a language server made the editor
+# write a frame no JSON parser could read, which desynchronises the connection
+# rather than failing anything nearby.
+assert_eq "json refuses a number that overflows to infinity" 'json-parse' \
+    "$(run x '(catch #t (lambda () (json-parse "1e400")) (lambda e (car e)))')"
+assert_eq "json still accepts one that underflows to zero" '0.0' \
+    "$(run x '(json-parse "1e-400")')"
+assert_eq "json refuses to write numbers it has no syntax for" \
+    '(json-serialize json-serialize json-serialize "1.5" "-42")' \
+    "$(run x '(let ((tag (lambda (thunk) (catch #t thunk (lambda e (car e))))))
+                (list (tag (lambda () (json-serialize (/ 1 3))))
+                      (tag (lambda () (json-serialize (sqrt -1))))
+                      (tag (lambda () (json-serialize (expt 10. 400))))
+                      (json-serialize 1.5)
+                      (json-serialize -42)))')"
+
 assert_eq "lsp answers workspace configuration requests from Scheme policy" \
     '"[{\"enabled\":true},null]"' \
     "$(run x \

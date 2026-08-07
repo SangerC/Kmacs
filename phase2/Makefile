@@ -45,6 +45,7 @@ test: $(BIN)
 	./permission-test.sh
 	./lifecycle-test.sh
 	./tmux-test.sh
+	./property-test.sh
 
 clean:
 	rm -rf bin

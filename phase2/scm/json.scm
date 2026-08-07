@@ -76,18 +76,33 @@
                  ((char=? e #\n) (loop (cons #\newline out)))
                  ((char=? e #\r) (loop (cons #\return out)))
                  ((char=? e #\t) (loop (cons #\tab out)))
+                 ;; A surrogate is half of a character and is never one on its
+                 ;; own. Requiring a following `\u` was not enough: whatever
+                 ;; came next was fed to the pairing arithmetic unchecked, so
+                 ;; "\ud800A" produced U+2441 and ate the A, and a LOW
+                 ;; surrogate arriving first was not examined at all -- it was
+                 ;; encoded as three bytes of invalid UTF-8 and written into
+                 ;; the buffer. Both were silent, and both are the mojibake
+                 ;; class: text that is wrong and looks like text.
                  ((char=? e #\u)
                   (let* ((hi (read-hex4))
-                         (cp (if (and (>= hi #xD800) (<= hi #xDBFF))
-                                 (begin
-                                   (unless (and (< (+ pos 1) n)
-                                                (char=? (string-ref text pos) #\\)
-                                                (char=? (string-ref text (+ pos 1)) #\u))
-                                     (error 'json-parse "unpaired surrogate"))
-                                   (set! pos (+ pos 2))
-                                   (let ((lo (read-hex4)))
-                                     (+ #x10000 (* (- hi #xD800) #x400) (- lo #xDC00))))
-                                 hi)))
+                         (cp (cond
+                               ((and (>= hi #xDC00) (<= hi #xDFFF))
+                                (error 'json-parse
+                                       "a low surrogate cannot begin a pair"))
+                               ((and (>= hi #xD800) (<= hi #xDBFF))
+                                (unless (and (< (+ pos 1) n)
+                                             (char=? (string-ref text pos) #\\)
+                                             (char=? (string-ref text (+ pos 1)) #\u))
+                                  (error 'json-parse "unpaired surrogate"))
+                                (set! pos (+ pos 2))
+                                (let ((lo (read-hex4)))
+                                  (unless (and (>= lo #xDC00) (<= lo #xDFFF))
+                                    (error 'json-parse
+                                           "high surrogate not followed by a low one"))
+                                  (+ #x10000 (* (- hi #xD800) #x400)
+                                     (- lo #xDC00))))
+                               (else hi))))
                     (loop (append (reverse (map integer->char (json--utf8-bytes cp)))
                                   out))))
                  (else (error 'json-parse "bad escape")))))
@@ -103,7 +118,16 @@
                 (set! pos (+ pos 1))
                 (loop)))))
         (let ((value (string->number (substring text start pos))))
-          (or value (error 'json-parse "bad number")))))
+          (cond ((not value) (error 'json-parse "bad number"))
+                ;; JSON has no syntax for infinity, so a literal that overflows
+                ;; to one is not a number this document can contain. Letting it
+                ;; through is worse than refusing it: `1e400` read back out as
+                ;; `+inf.0`, which is a scheme number and not a JSON one, so a
+                ;; server sending one oversized value made the editor write a
+                ;; frame no parser could read.
+                ((or (nan? value) (infinite? value))
+                 (error 'json-parse "number out of range"))
+                (else value)))))
     (define (array)
       (set! pos (+ pos 1))                  ; [
       (skip-ws)
@@ -149,12 +173,25 @@
 (define (json--quote text)
   (string-append "\"" (json-escape text) "\""))
 
+;; `number->string` writes every number scheme has, and JSON has four of them.
+;; The rest come out as text that looks like a number and is not one -- `1/3`,
+;; `+inf.0`, `0.0+1.0i` -- which does not fail here, it fails in whatever reads
+;; the frame, as a parse error with no indication of where it came from.
+(define (json--number value)
+  (cond ((not (real? value))
+         (error 'json-serialize "JSON has no syntax for a complex number"))
+        ((and (rational? value) (not (integer? value)))
+         (error 'json-serialize "JSON has no syntax for an exact ratio"))
+        ((or (nan? value) (infinite? value))
+         (error 'json-serialize "JSON has no syntax for infinity or NaN"))
+        (else (number->string value))))
+
 (define (json-serialize value)
   (cond ((eq? value 'null) "null")
         ((eq? value #t) "true")
         ((eq? value #f) "false")
         ((string? value) (json--quote value))
-        ((number? value) (number->string value))
+        ((number? value) (json--number value))
         ((vector? value)
          (string-append "["
            (json--join (map json-serialize (vector->list value)) ",") "]"))

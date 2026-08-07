@@ -890,6 +890,104 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### Two surrogates and a number JSON cannot write
+
+`json.scm` is the LSP wire, so everything a language server says arrives
+through it. A parser is also the one place in an editor where the input is
+chosen by somebody else, which makes the malformed cases matter as much as the
+well-formed ones.
+
+Round-tripping random values through `json.dumps` → parse → serialize →
+`json.loads` found three things, and **two of them were the oracle being
+wrong**: Python's `json` accepts `NaN`, `Infinity` and lone surrogates, none of
+which are JSON. Kmacs refused all three and was right to.
+
+What was left:
+
+```scheme
+(json-parse "\"\\ud800\\u0041\"")  ; was "⑁"  -- and the A was eaten
+(json-parse "\"\\udc00\"")         ; was three bytes of invalid UTF-8
+```
+
+A surrogate is half of a character and is never one on its own. The parser
+required a `\u` to follow a high surrogate but never checked that what followed
+was a **low** one, so it fed whatever came next to the pairing arithmetic and
+got a plausible-looking wrong character. And a low surrogate arriving *first*
+was not examined at all — it went straight through the UTF-8 encoder and into
+the buffer as bytes no decoder accepts. Both silent; both the mojibake class.
+
+The other one is worse in a quieter way:
+
+```
+1e400  →  +inf.0  →  written back out as the text "+inf.0"
+```
+
+`number->string` writes every number Scheme has, and JSON has four of them. One
+oversized number from a language server made the editor emit a frame that no
+JSON parser can read — which does not fail near the cause, it desynchronises
+the connection. `json-parse` now refuses a literal that overflows, and
+`json-serialize` refuses infinities, NaN, exact ratios (`1/3` writes as `1/3`)
+and complex numbers, rather than emitting text that looks like a number and is
+not one.
+
+### Thirty-eight thousand checks in a quarter of a second
+
+The modules that are pure enough to hammer — fuzzy matching, folds, registers,
+marks, brackets, movement, macros, window layout — are checked by a property
+suite that runs **in one image** rather than one process per case. That is the
+whole reason the volume is affordable: 38,215 generated cases in 0.24 s, which
+is cheap enough to sit in `make test` and run on every change.
+
+The properties are the interesting part, not the count:
+
+- **movement** — from *every byte* of a deliberately multibyte buffer, every
+  movement command must leave both ends of every selection on a character
+  boundary and inside the buffer. A cursor that stops mid-character is not a
+  display glitch; the next insert splits the character.
+- **macros** — replaying a recording must do what pressing the keys does. That
+  is the entire contract and it is directly checkable.
+- **folds** — the stored list is always sorted, disjoint and maximally merged,
+  every reader assumes it, and nothing re-checks. Plus: a requested range must
+  still be *covered* after merging, which is the part merging could lose.
+- **fuzzy** — the oracle is "is the query a case-insensitive subsequence",
+  written out longhand in five obvious lines next to the property, because an
+  oracle that shares the implementation's cleverness only proves the cleverness
+  agrees with itself.
+- **windows** — every operation leaves the layout a tree, `window-buffers`
+  always has one entry per window naming a live buffer, and closing repeatedly
+  reaches exactly one window.
+
+A suite that cannot fail is worth nothing, so four independent faults were
+injected — a fuzzy matcher that advances the query on a miss, a fold lookup
+that excludes its own start byte, a `backward-character` that steps one byte
+instead of one character, and a macro recorder that drops two keys instead of
+one. All four were caught, with 7,866 failures between them.
+
+### The property is wrong more often than the code is
+
+Worth stating plainly, because it is the main thing this campaign taught. Of
+roughly a dozen property failures across it, **ten were the property**:
+
+- asserting `downcase` and `trim` were identity when they are idempotent;
+- asserting `dedent` was idempotent when it reaches a fixed point;
+- asserting a merge that takes "ours" reconstructs `mine`;
+- using `diff3` as a general oracle when it conflicts on adjacent independent
+  changes;
+- expecting Python's `json` to reject what strict JSON rejects, three times
+  over;
+- asserting a fold's own start byte reads as hidden, when it is deliberately
+  still painted;
+- asserting it about the *requested* range rather than the merged one;
+- calling `stop-macro-recording` directly, with no stop key for it to drop;
+- and two harness bugs of my own — a `do` loop whose termination test re-rolled
+  its limit every iteration, and 40 window closes for 400 splits.
+
+The real defects survived that scrutiny because they were crashes, or because
+an independent reference disagreed and stayed disagreeing once the reference
+was checked. The discipline that falls out: when a property fails, suspect the
+property first, and only reach for the code once the property has survived
+being read back carefully.
+
 ### Half of a decision
 
 `readonly` grants `propose-edits`, which is the point of the profile: a
