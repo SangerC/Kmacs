@@ -7,6 +7,29 @@
 (define (proposal name)
   (get-entry (canonical-name name) *proposals*))
 
+;; Withdrawing your own proposal is not adjudication; rejecting someone else's
+;; is. Accepting and rejecting are the two halves of one decision, so a client
+;; that cannot make one must not be able to make the other -- and `readonly`
+;; grants `reject-proposal` because an agent needs to be able to take back its
+;; own preview. Nothing checked WHOSE preview, so a confined agent could
+;; silently destroy the user's pending work, or a second agent's, fork buffer
+;; and all, with nothing raised and nothing recorded.
+;;
+;; The creating client is recorded rather than the `author` string, because
+;; `author` is an argument: a confined caller picks it, so authorizing on it
+;; authorizes on nothing.
+(define (proposal-creator state)
+  (if (> (length state) 4) (list-ref state 4) ""))
+
+(define (proposal--may-reject? state)
+  (or (string=? (or (core-current-client) "") (proposal-creator state))
+      (capability-grants? (core-current-profile) 'accept-proposal)))
+
+(define (proposal--check-reject state)
+  (unless (proposal--may-reject? state)
+    (error 'capability-denied
+           "rejecting a proposal this client did not create needs the authority to accept it")))
+
 (define (proposal-delta-conflicts? delta start end)
   (let ((delta-start (car delta)) (delta-end (cadr delta)))
     (if (= start end)
@@ -122,7 +145,10 @@
     (save-selection-context)
     (core-buffer-switch source)
     (restore-selection-context)
-    (set! *proposals* (put-entry key (list source base author validated) *proposals*))
+    (set! *proposals*
+          (put-entry key (list source base author validated
+                               (or (core-current-client) ""))
+                     *proposals*))
     (core-view-changed)
     key))
 
@@ -130,6 +156,7 @@
   (let* ((key (canonical-name name))
          (state (proposal key)))
     (unless state (error 'unknown-proposal "unknown proposal"))
+    (proposal--check-reject state)
     (let* ((source (car state))
            (return-buffer (if (string=? (core-buffer-name) key)
                               source (core-buffer-name))))
@@ -205,5 +232,8 @@
 
 (define (reject-proposals)
   (let ((names (map car (current-proposal-entries))))
+    ;; the whole set is checked before any of it is withdrawn: rejecting three
+    ;; and then refusing on the fourth is the worst of both answers
+    (for-each (lambda (name) (proposal--check-reject (proposal name))) names)
     (for-each reject-proposal names)
     names))

@@ -3762,6 +3762,42 @@ kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error
 reader.sendall(frame("EVAL", '(reject-proposals)'))
 assert receive(reader) == '("readonly-preview")'
+# ...its OWN preview, which is the case this always covered. `readonly` grants
+# `reject-proposal` because an agent has to be able to take back what it
+# offered -- but nothing checked WHOSE proposal it was, so a confined agent
+# could withdraw the user's pending work, or a second agent's, deleting the
+# fork buffer with it and raising nothing. Accepting and rejecting are the two
+# halves of one decision; a client that cannot make one must not make the
+# other.
+first.sendall(frame("EVAL", '(propose-edits "human-work" "first" '
+                             '(list (list 0 1 "H")))'))
+assert receive(first) == '"human-work"'
+reader.sendall(frame("EVAL", '(reject-proposal "human-work")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+# and not through the plural either, which must refuse the whole set rather
+# than withdraw what it may and fail on the rest
+reader.sendall(frame("EVAL", '(propose-edits "readonly-second" "reader" '
+                              '(list (list 1 2 "R")))'))
+assert receive(reader) == '"readonly-second"'
+reader.sendall(frame("EVAL", '(reject-proposals)'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+first.sendall(frame("EVAL", '(proposal-names)'))
+assert receive(first) == '("human-work" "readonly-second")', "a partial reject"
+# The author string is an ARGUMENT, so authorizing on it authorizes on
+# nothing: claiming to be the human does not make the proposal the human's.
+reader.sendall(frame("EVAL", '(propose-edits "impostor" "first" '
+                              '(list (list 2 3 "I")))'))
+assert receive(reader) == '"impostor"'
+reader.sendall(frame("EVAL", '(reject-proposal "human-work")'))
+kind, error = receive_frame(reader)
+assert kind == "ERR" and "capability-denied" in error, error
+# The adjudicator can still reject anything, including the agent's.
+first.sendall(frame("EVAL", '(reject-proposals)'))
+assert receive(first) == '("human-work" "readonly-second" "impostor")'
+first.sendall(frame("EVAL", '(proposal-names)'))
+assert receive(first) == '()'
 reader.sendall(frame("EVAL", '(open-file "/tmp/denied")'))
 kind, error = receive_frame(reader)
 assert kind == "ERR" and "capability-denied" in error, error

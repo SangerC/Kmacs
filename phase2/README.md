@@ -890,6 +890,76 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### Half of a decision
+
+`readonly` grants `propose-edits`, which is the point of the profile: a
+confined agent offers edits and a person adjudicates them. It also grants
+`reject-proposal`, on the reasoning that withdrawing an offer is not an edit —
+the source buffer never changes.
+
+Nothing checked *whose* offer.
+
+```scheme
+;; the user leaves work pending
+(propose-edits "careful-refactor" "human" '((0 5 "ALPHA")))
+
+;; a confined agent, from `readonly`
+(reject-proposal "careful-refactor")   ; => "careful-refactor"
+```
+
+Gone: the proposal and the fork buffer holding it, with nothing raised and
+nothing recorded. A confined agent could clear the user's pending work, or a
+competing agent's, one call of `reject-proposals` at a time — and the operation
+that destroyed it is the one nobody classified as destructive because it left
+the source buffer alone.
+
+The rule now: **withdrawing your own proposal is not adjudication; rejecting
+someone else's is.** Accepting and rejecting are the two halves of one
+decision, so a client that cannot make one must not be able to make the other.
+A proposal records the client that created it and `reject-proposal` refuses any
+other caller that lacks `accept-proposal`; `reject-proposals` checks the whole
+set before withdrawing any of it, because rejecting three and then refusing on
+the fourth is the worst of both answers.
+
+The recorded identity is the **client**, not the `author` string, because
+`author` is an argument. A confined caller picks it, so authorizing on it
+authorizes on nothing — the test proves that by having the agent propose under
+the human's name and still be refused.
+
+Why it survived: the existing confinement test had the readonly client reject a
+proposal *it had created*, which is exactly the case that should work. One
+client in a test is one principal, and a permission that depends on which
+principal is asking cannot be tested with one.
+
+### Proposals, checked with a sentinel rather than a second calculation
+
+The rest of the proposal machinery came out clean, and it is worth saying how,
+because the obvious oracle here is the wrong one. Reimplementing the rebase
+arithmetic in Python would only prove that the same head agrees with itself.
+
+So the base text is a sequence of **unique tokens**. A proposal replaces one
+token's span; the user's intervening edits replace others. The expected result
+is then a string substitution with no offsets in it anywhere — and an editor
+that is off by a single byte disagrees with it. 700 outcomes across five seeds:
+accepts land where the token was, accepts over a touched span refuse and leave
+both the buffer and the pending proposal intact, unaccepted proposals change
+nothing, rejects clean up their fork, and a batch is all-or-nothing.
+
+That test was initially worth less than it looked. An injected off-by-one in
+`proposal-forward-point` did not fail it — because accepting goes through
+`core-rebase-transaction` in **C**, while the ghost's position comes from
+`proposal-rebase-overlay` in **Scheme**. Two implementations of the same
+arithmetic, and nothing compared them: a disagreement would show the user the
+edit in one place and put it in another. Cross-checking the overlay's reported
+span against where the accept actually lands closes that, and the injected
+fault is caught immediately once it does.
+
+Six edges the generator cannot reach were checked by hand: a proposal named
+after its own source buffer, an undo under a pending proposal (the ghost tracks
+back and the accept still lands right), deleting the source buffer out from
+under one, two proposals over the same span, and confinement in both
+directions. All correct.
+
 ### A repaint that only draws what changed
 
 The viewer writes only the rows that differ from the last frame. That is sound

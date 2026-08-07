@@ -32,6 +32,16 @@
 (define (capability-profile? name)
   (if (get-entry (canonical-name name) *capability-profiles*) #t #f))
 
+;; Whether a profile grants a name. Confined code never calls this -- it is for
+;; the few places that have to tell one caller's authority from another's
+;; INSIDE an operation both are allowed to reach, where a single grant is too
+;; blunt an answer. `#f` and "trusted" are the unconfined session, which
+;; `session-evaluate` never wraps in an environment at all.
+(define (capability-grants? profile symbol)
+  (or (not profile) (string=? profile "trusted")
+      (let ((grants (get-entry (canonical-name profile) *capability-profiles*)))
+        (and grants (memq symbol grants) #t))))
+
 (define *capability-safe-base*
   '(+ - * / = < > <= >= abs min max modulo quotient remainder
     car cdr cons list append reverse length map for-each member assoc
