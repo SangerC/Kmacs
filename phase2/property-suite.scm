@@ -6,6 +6,17 @@
 ;;; and obviously right, because an oracle that shares the implementation's
 ;;; cleverness only proves the cleverness agrees with itself.
 
+(define *work* '())          ; label -> how many times something actually happened
+
+;; A property that passes because nothing happened is worth nothing, so the
+;; blocks that drive real state count their own effects and the report fails if
+;; a counter is zero. This is the same discipline as injecting a fault to prove
+;; the suite can fail, applied to the setup rather than the assertion.
+(define (did! label)
+  (let ((seen (assoc label *work*)))
+    (if seen (set-cdr! seen (+ 1 (cdr seen)))
+        (set! *work* (cons (cons label 1) *work*)))))
+
 (define *counts* '())        ; label -> how many times it failed
 (define *samples* '())       ; label -> the first failing detail
 (define checks 0)
@@ -126,6 +137,7 @@
         (catch #t
           (lambda () (add-fold start end) (set! added (cons (list start end) added)))
           (lambda e #f))))
+    (when (pair? (buffer-folds)) (did! "folds were actually created"))
     (check "the fold list stays sorted, disjoint and merged"
            (folds-well-formed? (buffer-folds))
            (list added (buffer-folds)))
@@ -343,6 +355,7 @@
              (list script (macro-keys "q")))
       (fresh-macro-buffer!)
       (catch #t (lambda () (replay-macro "q")) (lambda e #f))
+      (did! "a macro was actually recorded and replayed")
       (check "replaying a macro does what pressing the keys does"
              (string=? (core-buffer-text) pressed)
              (list script pressed (core-buffer-text)))))
@@ -378,8 +391,199 @@
 (check "closing repeatedly reaches exactly one window" (= 1 (window-count))
        (window-count))
 
+;; ======================================================= search/replace =====
+;; `replace-all` rewrites bytes the user never looked at, across the whole
+;; buffer, in one transaction. Two things must hold no matter what the pattern
+;; and the buffer are: the result must still be well-formed UTF-8, and the
+;; count reported must be the count applied. A replace that lands one byte off
+;; splits a character and saves the wreckage on the next write.
+(define search-corpus
+  (list "abc abc abc"
+        "caf\xc3;\xa9; caf\xc3;\xa9; cafe"
+        "\xe4;\xbd;\xa0;\xe5;\xa5;\xbd;\xe4;\xbd;\xa0;\xe5;\xa5;\xbd;"
+        "\xf0;\x9f;\x8e;\x89;a\xf0;\x9f;\x8e;\x89;b"
+        "aaa" "" "a" "\n\n\n" "a\nb\nc\n" "  spaced  out  "
+        "e\xcc;\x81;e\xcc;\x81;" "xyxyxy"))
+
+(define search-needles
+  (list "a" "b" "abc" "" "\xc3;\xa9;" "\xf0;\x9f;\x8e;\x89;" "\n" " " "aa"
+        "\xe4;\xbd;\xa0;" "zzz" "x"))
+
+(define replacements
+  (list "" "Z" "ZZZZ" "\xc3;\xa9;" "\xf0;\x9f;\x92;\xa9;" "\n" " " "a"))
+
+;; Well-formed UTF-8, written out longhand: a lead byte says how many
+;; continuation bytes follow, and every one of them must actually be one.
+(define (well-formed-utf8? text)
+  (let ((limit (string-length text)))
+    (let loop ((at 0))
+      (if (>= at limit)
+          #t
+          (let* ((byte (char->integer (string-ref text at)))
+                 (width (cond ((< byte #x80) 1)
+                              ((< byte #xC0) 0)      ; a stray continuation
+                              ((< byte #xE0) 2)
+                              ((< byte #xF0) 3)
+                              ((< byte #xF8) 4)
+                              (else 0))))
+            (cond ((= width 0) #f)
+                  ((> (+ at width) limit) #f)
+                  (else
+                   (let continuation ((k 1))
+                     (cond ((= k width) (loop (+ at width)))
+                           ((let ((b (char->integer (string-ref text (+ at k)))))
+                              (and (>= b #x80) (< b #xC0)))
+                            (continuation (+ k 1)))
+                           (else #f))))))))))
+
+(core-buffer-create "searching" "x")
+(core-buffer-switch "searching")
+
+(for-each
+  (lambda (corpus)
+    (for-each
+      (lambda (needle)
+        (for-each
+          (lambda (replacement)
+            (core-buffer-switch "searching")
+            (core-apply-transaction "t" (core-buffer-version)
+                                    (list (list 0 (core-buffer-length) corpus)))
+            (set-selections (list (list 0 (core-buffer-length))))
+            (let* ((before (core-buffer-text))
+                   (count (catch #t
+                            (lambda () (replace-all needle replacement))
+                            (lambda e 'raised)))
+                   (after (core-buffer-text)))
+              (check "replace-all leaves the buffer well-formed UTF-8"
+                     (well-formed-utf8? after)
+                     (list corpus needle replacement after))
+              (when (eq? count 'raised)
+                (check "replace-all raised but changed nothing"
+                       (string=? before after)
+                       (list corpus needle replacement)))
+              (when (and (integer? count) (= count 0))
+                (check "a zero-count replace changes nothing"
+                       (string=? before after)
+                       (list corpus needle replacement after)))
+              (when (and (integer? count) (> count 0))
+                (did! "replace-all actually replaced something"))
+              (unless (string=? before after)
+                (did! "replace-all actually changed the buffer"))
+              (when (and (integer? count) (> count 0)
+                         (> (string-length needle) 0))
+                (check "the reported count matches the size change"
+                       (= (string-length after)
+                          (+ (string-length before)
+                             (* count (- (string-length replacement)
+                                         (string-length needle)))))
+                       (list corpus needle replacement count before after)))))
+          replacements))
+      search-needles))
+  search-corpus)
+
+;; `search-buffer` must report spans that are inside the buffer, ordered, and
+;; on character boundaries -- they become selections, and a selection is what
+;; the next edit rewrites.
+(for-each
+  (lambda (corpus)
+    (core-buffer-switch "searching")
+    (core-apply-transaction "t" (core-buffer-version)
+                            (list (list 0 (core-buffer-length) corpus)))
+    (for-each
+      (lambda (needle)
+        (let ((found (catch #t (lambda () (search-buffer needle))
+                            (lambda e 'raised))))
+          (when (and (list? found) (pair? found))
+            (did! "search-buffer actually found something"))
+          (when (list? found)
+            (let ((limit (core-buffer-length)))
+              (let ordered ((rest found) (previous -1))
+                (unless (null? rest)
+                  (let ((span (car rest)))
+                    (check "a search hit is inside the buffer and ordered"
+                           (and (>= (car span) 0) (<= (cadr span) limit)
+                                (<= (car span) (cadr span))
+                                (>= (car span) previous))
+                           (list corpus needle span limit))
+                    (check "a search hit starts on a character boundary"
+                           (boundary? (car span)) (list corpus needle span))
+                    (ordered (cdr rest) (cadr span)))))))))
+      search-needles))
+  search-corpus)
+
+;; =============================================================== jumps ======
+;; The jump list is a history with a cursor. Going back then forward must
+;; return to where you were, and neither direction may run off its end.
+(core-buffer-switch "searching")
+(core-apply-transaction "t" (core-buffer-version)
+                        (list (list 0 (core-buffer-length)
+                                    "one\ntwo\nthree\nfour\nfive\nsix\n")))
+(do ((i 0 (+ i 1))) ((= i 300))
+  (let ((action (roll 3)))
+    (catch #t
+      (lambda ()
+        (cond ((= action 0)
+               (set-selections (list (let ((p (roll 25))) (list p p))))
+               (record-jump))
+              ((= action 1) (jump-back))
+              (else (jump-forward))))
+      (lambda e #f))
+    (let ((entries (jump-list)) (limit (core-buffer-length)))
+      (when (pair? entries) (did! "the jump list actually filled"))
+      (check "every jump-list entry is inside its buffer"
+             (let every ((rest entries))
+               (or (null? rest)
+                   (and (list? (car rest)) (every (cdr rest)))))
+             entries)
+      (check "the selection after a jump is inside the buffer"
+             (let every ((rest (selection-ranges)))
+               (or (null? rest)
+                   (and (>= (caar rest) 0) (<= (cadar rest) limit)
+                        (every (cdr rest)))))
+             (list (selection-ranges) limit)))))
+
+;; ======================================================= picker/prompt ======
+;; Both are small state machines the viewer reads every frame. The index must
+;; never point outside the item list, however the list got there.
+(do ((i 0 (+ i 1))) ((= i 400))
+  (let* ((how-many (roll 6))
+         (items (let build ((n how-many) (out '()))
+                  (if (= n 0) out
+                      (build (- n 1)
+                             (cons (list (string-append "item"
+                                                        (number->string n))
+                                         (lambda () #f))
+                                   out))))))
+    (catch #t (lambda () (open-picker items)) (lambda e #f))
+    (do ((k 0 (+ k 1))) ((= k 5))
+      (catch #t (lambda () (picker-move (- (roll 7) 3))) (lambda e #f))
+      (let ((shown (picker-items)) (index (picker-index)))
+        (when (pair? shown) (did! "the picker actually held items"))
+        (check "the picker index stays inside the item list"
+               (or (null? shown)
+                   (and (>= index 0) (< index (length shown))))
+               (list how-many (length shown) index))))
+    (catch #t (lambda () (apply-picker-query "item1")) (lambda e #f))
+    (let ((shown (picker-items)) (index (picker-index)))
+      (when (pair? shown) (did! "the picker query actually matched"))
+      (check "the index stays inside the list after filtering"
+             (or (null? shown) (and (>= index 0) (< index (length shown))))
+             (list (length shown) index)))
+    (catch #t (lambda () (close-picker)) (lambda e #f))
+    (check "a closed picker reports itself closed" (not (picker-open?))
+           (picker-open?))))
+
 ;; ============================================================== report ======
+;; a zero counter means a block stopped exercising anything, which is a
+;; failure of the suite even though every assertion in it passed
+(for-each
+  (lambda (entry)
+    (when (= (cdr entry) 0)
+      (set! total-failures (+ total-failures 1))
+      (format #t "--- NOTHING HAPPENED: ~a~%" (car entry))))
+  *work*)
 (format #t "~a checks, ~a failures~%" checks total-failures)
+(format #t "work done: ~a~%" (reverse *work*))
 (for-each
   (lambda (entry)
     (format #t "--- ~a (~a times)~%    first: ~a~%"

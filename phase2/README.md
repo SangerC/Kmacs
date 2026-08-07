@@ -890,6 +890,32 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### Staging a file whose name is not English
+
+`git status --porcelain` runs paths through git's own C quoting whenever
+`core.quotepath` is on — which it is by default. So a file with any byte over
+0x7f does not arrive as its name:
+
+```
+ M "caf\303\251.txt"
+R  original.txt -> renamed.txt
+```
+
+The parser took everything after column three as the path, shell-quoted it, and
+handed it to `git add --`, which answered `fatal: pathspec ... did not match
+any files`. **Pressing stage on a file whose name is not pure ASCII did nothing
+at all, and said nothing.** A rename failed the same way by a different route,
+arriving as the single path `old.txt -> new.txt`.
+
+`--porcelain -z` never quotes — it terminates records with NUL, which cannot
+occur in a filename — and emits a rename as two records, new path first. The
+NUL bytes survive `core-capture` because s7 strings are byte strings, which is
+the same property the whole editor is built on.
+
+The test asserts the thing that actually matters rather than the parse alone:
+every parsed path is fed back to `git add --`, and since git is silent on
+success and loud on a bad pathspec, its output *is* the assertion.
+
 ### Two surrogates and a number JSON cannot write
 
 `json.scm` is the LSP wire, so everything a language server says arrives

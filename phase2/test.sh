@@ -4123,6 +4123,51 @@ assert_eq "unstaging reverses the same patch against the index" '("" "staged")' 
                     (handle-key "u")
                     (list (git-run "diff --cached") (car (magit--state))))')"
 
+# `git status --porcelain` runs paths through git's C quoting whenever
+# core.quotepath is on, which it is by default. A file with any byte over 0x7f
+# arrived as the literal eleven characters "caf\303\251.txt" -- quotes and octal
+# escapes included -- and that string was shell-quoted and handed to
+# `git add --`, which answered "pathspec did not match any files". Staging a
+# file whose name is not pure ASCII did nothing at all and said nothing. A
+# rename was the same failure by another route, arriving as the single path
+# `old.txt -> new.txt`. `-z` never quotes, and emits a rename as two records,
+# new path first.
+#
+# Its own repository, because these need a rename and an extra commit and the
+# hunk tests below read a working tree in a specific state.
+paths_repo=$(mktemp -d)
+(
+    cd "$paths_repo"
+    git init -q
+    git config user.email test@example.com
+    git config user.name test
+    printf 'x\n' > 'café.txt'
+    printf 'x\n' > 'two words.txt'
+    printf 'x\n' > "quote\"name.txt"
+    git add -A >/dev/null 2>&1
+    git commit -qm names
+    git mv 'two words.txt' 'renamed words.txt'
+    printf 'y\n' >> 'café.txt'
+)
+paths_run() {
+    (cd "$paths_repo" && KMACS_INIT=$plugin_config \
+        "$phase2_dir"/bin/kmacs-core "$phase2_dir"/kmacs.scm '' "$1")
+}
+assert_eq "git status parses non-ascii, spaced and renamed paths unquoted" \
+    '((" M" "café.txt") ("R " "renamed words.txt"))' \
+    "$(paths_run '(git-status-entries)')"
+# ...and the parsed path is one `git add` accepts, which is the whole point:
+# the entry is exactly what the stage action passes through. `git add` is
+# silent on success and says "fatal: pathspec ... did not match any files" when
+# the path is the quoted or arrow-joined form, so the output IS the assertion.
+assert_eq "every parsed path is one git itself accepts" '""' \
+    "$(paths_run '(apply string-append
+                    (map (lambda (entry)
+                           (git-run (string-append "add -- "
+                                                   (git--shell-quote (cadr entry)))))
+                         (git-status-entries)))')"
+rm -rf "$paths_repo"
+
 assert_eq "n and p walk hunk to hunk" '(4 10 #f 4)' \
     "$(magit_run '(begin
                     (magit-diff-unstaged)

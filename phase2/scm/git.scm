@@ -41,17 +41,47 @@
                    (if (> i start) (cons (substring text start i) acc) acc)))
             (else (loop (+ i 1) start acc))))))
 
-;; parse `git status --porcelain` into (status-code path) entries
+;; split on NUL, dropping the trailing empty field
+(define (git--split-records text)
+  (let ((n (string-length text)))
+    (let loop ((i 0) (start 0) (acc '()))
+      (cond ((= i n)
+             (reverse (if (> i start) (cons (substring text start i) acc) acc)))
+            ((char=? (string-ref text i) (integer->char 0))
+             (loop (+ i 1) (+ i 1)
+                   (if (> i start) (cons (substring text start i) acc) acc)))
+            (else (loop (+ i 1) start acc))))))
+
+;; Parse `git status --porcelain -z` into (status-code path) entries.
+;;
+;; The `-z` matters, and not as a refinement. Plain `--porcelain` runs paths
+;; through git's C quoting whenever `core.quotepath` is on, which it is by
+;; default, so a file with any byte over 0x7f arrives as the eleven characters
+;; `"caf\303\251.txt"` -- quotes and octal escapes included. That string was
+;; then shell-quoted and handed to `git add --`, which answered "pathspec did
+;; not match any files": staging a file whose name is not pure ASCII did
+;; nothing at all, and said nothing. A rename was the same story by a different
+;; route, arriving as the single path `old.txt -> new.txt`.
+;;
+;; With `-z` git never quotes, and a rename or copy emits TWO records -- the
+;; new path first, then the old one -- so the second is read here and dropped.
+;; The new path is the one every action wants.
 (define (git-status-entries)
   "(git-status-entries) parsed git status --porcelain (status-code path) entries"
-  (let loop ((lines (git--split-lines (git-run "status --porcelain"))) (acc '()))
-    (if (null? lines)
+  (let loop ((records (git--split-records (git-run "status --porcelain -z")))
+             (acc '()))
+    (if (null? records)
         (reverse acc)
-        (let ((line (car lines)))
-          (if (< (string-length line) 4)
-              (loop (cdr lines) acc)
-              (loop (cdr lines)
-                    (cons (list (substring line 0 2) (substring line 3)) acc)))))))
+        (let ((record (car records)))
+          (if (< (string-length record) 4)
+              (loop (cdr records) acc)
+              (let* ((code (substring record 0 2))
+                     (renamed? (or (char=? (string-ref code 0) #\R)
+                                   (char=? (string-ref code 0) #\C)))
+                     (rest (if (and renamed? (pair? (cdr records)))
+                               (cdr (cdr records))
+                               (cdr records))))
+                (loop rest (cons (list code (substring record 3)) acc))))))))
 
 (define (git-status-text-from branch entries)
   (string-append
