@@ -1084,6 +1084,140 @@ assert b"\r" not in written, "Enter wrote a carriage return"
 assert b"\x7f" not in written, "Backspace wrote a control byte"
 PY
 
+# The viewer writes only the rows that changed. That is sound exactly when a
+# row's escape sequence leaves the terminal in the state a full repaint would
+# have -- and the ways it can fail are invisible in the emitted bytes and loud
+# on screen: a row that ends without resetting SGR colours everything painted
+# after it (and `\x1b[2K` erases with the CURRENT background, so the leak
+# reaches blank space too), a row wrongly judged unchanged is never corrected,
+# and a shrinking frame leaves the old frame's tail behind.
+#
+# So the oracle is a full repaint of the same rows onto a terminal that knows
+# nothing, compared after EVERY frame rather than at the end -- a leak
+# accumulates, and the frame that introduced it is the only one that names it.
+# Enough of a terminal is modelled to tell the two apart, which means tracking
+# the SGR state per cell, because that is where these failures live.
+python3 - ./kmacs-view.py <<'PAINT'
+import contextlib
+import importlib.util
+import io
+import sys
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("kmacs_view", sys.argv[1])
+viewer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(viewer)
+
+
+class Terminal:
+    def __init__(self, width, height):
+        self.width, self.height = width, height
+        self.sgr = ""
+        self.row = self.column = 0
+        self.cells = [[(" ", "")] * width for _ in range(height)]
+
+    def snapshot(self):
+        return tuple(tuple(row) for row in self.cells)
+
+    def feed(self, text):
+        index = 0
+        while index < len(text):
+            if text[index] != "\x1b":
+                if 0 <= self.row < self.height and self.column < self.width:
+                    self.cells[self.row][self.column] = (text[index], self.sgr)
+                self.column += 1
+                index += 1
+                continue
+            assert text[index + 1] == "[", text[index:index + 8]
+            end = index + 2
+            while end < len(text) and text[end] not in "HJKmf":
+                end += 1
+            assert end < len(text), "unterminated escape"
+            body, final = text[index + 2:end], text[end]
+            index = end + 1
+            numbers = [int(p) if p else 0 for p in body.split(";")]
+            if final in "Hf":
+                self.row = (numbers[0] or 1) - 1
+                self.column = max(0, (numbers[1] if len(numbers) > 1 else 1) - 1)
+            elif final == "J" and numbers[0] == 2:
+                self.cells = [[(" ", self.sgr)] * self.width
+                              for _ in range(self.height)]
+            elif final == "K" and 0 <= self.row < self.height:
+                # erasing uses the CURRENT state, which is what turns a missing
+                # reset into a coloured blank rather than a harmless one
+                self.cells[self.row] = [(" ", self.sgr)] * self.width
+            elif final == "m":
+                self.sgr = "" if numbers == [0] else self.sgr + body + ";"
+
+
+def emitted(rows, old_rows):
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        viewer.paint_rows(rows, old_rows, None)
+    return output.getvalue()
+
+
+base = {"text": "one\ntwo\nthree\nfour", "selections": [[0, 3]], "proposals": [],
+        "mode": "normal", "buffer": "*scratch*", "modified": False,
+        "version": 1, "client": "viewer", "profile": "editor", "wrap": True,
+        "textStart": 0, "textLine": 0, "windowCount": 1}
+long_line = "a rather long stretch of text " * 4
+
+# Each frame turns some overlay on or off, because the frame where one CLOSES
+# is the one most likely to leave something on screen.
+frames = [
+    base,
+    dict(base, text="one\nTWO\nthree\nfour", version=2, modified=True),
+    dict(base, highlights=[{"start": 0, "end": 3, "face": "keyword",
+                            "capture": "keyword"},
+                           {"start": 4, "end": 7, "face": "string",
+                            "capture": "string"}]),
+    dict(base, mode="insert", selections=[[7, 7]]),
+    dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
+                           "end": 7, "text": "GHOST", "conflict": False}]),
+    dict(base, proposals=[{"name": "p", "author": "agent", "start": 4,
+                           "end": 7, "text": "GHOST", "conflict": True}]),
+    dict(base, diagnostics=[{"line": 1, "character": 0, "severity": 1,
+                             "message": "boom"}]),
+    dict(base, inlayHints=[{"offset": 3, "label": ": str", "kind": 2}]),
+    dict(base, lineNumbers=True, gutter=[[0, "added"], [2, "deleted"]]),
+    dict(base, picker={"query": "th", "items": ["one.txt", "three.txt"],
+                       "index": 1}),
+    base,
+    dict(base, prompt={"label": "eval:", "text": "(+ 1 2)", "cursor": 3}),
+    dict(base, hints=[["f", "find"], ["b", "buffers"]]),
+    dict(base, completion={"items": ["alpha", "beta"], "index": 0, "query": "a"}),
+    dict(base, approvals=3),
+    dict(base, text=long_line, wrap=True),
+    dict(base, text=long_line, wrap=False),
+    dict(base, folds=[[4, 14]]),
+    dict(base, text="one"),
+    dict(base, text=""),
+    base,
+]
+
+for size in ((48, 12), (20, 8), (100, 30)):
+    for ordering in (frames, list(reversed(frames))):
+        incremental = Terminal(*size)
+        viewports = viewer.Viewports()
+        previous = None
+        for model in ordering:
+            rows = viewer.screen_rows(model, None, size, viewports)
+            incremental.feed(emitted(rows, previous))
+            previous = rows
+            full = Terminal(*size)
+            full.feed(emitted(rows, None))
+            if incremental.snapshot() != full.snapshot():
+                bad = next(i for i in range(size[1])
+                           if incremental.cells[i] != full.cells[i])
+                raise AssertionError(
+                    "incremental repaint diverged at %s, row %d\n"
+                    "  incremental %r\n  full        %r"
+                    % (size, bad,
+                       "".join(c for c, _ in incremental.cells[bad]),
+                       "".join(c for c, _ in full.cells[bad])))
+PAINT
+
 ./kmacs-client.py --client stop "$socket_path" '(core-stop)' >/dev/null
 wait "$server_pid"
 server_pid=

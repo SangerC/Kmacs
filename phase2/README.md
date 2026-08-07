@@ -890,6 +890,39 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### A repaint that only draws what changed
+
+The viewer writes only the rows that differ from the last frame. That is sound
+exactly when a row's escape sequence leaves the terminal in the state a full
+repaint would have — and the ways it can fail are invisible in the emitted
+bytes and loud on screen:
+
+- a row that ends without resetting SGR colours every row painted after it, and
+  `\x1b[2K` erases with the **current** background in a real terminal, so the
+  leak reaches blank space too;
+- a row wrongly judged unchanged is never corrected, because nothing comes back
+  to check;
+- a shrinking frame leaves the previous frame's tail behind.
+
+So the oracle is a full repaint of the same rows onto a terminal that knows
+nothing, and the comparison happens after **every** frame rather than at the
+end — a leak accumulates, and the frame that introduced it is the only one that
+names it. That needs a terminal modelled well enough to tell the two apart,
+which means tracking the SGR state **per cell**, since that is exactly where
+these failures live.
+
+The frames are the real thing: a session driven through the actual key handlers
+with every overlay opened and then dismissed, dumped straight off
+`render-view-window`, and replayed at four terminal sizes in both directions.
+552 frames, no divergence — the diff is faithful.
+
+A clean result from a differential is only worth as much as the harness's
+ability to fail, so three faults were injected to check it: dropping the line
+erase, removing one row's trailing reset, and making the comparison ignore
+styling. All three were caught, each within a handful of frames. A trimmed
+version of the check ships in `viewer-test.sh`, because the thing most likely
+to break it is the next overlay someone adds.
+
 ### Refining the selection list
 
 The selection list is the editor's working set, so the operations that
