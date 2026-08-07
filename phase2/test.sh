@@ -3380,6 +3380,42 @@ assert_eq "lsp utf-16 position inverts back to the byte offset" '5' \
 assert_eq "lsp column past the line end clamps to the line" '2' \
     "$(run x '(lsp-byte-of-position "ab\ncd" 0 99 "utf-8")')"
 
+# An offset in the MIDDLE of a character is not a position any encoding can
+# name, and the two encodings used to disagree about where it was: utf-8
+# reported the raw byte delta (still mid-character) while utf-16 rounded up
+# past the whole character. The same buffer offset addressed two different
+# points in the text depending on what the server had negotiated. Both snap to
+# the start of the containing character now, which is the rule the rest of the
+# editor already follows.
+emoji='(string-append (string (integer->char 240) (integer->char 159) (integer->char 142) (integer->char 137)) "z")'
+assert_eq "lsp utf-8 snaps a mid-character offset to the character start" '(0 0)' \
+    "$(run x "(lsp-position-of-byte $emoji 2 \"utf-8\")")"
+assert_eq "lsp utf-16 snaps a mid-character offset to the character start" '(0 0)' \
+    "$(run x "(lsp-position-of-byte $emoji 2 \"utf-16\")")"
+# A server speaking utf-8 chooses the `character` itself, so one that counts
+# codepoints -- or simply has a bug -- hands back an offset inside a character.
+# Editing there writes a stray continuation byte to the file, which is the
+# selection-boundary defect arriving over the network instead of from undo.
+assert_eq "lsp refuses to hand back a byte offset inside a character" '0' \
+    "$(run x "(lsp-byte-of-position $emoji 0 2 \"utf-8\")")"
+# ...and half of a surrogate pair stops BEFORE the character, snapping the same
+# direction as everything else rather than rounding up past it.
+assert_eq "lsp utf-16 half of a surrogate pair snaps down" '0' \
+    "$(run x "(lsp-byte-of-position $emoji 0 1 \"utf-16\")")"
+assert_eq "lsp negative line and character do not escape the text" '0' \
+    "$(run x '(lsp-byte-of-position "ab\ncd" -1 -5 "utf-8")')"
+
+# Line starts moved into the core because the diagnostic overlay locates every
+# diagnostic in the current text once a frame; the scheme scanner is still the
+# definition of the answer, so the two must agree exactly.
+assert_eq "the native and scheme line scanners agree" '#t' \
+    "$(run x '(let loop ((cases (list "" "\n" "a" "a\n" "\n\n" "a\nb" "a\nb\n" "\na" "x\n\ny\n\n")))
+                (cond ((null? cases) #t)
+                      ((equal? (core-line-starts (car cases))
+                               (lsp--scan-lines-in-scheme (car cases)))
+                       (loop (cdr cases)))
+                      (else (car cases))))')"
+
 schema_value=$(run '' '(tool-schemas)')
 python3 - "$schema_value" <<'PY'
 import ast

@@ -812,6 +812,84 @@ wrong bytes — and no test written from the same head as the engine would ever
 have asked. 800 patterns now agree, with the only remaining disagreements being
 patterns the step budget refuses as too complex, which is that budget working.
 
+### The same byte offset, two answers
+
+LSP speaks `(line, character)` with `character` counted in utf-16 code units by
+default; the buffer is flat bytes. That conversion is a function with exactly
+one right answer, which makes Python a sound oracle for it — unlike merge,
+where two correct implementations legitimately differ. Every byte offset in a
+text, both directions, both encodings, against `.encode("utf-16-le")`: 30,000
+conversions, and every well-formed one already agreed.
+
+What did not agree was the *ill-formed* case, and it turned out not to be a
+rounding preference:
+
+```scheme
+(lsp-position-of-byte "🎉z" 2 "utf-8")    ; was (0 2)
+(lsp-position-of-byte "🎉z" 2 "utf-16")   ; was (0 2)
+```
+
+Offset 2 is inside the emoji. Under `utf-8` that column 2 means *two bytes in* —
+still inside the character. Under `utf-16` it means *past the whole emoji*, byte
+4. The same buffer offset addressed two different points in the text depending
+on which encoding the server had negotiated, and `lsp-incremental-changes`
+reports the position while applying the replacement at the raw byte, so a
+divergence there desynchronises the server's mirror permanently and quietly.
+
+The reverse direction had the sharper version of it. Under `utf-8` the
+`character` is a byte count **the server chooses**, so a server that counts
+codepoints — or that simply has a bug — hands back an offset inside a
+character, which is then edited:
+
+```scheme
+(lsp-byte-of-position "🎉z" 0 2 "utf-8")  ; was 2, mid-character
+```
+
+That writes a stray continuation byte to the file. It is the
+selection-boundary defect exactly, arriving over the network instead of from an
+undo. Both directions now snap to the start of the containing character — the
+rule the rest of the editor already follows — including the half of a surrogate
+pair, which used to round up while everything else rounded down.
+
+### One-and-a-quarter seconds a frame
+
+Measuring the fix turned up something larger than the fix. Both conversions
+found the lines by scanning from byte zero, so each was O(file). That is
+invisible for a jump-to-definition, and `lsp-forward-diagnostic` does two of
+them **per diagnostic** — on the render path, via the view's diagnostic
+overlay, and only when the buffer is ahead of the server, which is to say the
+entire time you are typing.
+
+```
+200 KB, 150 diagnostics      1246 ms per frame
+```
+
+Not slow. Hung, on a file size that is not unusual, in the window where the
+editor most needs to feel alive.
+
+The line starts are now computed once per text and cached under the string's
+identity — these are snapshots, so a fresh object means a distinct value.
+**Two** entries, not one, because that loop alternates between the pre-edit text
+and the current one on every iteration and a single entry would miss every
+time. Conversions fell to 1 ms, which left the scan itself as the whole cost:
+89 ms per frame on a 1.3 MB file, because `core-buffer-text` is a fresh object
+each frame and its index cannot carry over.
+
+Finding newlines in a byte string is a `memchr` loop, and this is the latency
+clause of the boundary rule doing its job rather than being reached for, so it
+became `core-line-starts` — the *only* native part, a pure function of a string
+with no resource authority of its own. The Scheme scanner stays as the
+definition of the answer and a test asserts the two agree exactly.
+
+```
+                        200 KB      1.3 MB
+before                  1246 ms     hung
+cached index              24 ms       89 ms
+core-line-starts         2.6 ms      2.6 ms
+```
+
+Flat in file size, which is the property that actually matters.
+
 ### Refining the selection list
 
 The selection list is the editor's working set, so the operations that

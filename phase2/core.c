@@ -1567,6 +1567,42 @@ static uint32_t decode_utf8(const unsigned char *text, size_t remaining, size_t 
     return 0xFFFD;
 }
 
+/* Byte offsets at which lines begin: 0, then one past every newline. Policy
+   for line addressing lives in Scheme, but *finding* the newlines is a memchr
+   loop, and doing it a byte at a time through the interpreter costs 89 ms on a
+   1.3 MB file -- inside a render frame, because the LSP diagnostic overlay has
+   to locate every diagnostic in the text as it stands right now. That is the
+   latency clause of the boundary rule, and nothing else here needs to be
+   native: the vector is a pure function of the string. */
+static s7_pointer core_line_starts(s7_scheme *sc, s7_pointer args)
+{
+    s7_pointer value = s7_car(args);
+    if (!s7_is_string(value))
+        return s7_wrong_type_arg_error(sc, "core-line-starts", 1, value, "a string");
+    const char *text = s7_string(value);
+    size_t length = (size_t)s7_string_length(value);
+
+    size_t lines = 1;
+    for (const char *at = text; length > (size_t)(at - text);) {
+        const char *newline = memchr(at, '\n', length - (size_t)(at - text));
+        if (!newline) break;
+        lines++;
+        at = newline + 1;
+    }
+
+    s7_pointer starts = s7_make_int_vector(sc, (s7_int)lines, 1, NULL);
+    s7_int *slots = s7_int_vector_elements(starts);
+    slots[0] = 0;
+    size_t index = 1;
+    for (const char *at = text; length > (size_t)(at - text);) {
+        const char *newline = memchr(at, '\n', length - (size_t)(at - text));
+        if (!newline) break;
+        slots[index++] = (s7_int)(newline + 1 - text);
+        at = newline + 1;
+    }
+    return starts;
+}
+
 static s7_pointer core_buffer_codepoints(s7_scheme *sc, s7_pointer args)
 {
     (void)args;
@@ -3567,6 +3603,8 @@ static void define_primitives(s7_scheme *sc)
                        "Return the text in a half-open byte range.");
     s7_define_function(sc, "core-buffer-codepoints", core_buffer_codepoints, 0, 0, false,
                        "Return decoded (codepoint start-byte end-byte) records.");
+    s7_define_function(sc, "core-line-starts", core_line_starts, 1, 0, false,
+                       "Return a vector of the byte offsets at which a string's lines begin.");
     s7_define_function(sc, "core-apply-transaction", core_apply_transaction, 3, 0, false,
                        "Atomically apply (start end text) edits at an exact base version.");
     s7_define_function(sc, "core-apply-changeset", core_apply_changeset, 2, 0, false,
