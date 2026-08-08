@@ -76,8 +76,17 @@
           (if (< (string-length record) 4)
               (loop (cdr records) acc)
               (let* ((code (substring record 0 2))
+                     ;; BOTH columns: X is the index status and Y the worktree
+                     ;; one, and git's table allows the rename or copy marker
+                     ;; in either -- "R " is renamed in the index, " R" and
+                     ;; "DR" are renamed in the work tree. Checking only X left
+                     ;; the old-path record unconsumed, so it was read as the
+                     ;; NEXT entry: status "ol", path ".txt", and a stage
+                     ;; action that ran `git add -- .txt`.
                      (renamed? (or (char=? (string-ref code 0) #\R)
-                                   (char=? (string-ref code 0) #\C)))
+                                   (char=? (string-ref code 0) #\C)
+                                   (char=? (string-ref code 1) #\R)
+                                   (char=? (string-ref code 1) #\C)))
                      (rest (if (and renamed? (pair? (cdr records)))
                                (cdr (cdr records))
                                (cdr records))))

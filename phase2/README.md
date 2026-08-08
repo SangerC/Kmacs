@@ -890,6 +890,53 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### The pass over the fixes
+
+A campaign that changes eight files leaves eight files nobody has QA'd. So the
+last pass targeted only what this one had touched, on the principle that a fix
+is the most recently written code in the repository and therefore the least
+examined.
+
+It found one defect, in a fix from the day before.
+
+**The git rename fix handled only half the renames.** Switching to
+`--porcelain -z` meant consuming a second record for a rename, and the parser
+checked the `R` in column zero. Git's table puts the rename marker in *either*
+column — `R ` is renamed in the index, ` R` and `DR` are renamed in the work
+tree — so for those the old-path record was never consumed and became the next
+entry:
+
+```
+ R new.txt\0old.txt\0   parsed as   (" R" "new.txt")  ("ol" ".txt")
+```
+
+A garbage row in the status view whose stage action ran `git add -- .txt`. A
+real repository will not produce ` R` on demand, which is why the test supplies
+the record stream directly rather than trying to coax git into it.
+
+Three more were latent rather than live, and worth closing anyway:
+
+- **The line-index cache had an invisible precondition.** Keying on object
+  identity silently adds "and do not mutate it", which no call site can see.
+  Nothing in the image mutates a string and `string-set!` is granted to no
+  profile, so it held — but the length is now stored beside the index, which
+  catches every mutation that inserts or deletes. An in-place overwrite of the
+  same length would still slip past, and nothing does that.
+- **A required parameter declared after an optional one** was accepted, then
+  meant something other than what it read as, surfacing as s7's own
+  `wrong-number-of-args` from inside the wrapper. Refused at load time now,
+  where it is written.
+- **`core-line-starts` had been compared against nine hand-picked shapes.** It
+  is a `memchr` loop over arbitrary bytes, so it is now fuzzed against the
+  Scheme scanner over 1,200 random byte strings full of NULs and high bytes,
+  under AddressSanitizer.
+
+One thing the pass confirmed rather than fixed, and it is a better result than
+the fix that produced it: **every int64 survives a JSON round trip exactly** —
+including 2^53+1, where a double has already lost — and everything beyond int64
+raises. s7 has no bignums, so refusing what cannot be represented is the only
+answer that is not silent corruption.
+
 ### What is checked, and how
 
 The subsections that follow are individual findings. This is the map, because

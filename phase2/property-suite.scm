@@ -573,6 +573,70 @@
     (check "a closed picker reports itself closed" (not (picker-open?))
            (picker-open?))))
 
+;; ========================================================= line starts ======
+;; `core-line-starts` is the one piece of this that moved into C, and it is a
+;; memchr loop over arbitrary BYTES -- a buffer is not required to be text, let
+;; alone UTF-8. The scheme scanner stays as the definition of the answer, so
+;; the property is that they agree on anything at all: NULs, high bytes,
+;; nothing but newlines, no newline, a newline at each end.
+(define (random-bytes n)
+  (let build ((k n) (out ""))
+    (if (= k 0) out
+        (build (- k 1)
+               (string-append
+                 out
+                 (string (integer->char
+                           (case (roll 6)
+                             ((0) 10)                 ; newline, made common
+                             ((1) 0)                  ; NUL
+                             ((2) (+ 128 (roll 128))) ; high byte
+                             (else (+ 32 (roll 95))))))))))) ; printable
+
+(do ((i 0 (+ i 1))) ((= i 1200))
+  (let ((text (random-bytes (roll 40))))
+    (when (pair? (vector->list (core-line-starts text)))
+      (did! "line starts were computed over random bytes"))
+    (check "the native and scheme line scanners agree on arbitrary bytes"
+           (equal? (core-line-starts text) (lsp--scan-lines-in-scheme text))
+           (list (string-length text)
+                 (core-line-starts text) (lsp--scan-lines-in-scheme text)))))
+
+;; ...and the shapes a random generator reaches only by luck
+(for-each
+  (lambda (text)
+    (check "the two line scanners agree on a degenerate shape"
+           (equal? (core-line-starts text) (lsp--scan-lines-in-scheme text))
+           (list text (core-line-starts text) (lsp--scan-lines-in-scheme text))))
+  (list "" "\n" "\n\n" "\n\n\n" "a" "a\n" "\na" "\na\n" "a\nb"
+        (string (integer->char 0)) (string (integer->char 0) #\newline)
+        (string #\newline (integer->char 0))
+        (make-string 5000 #\newline) (make-string 5000 #\x)
+        (string-append (make-string 3000 #\x) "\n" (make-string 3000 #\y))))
+
+;; The index is what every position conversion reads, so it must survive being
+;; asked about the same text repeatedly and about texts that displace it.
+(do ((i 0 (+ i 1))) ((= i 400))
+  (let* ((a (random-bytes (+ 1 (roll 30))))
+         (b (random-bytes (+ 1 (roll 30))))
+         (c (random-bytes (+ 1 (roll 30)))))
+    (check "a line index is stable across interleaved texts"
+           (and (equal? (core-line-starts a) (lsp--scan-lines-in-scheme a))
+                (equal? (core-line-starts b) (lsp--scan-lines-in-scheme b))
+                (equal? (core-line-starts a) (lsp--scan-lines-in-scheme a))
+                (equal? (core-line-starts c) (lsp--scan-lines-in-scheme c))
+                (equal? (core-line-starts b) (lsp--scan-lines-in-scheme b)))
+           (list a b c))
+    ;; and every conversion over them stays inside the text
+    (let ((limit (string-length a)))
+      (do ((o 0 (+ o 3))) ((> o (+ limit 2)))
+        (let ((position (lsp-position-of-byte a o "utf-8")))
+          (check "a position over arbitrary bytes is in range"
+                 (and (>= (car position) 0) (>= (cadr position) 0)
+                      (<= (lsp-byte-of-position a (car position) (cadr position)
+                                                "utf-8")
+                          limit))
+                 (list a o position)))))))
+
 ;; ============================================================ operators =====
 ;; The commands a user runs a hundred times an hour. Two shapes of property,
 ;; kept apart because conflating them is how a test ends up asserting

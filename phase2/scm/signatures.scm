@@ -30,6 +30,22 @@
           ((signature-optional? (car rest)) count)
           (else (loop (cdr rest) (+ count 1))))))
 
+;; Only TRAILING parameters may be optional, and a declaration that says
+;; otherwise means something other than what it reads as: `signature-required`
+;; stops at the first optional, so a required parameter after one is quietly
+;; treated as optional and omitting it surfaces as s7's own
+;; wrong-number-of-args from inside the wrapper. Refused where it is written
+;; instead, which is load time.
+(define (check-signature-parameters name parameters)
+  (let loop ((rest parameters) (seen-optional #f))
+    (unless (null? rest)
+      (let ((optional (signature-optional? (car rest))))
+        (when (and seen-optional (not optional))
+          (error 'signature-error
+                 (format #f "~A declares a required parameter after an optional one"
+                         name)))
+        (loop (cdr rest) (or seen-optional optional))))))
+
 (define (check-signature-arguments name parameters arguments)
   (let ((given (length arguments))
         (required (signature-required parameters))
@@ -59,6 +75,7 @@
          (entry (list documentation return-type tier-a-only parameters implementation authority)))
     (unless (procedure? implementation)
       (error 'signature-error (string-append canonical " is not callable")))
+    (check-signature-parameters canonical parameters)
     (set! *signatures* (put-entry canonical entry *signatures*))
     (let ((wrapper (lambda arguments
                      (check-signature-arguments canonical parameters arguments)

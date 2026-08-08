@@ -3385,6 +3385,30 @@ assert_eq "json refuses a number that overflows to infinity" 'json-parse' \
     "$(run x '(catch #t (lambda () (json-parse "1e400")) (lambda e (car e)))')"
 assert_eq "json still accepts one that underflows to zero" '0.0' \
     "$(run x '(json-parse "1e-400")')"
+# The surrogate range has three boundaries and all three matter: the last BMP
+# value before it, the first after it, and the two ends of a real pair.
+assert_eq "json accepts the values either side of the surrogate range" '(3 3 4 4)' \
+    "$(run x '(map (lambda (t) (string-length (json-parse t)))
+                   (list "\"\\ud7ff\"" "\"\\ue000\"" "\"\\ud800\\udc00\"" "\"\\udbff\\udfff\""))')"
+assert_eq "json refuses a high surrogate paired with a non-low one" '(json-parse json-parse)' \
+    "$(run x '(map (lambda (t) (catch #t (lambda () (json-parse t)) (lambda e (car e))))
+                   (list "\"\\ud800\\udbff\"" "\"\\ud800\\ue000\""))')"
+
+# Refusing an out-of-range number is not only about infinity. s7 has no
+# bignums, so a value past int64 can only be kept as an imprecise float --
+# which is the silent-corruption shape this whole surface keeps producing. The
+# property is that everything representable round-trips EXACTLY, including
+# 2^53+1 where a double would already have lost, and everything else raises.
+assert_eq "every int64 survives the round trip exactly, and nothing beyond it slips through" \
+    '("9007199254740991" "9007199254740993" "9223372036854775807" "-9223372036854775808" raised raised raised)' \
+    "$(run x '(map (lambda (n)
+                     (catch #t (lambda () (json-serialize (json-parse n)))
+                              (lambda e (quote raised))))
+                   (list "9007199254740991" "9007199254740993"
+                         "9223372036854775807" "-9223372036854775808"
+                         "9223372036854775808" "-9223372036854775809"
+                         "12345678901234567890"))')"
+
 assert_eq "json refuses to write numbers it has no syntax for" \
     '(json-serialize json-serialize json-serialize "1.5" "-42")' \
     "$(run x '(let ((tag (lambda (thunk) (catch #t thunk (lambda e (car e))))))
@@ -4215,6 +4239,30 @@ assert_eq "every parsed path is one git itself accepts" '""' \
                                                    (git--shell-quote (cadr entry)))))
                          (git-status-entries)))')"
 rm -rf "$paths_repo"
+
+# X is the index status and Y the worktree one, and git's table allows the
+# rename or copy marker in EITHER: "R " is renamed in the index, " R" and "DR"
+# are renamed in the work tree. Checking only X left the old-path record
+# unconsumed, so it was read as the next entry -- status "ol", path ".txt" --
+# and staging that ran `git add -- .txt`. A real repository will not produce
+# " R" on demand, so the record stream is supplied directly.
+assert_eq "a rename or copy is consumed from either status column" \
+    '((("R " "new.txt") (" M" "o.txt")) ((" R" "new.txt") (" M" "o.txt")) (("DR" "new.txt") (" M" "o.txt")) ((" C" "new.txt") (" M" "o.txt")) (("RM" "new.txt") (" M" "o.txt")) (("R " "new.txt")) ((" M" "a.txt") ("??" "b.txt")) ())' \
+    "$(run x '(let* ((nul (string (integer->char 0)))
+                     (records (lambda parts
+                                (apply string-append
+                                       (map (lambda (p) (string-append p nul)) parts))))
+                     (parse (lambda (text)
+                              (set! git-run (lambda (args) text))
+                              (git-status-entries))))
+                (list (parse (records "R  new.txt" "old.txt" " M o.txt"))
+                      (parse (records " R new.txt" "old.txt" " M o.txt"))
+                      (parse (records "DR new.txt" "old.txt" " M o.txt"))
+                      (parse (records " C new.txt" "old.txt" " M o.txt"))
+                      (parse (records "RM new.txt" "old.txt" " M o.txt"))
+                      (parse (records "R  new.txt"))
+                      (parse (records " M a.txt" "?? b.txt"))
+                      (parse "")))')"
 
 assert_eq "n and p walk hunk to hunk" '(4 10 #f 4)' \
     "$(magit_run '(begin

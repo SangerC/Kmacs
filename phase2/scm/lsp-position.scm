@@ -63,6 +63,16 @@
 ;; current one on every iteration -- a single entry would miss every time. The
 ;; cost is that two texts stay reachable until displaced, which is the same
 ;; order as the per-URI snapshot the sync path already retains.
+;;
+;; Keying on identity silently adds a precondition -- "and do not mutate it" --
+;; that is invisible at the call site. Nothing in the image mutates a string,
+;; and `string-set!` is granted to no capability profile, so it holds today;
+;; the LENGTH is stored beside the index anyway, because a precondition nobody
+;; can see is one a later change breaks without noticing. That catches every
+;; mutation that inserts or deletes, which is every one a text buffer makes.
+;; An in-place overwrite of the same length would still slip past, and no code
+;; here does that.
+;; entries are (text length . index)
 (define *lsp--line-cache* '())
 
 (define (lsp--scan-lines text)
@@ -85,17 +95,21 @@
             (else (loop (+ i 1) starts count))))))
 
 (define (lsp--line-index text)
-  (let ((hit (assq text *lsp--line-cache*)))
-    (if hit
+  (let* ((hit (assq text *lsp--line-cache*))
+         (fresh (and hit (= (cadr hit) (string-length text)))))
+    (if fresh
         (begin
           (unless (eq? hit (car *lsp--line-cache*))
             (set! *lsp--line-cache* (cons hit (list (car *lsp--line-cache*)))))
-          (cdr hit))
-        (let ((index (lsp--scan-lines text)))
+          (cddr hit))
+        (let ((index (lsp--scan-lines text))
+              (stale (and hit (car *lsp--line-cache*))))
           (set! *lsp--line-cache*
-                (if (pair? *lsp--line-cache*)
-                    (list (cons text index) (car *lsp--line-cache*))
-                    (list (cons text index))))
+                (cons (cons text (cons (string-length text) index))
+                      (if (and (pair? *lsp--line-cache*)
+                               (not (eq? (car *lsp--line-cache*) hit)))
+                          (list (car *lsp--line-cache*))
+                          '())))
           index))))
 
 ;; 0-based line containing `offset`, by binary search over the index
