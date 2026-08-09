@@ -25,6 +25,9 @@
 (define-option "compile-command" "make"
   (lambda (value) (string? value)))
 
+(define-option "test-command" "make test"
+  (lambda (value) (string? value)))
+
 (define-option "compile-error-limit" 500
   (lambda (value) (and (integer? value) (> value 0))))
 
@@ -34,6 +37,10 @@
 (define *compile-job* #f)
 (define *compile-last* #f)
 (define *compile-status* "unknown")
+(define *test-buffer* "*test*")
+(define *test-job* #f)
+(define *test-last* #f)
+(define *test-status* "unknown")
 
 (define (compile-owner) (or (core-current-client) "batch"))
 
@@ -43,12 +50,16 @@
 
 (define (compile-dashboard-status)
   (list (cons "buildStatus" *compile-status*)
-        (cons "testStatus" "unknown")
+        (cons "testStatus" *test-status*)
         (cons "attention"
-          (if (string=? *compile-status* "failed")
-              (vector (string-append "build failed · "
-                        (number->string (compile-error-count)) " locations"))
-              (vector)))))
+          (list->vector
+            (append
+              (if (string=? *compile-status* "failed")
+                  (list (string-append "build failed · "
+                          (number->string (compile-error-count)) " locations"))
+                  '())
+              (if (string=? *test-status* "failed")
+                  (list "tests failed") '()))))))
 
 (define (compile--publish-dashboard)
   (catch #t (lambda () (workspace-announce-current))
@@ -192,6 +203,16 @@
                          (option "compile-error-limit")))
       (set! *compile-errors* (append *compile-errors* (list parsed))))))
 
+(define (test--reset)
+  (if (member *test-buffer* (core-buffer-names))
+      (let ((previous (core-buffer-name)))
+        (core-buffer-switch *test-buffer*)
+        (unless (= 0 (core-buffer-length))
+          (set-selections (list (list 0 (core-buffer-length))))
+          (replace-selections "" "test"))
+        (core-buffer-switch previous))
+      (core-buffer-create *test-buffer* "")))
+
 (define (compile-run command)
   (when *compile-job* (catch #t (lambda () (core-job-kill *compile-job*))
                         (lambda failure #f)))
@@ -208,6 +229,20 @@
   (compile--publish-dashboard)
   *compile-job*)
 
+(define (test-run command)
+  (when *test-job* (catch #t (lambda () (core-job-kill *test-job*))
+                     (lambda failure #f)))
+  (test--reset)
+  (set! *test-status* "running")
+  (set! *test-last* command)
+  (append-job-buffer-line *test-buffer* (string-append "$ " command))
+  (set! *test-job*
+        (spawn-line-job command
+          (lambda (line) (append-job-buffer-line *test-buffer* line))))
+  (message (string-append "testing: " command))
+  (compile--publish-dashboard)
+  *test-job*)
+
 ;; The summary is the thing you look up for, so it arrives as a message rather
 ;; than as one more line in a buffer you may not be looking at.
 (add-hook "job-output"
@@ -219,7 +254,13 @@
       (notify-all-views)
       (message (string-append
                  (if (= status 0) "compile finished" "compile failed")
-                 ": " (number->string (compile-error-count)) " location(s)")))))
+                 ": " (number->string (compile-error-count)) " location(s)")))
+    (when (and done (equal? id *test-job*))
+      (set! *test-job* #f)
+      (set! *test-status* (if (= status 0) "passing" "failed"))
+      (compile--publish-dashboard)
+      (notify-all-views)
+      (message (if (= status 0) "tests passed" "tests failed")))))
 
 (define (compile-prompt)
   (open-prompt "compile" (lambda (command)
@@ -234,6 +275,22 @@
   (if (not *compile-job*)
       (begin (message "nothing is compiling") #f)
       (begin (core-job-kill *compile-job*) (message "compile stopped") #t)))
+
+(define (test-project)
+  (test-run (option "test-command")))
+
+(define (test-again)
+  (test-run (or *test-last* (option "test-command"))))
+
+(define (test-stop)
+  (if (not *test-job*)
+      (begin (message "no tests are running") #f)
+      (begin (core-job-kill *test-job*) (message "tests stopped") #t)))
+
+(define (test-show)
+  (if (member *test-buffer* (core-buffer-names))
+      (switch-buffer *test-buffer*)
+      (begin (message "no tests have run") #f)))
 
 ;; --- walking the errors -------------------------------------------------------------
 
@@ -340,6 +397,14 @@
   "Go to the previous compiler location.")
 (define-command "error-picker" (compile--leader compile-error-picker)
   "Choose a compiler location.")
+(define-command "test-project" (compile--leader test-project)
+  "Run the configured project test command.")
+(define-command "test-again" (compile--leader test-again)
+  "Run the last project test command again.")
+(define-command "test-stop" (compile--leader test-stop)
+  "Stop the running project tests.")
+(define-command "test-show" (compile--leader test-show)
+  "Show project test output.")
 
 (define-command "compile-leader-prefix" (lambda () (set-mode "compile-leader"))
   "Read a build command.")
@@ -356,6 +421,10 @@
 (map-key "compile-leader" "l" "error-picker")
 (map-key "compile-leader" "b" "compile-show")
 (map-key "compile-leader" "k" "compile-stop")
+(map-key "compile-leader" "t" "test-project")
+(map-key "compile-leader" "T" "test-again")
+(map-key "compile-leader" "v" "test-show")
+(map-key "compile-leader" "K" "test-stop")
 (map-key "compile-leader" "escape" "compile-leader-cancel")
 
 ;; a departed client's position in the error list is state nothing will close

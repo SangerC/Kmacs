@@ -202,6 +202,11 @@ echo "$test_tmp/src.c:2:6: error: something is wrong"
 echo "$test_tmp/src.c:4:1: warning: unused thing"
 exit 1
 BUILD
+cat > "$test_tmp/test.sh" <<TESTS
+echo "running focused tests"
+echo "one test failed"
+exit 1
+TESTS
 printf 'line one\nline two\nline three\nline four\n' > "$test_tmp/src.c"
 
 python3 - "$socket_path" "$test_tmp" <<'BUILDPY'
@@ -265,6 +270,26 @@ assert "$ sh" in output, output
 place = request(connection, "EVAL",
                 "(begin (compile-move 1) (list (core-buffer-path) (car (selection-ranges))))")[1]
 assert place == f'("{scratch}/src.c" (14 14))', place
+
+# tests have an independent job, output buffer, and dashboard lane
+request(connection, "EVAL", f'(test-run "sh {scratch}/test.sh")')
+for _ in range(300):
+    dashboard = request(
+        connection, "EVAL",
+        '(let ((status (workspace-dashboard-current-status))) '
+        '  (list (jget status "buildStatus") (jget status "testStatus") '
+        '        (vector->list (jget status "attention"))))',
+    )[1]
+    if dashboard == '("failed" "failed" ("build failed · 2 locations" "tests failed"))':
+        break
+    time.sleep(0.02)
+else:
+    raise SystemExit(f"FAIL: test status did not reach the dashboard: {dashboard}")
+
+test_output = request(connection, "EVAL",
+                      '(begin (switch-buffer "*test*") (core-buffer-text))')[1]
+assert "running focused tests" in test_output, test_output
+assert "one test failed" in test_output, test_output
 connection.close()
 BUILDPY
 
