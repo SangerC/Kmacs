@@ -5,6 +5,7 @@ set -eu
 export KMACS_INIT=""
 
 cd "$(dirname "$0")"
+phase2_dir=$(pwd)
 
 run() {
     initial=$1
@@ -922,8 +923,8 @@ printf 'y\n' > "$find_tmp/readme.md"
 assert_eq "fuzzy file finding narrows on a path abbreviation and opens it" \
     '("src/main.c" "x
 ")' \
-    "$(cd "$find_tmp" && bin=/home/user/Kmacs/phase2/bin/kmacs-core; \
-       "$bin" /home/user/Kmacs/phase2/kmacs.scm '' \
+    "$(cd "$find_tmp" && bin="$phase2_dir/bin/kmacs-core"; \
+       "$bin" "$phase2_dir/kmacs.scm" '' \
         '(begin (find-file) (handle-key "s") (handle-key "m") (handle-key "c")
                 (handle-key "\r") (list (core-buffer-name) (core-buffer-text)))')"
 rm -rf "$find_tmp"
@@ -1339,28 +1340,28 @@ printf 'int alpha;\nint beta;\n' > "$grep_tmp/src/a.c"
 printf 'no match here\nalpha again\n' > "$grep_tmp/src/b.c"
 assert_eq "searching the project reports path, line, column and text" \
     '(("src/a.c" 1 5 "int alpha;") ("src/b.c" 2 1 "alpha again"))' \
-    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
-        /home/user/Kmacs/phase2/kmacs.scm '' '(grep-project "alpha")')"
+    "$(cd "$grep_tmp" && "$phase2_dir/bin/kmacs-core" \
+        "$phase2_dir/kmacs.scm" '' '(grep-project "alpha")')"
 
 # choosing a result must land the cursor ON the match, not merely in the file
 assert_eq "choosing a result jumps to the matching text" '("src/a.c" "alpha")' \
-    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
-        /home/user/Kmacs/phase2/kmacs.scm '' \
+    "$(cd "$grep_tmp" && "$phase2_dir/bin/kmacs-core" \
+        "$phase2_dir/kmacs.scm" '' \
         '(begin (grep-picker "alpha") (handle-key "\r")
                 (let ((at (car (car (selection-ranges)))))
                   (list (core-buffer-name) (core-buffer-slice at (+ at 5)))))')"
 
 # results land in the ordinary picker, so they narrow fuzzily for free
 assert_eq "results are fuzzy-narrowable like any other picker" '("src/a.c:1  int alpha;")' \
-    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
-        /home/user/Kmacs/phase2/kmacs.scm '' \
+    "$(cd "$grep_tmp" && "$phase2_dir/bin/kmacs-core" \
+        "$phase2_dir/kmacs.scm" '' \
         '(begin (grep-picker "alpha") (handle-key "a") (handle-key "c") (picker-items))')"
 # the payoff: a long-distance jump is undoable. Recording happens when the
 # search is REQUESTED, so the departure point is the one the user was at.
 assert_eq "ctrl-o returns from a grep jump and ctrl-i goes back to it" \
     '(("src/a.c" 4) ("*scratch*" 6) ("src/a.c" 4))' \
-    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
-        /home/user/Kmacs/phase2/kmacs.scm 'start buffer' \
+    "$(cd "$grep_tmp" && "$phase2_dir/bin/kmacs-core" \
+        "$phase2_dir/kmacs.scm" 'start buffer' \
         '(begin (set-selections (list (list 6 6)))
                 (grep-picker "alpha") (handle-key "\r")
                 (let ((landed (list (core-buffer-name) (car (car (selections))))))
@@ -1374,8 +1375,8 @@ assert_eq "ctrl-o returns from a grep jump and ctrl-i goes back to it" \
 # pattern in this very file
 assert_eq "a pattern with no matches reports and opens nothing" \
     '(0 ("no matches: nothing-here-at-all"))' \
-    "$(cd "$grep_tmp" && /home/user/Kmacs/phase2/bin/kmacs-core \
-        /home/user/Kmacs/phase2/kmacs.scm '' \
+    "$(cd "$grep_tmp" && "$phase2_dir/bin/kmacs-core" \
+        "$phase2_dir/kmacs.scm" '' \
         '(list (grep-picker "nothing-here-at-all") (messages))')"
 rm -rf "$grep_tmp"
 
@@ -2720,6 +2721,47 @@ assert_eq "workspace picker previews agents and buffers and opens remote buffers
              (list (not (not (member "  -> bot · working · lib.c · 3 edits" labels)))
                    (not (not (member "  [buf] lib.c · modified · /repo/lib.c" labels)))
                    opened)))')"
+
+assert_eq "workspace advertisement publishes normalized dashboard status" \
+    '("failed" "passing" ("build needs attention"))' \
+    "$(run x \
+        '(begin
+           (set-workspace-dashboard-status-provider
+             (lambda () (list (cons "buildStatus" "failed")
+                              (cons "testStatus" "passing")
+                              (cons "attention" (list "build needs attention")))))
+           (let ((info (workspace-current-advertisement)))
+             (list (jget info "buildStatus") (jget info "testStatus")
+                   (vector->list (jget info "attention")))))')"
+
+assert_eq "workspace dashboard sorts attention first and activates through workspace policy" \
+    '(#t #t "hot.sock")' \
+    "$(run x \
+        '(begin
+           (define activated "")
+           (set-workspace-session-provider
+             (lambda ()
+               (list
+                 (list "quiet.sock"
+                   (list (cons "workspace" "quiet")
+                         (cons "buildStatus" "passing")
+                         (cons "testStatus" "passing")))
+                 (list "hot.sock"
+                   (list (cons "workspace" "hot")
+                         (cons "branch" "agent/fix")
+                         (cons "agents" (vector (list (cons "name" "worker"))))
+                         (cons "modifiedBuffers" 2)
+                         (cons "pendingProposals" 1)
+                         (cons "buildStatus" "failed")
+                         (cons "testStatus" "passing")
+                         (cons "attention" (vector "CI failed")))))))
+           (set-workspace-window-provider (lambda (session) (set! activated session)))
+           (workspace-dashboard)
+           (let ((labels (picker-items)))
+             (picker-choose)
+             (list (not (not (string-position "! hot · agent/fix" (car labels))))
+                   (not (not (member "    ! CI failed" labels)))
+                   activated)))')"
 
 # Agent roster (§4.1): presence is self-reported per identity and cleared on
 # demand; the phase-1 invariant preserved is that edit activity is never
@@ -4777,6 +4819,8 @@ assert_eq "a configured notifier wins, and a missing one is reported not raised"
         '(begin (set-option "notify-command" "my-notifier --urgent")
                 (let ((configured (notify-command)))
                   (set-option "notify-command" "")
+                  (set! *notify-candidates* (list "kmacs-missing-notifier"))
+                  (set! *notify-detected* (quote unknown))
                   (list configured (notify-command) (notify "nobody home"))))')"
 
 assert_eq "the agent hooks exist and are attached" '(#t #t #t)' \

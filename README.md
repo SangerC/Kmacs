@@ -332,6 +332,10 @@ the core continues to treat note buffers as ordinary flat buffers.
 Investigations can now be exported as versioned JSON or persisted in the same
 three scopes. Imports allocate fresh graph identities, remap typed relations,
 and relocate repository-relative source anchors into the current worktree.
+The workspace dashboard now combines agent activity, modifications, proposals,
+build/test state, and explicit attention messages from every advertisement,
+sorting actionable workspaces first while switching through the same
+context-preserving host policy.
 
 ## Layout
 

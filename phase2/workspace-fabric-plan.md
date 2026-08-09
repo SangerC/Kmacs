@@ -196,7 +196,10 @@ buffer → workspace → repository/worktree
    same repository identity and anchor model. Versioned JSON imports with fresh
    node IDs and remapped relations; source paths relocate beneath the current
    worktree while retaining selections and generic metadata.
-8. Add a cross-workspace dashboard for attention, proposals, builds and tests.
+8. **Implemented, first form.** Add a cross-workspace dashboard for attention,
+   proposals, builds and tests. Trusted local policy publishes normalized
+   status snapshots; the dashboard sorts actionable workspaces first and uses
+   the normal context-preserving activation path.
 
 The acceptance standard is deliberately experiential: moving among several
 agent-owned worktrees should be easier than changing projects in a traditional

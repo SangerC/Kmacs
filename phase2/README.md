@@ -157,6 +157,8 @@ relocatable bootstrap for modules in `scm/`:
 - `workspace-switcher.scm` composes injected session-discovery and host-window
   providers into workspace, agent, and advertised-buffer picker actions
   without teaching the editor about the host;
+- `workspace-dashboard.scm` projects advertised agents, modifications,
+  proposals, build/test state, and attention into an attention-first picker;
 - `tmux-workspace.scm` adapts those actions to stable tmux targets while
   delegating window creation and agent following to trusted host policy;
 - `completion.scm` owns per-identity completion menus: stable prefix/substring
@@ -3505,6 +3507,16 @@ Choosing a buffer captures local return context, resolves the requested name
 against fresh discovery data, and passes only the advertised path to a separate
 trusted activation provider. This preserves one-server ownership and prevents
 callers from using host policy with fabricated remote paths.
+
+The eighth fabric increment adds a cross-workspace attention dashboard without
+creating shared job or buffer state. A trusted local status provider contributes
+normalized build, test, and attention fields to the existing structured
+advertisement. `workspace-dashboard-summaries` joins those fields with agents,
+modified buffers, and proposals, ordering failed or explicitly actionable
+workspaces first. `workspace-dashboard` renders one activation row per
+workspace plus child rows for human-readable attention messages; every action
+uses the ordinary context-preserving `workspace-switch` path. Legacy and
+partial advertisements degrade to zero counts and `unknown` statuses.
 
 Tests inject deterministic providers to verify labels, picker-key selection,
 and malformed entries, then exercise the default provider in a live session.

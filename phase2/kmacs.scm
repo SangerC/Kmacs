@@ -45,6 +45,7 @@
 (kmacs-load "marks")
 (kmacs-load "investigation")
 (kmacs-load "ibuffer")
+(kmacs-load "workspace-dashboard")
 (kmacs-load "config")
 (kmacs-load "find-file")
 (kmacs-load "grep")

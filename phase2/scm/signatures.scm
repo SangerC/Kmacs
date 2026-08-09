@@ -546,6 +546,15 @@
   '(identity string "Identity to read; omit for the requesting one." optional))
 (define-signature "workspace-switcher"
   "Present discovered workspace sessions in the requesting client's picker." 'integer #f 'edit)
+(define-signature "set-workspace-dashboard-status-provider"
+  "Install trusted local build, test, and attention status policy." 'boolean #t 'trusted
+  '(procedure any "Zero-argument procedure returning dashboard status metadata."))
+(define-signature "workspace-dashboard-current-status"
+  "Return normalized local build, test, and attention status." 'object #f 'read)
+(define-signature "workspace-dashboard-summaries"
+  "Return attention-first summaries of discovered workspaces." 'list #f 'read)
+(define-signature "workspace-dashboard"
+  "Open the cross-workspace attention dashboard." 'integer #f 'edit)
 (define-signature "set-tmux-command-provider"
   "Install the trusted tmux command runner used by the workspace adapter." 'boolean #t 'trusted
   '(procedure any "Procedure accepting one shell command."))

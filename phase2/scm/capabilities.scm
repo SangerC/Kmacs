@@ -179,6 +179,7 @@
     shared-register-get
     workspace-id workspace-roots workspace-meta-get workspace-meta-keys root-of
     workspace-sessions workspace-current-advertisement workspace-context
+    workspace-dashboard-current-status workspace-dashboard-summaries
     announce-presence presence forget-presence roster announce-location
     picker-items picker-index picker-open?
     completion-items completion-index completion-open? completion-query
@@ -231,7 +232,8 @@
     workspace-id set-workspace-id workspace-roots add-workspace-root
     workspace-meta-set workspace-meta-get workspace-meta-keys root-of
     resolve-workspace register-workspace-provider workspace-sessions workspace-current-advertisement
-    workspace-switch workspace-follow workspace-switcher
+    workspace-switch workspace-follow workspace-switcher workspace-dashboard
+    workspace-dashboard-current-status workspace-dashboard-summaries
     announce-presence presence forget-presence roster announce-location steer-to
     open-picker picker-items picker-index picker-open?
     open-completion completion-items completion-index completion-open?
