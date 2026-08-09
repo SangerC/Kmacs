@@ -1317,6 +1317,22 @@ assert_eq "result lines parse from both searcher formats" \
 assert_eq "a colon inside a path does not break the split" '("od:d/x.c" 3 9 "hit")' \
     "$(run x '(grep--parse-line "od:d/x.c:3:9:hit")')"
 
+# `path:line:column:text` and `path:line:text` are indistinguishable when the
+# TEXT begins with digits and a colon: `grep` reporting `f.c:5:42: warning`
+# looks exactly like `rg` reporting a match at column 42, so guessing put the
+# cursor 41 columns along and cut "42: " off the front of the preview. The
+# searcher declares it now -- the loop always knew which tool it had run.
+assert_eq "a searcher declares whether its output carries a column" \
+    '(("f.c" 5 42 " warning") ("f.c" 5 1 "42: warning") ("f.c" 5 42 " warning"))' \
+    "$(run x '(list (grep--parse-line "f.c:5:42: warning" #t)
+                     (grep--parse-line "f.c:5:42: warning" #f)
+                     (grep--parse-line "f.c:5:42: warning" (quote guess)))')"
+assert_eq "the built-in searchers declare, and a registered one still guesses" \
+    '((#t #f) guess)' \
+    "$(run x '(list (map cdr *grep-command-templates*)
+                    (begin (register-grep-command "ack --nocolor --")
+                           (grep--columns (car *grep-command-templates*))))')"
+
 grep_tmp=$(mktemp -d)
 mkdir -p "$grep_tmp/src"
 printf 'int alpha;\nint beta;\n' > "$grep_tmp/src/a.c"
@@ -3343,6 +3359,36 @@ assert_eq "an investigation survives export and import intact" '(4 4 #t #t #t)' 
                  (equal? (field one "kind" "nodes") (field two "kind" "nodes"))
                  (equal? (field one "type" "relations")
                          (field two "type" "relations"))))))')"
+
+# A confined client can only PROPOSE, which is the design -- but "only propose"
+# should not mean "propose without end". A fork shares structure with its
+# source, so this is not a memory bound: two and a half thousand proposals over
+# a 121 KB buffer cost under a megabyte. What they cost is the USER, because
+# each one renders into their buffer every frame and stays until a person
+# answers it. Counted per client, so one agent cannot fill the table and deny
+# the user or another agent the ability to propose at all.
+assert_eq "a client has a bounded number of proposals waiting at once" \
+    '(64 too-many-proposals 200 65 0 "again")' \
+    "$(run x '(begin
+       (core-buffer-create "limited" "alpha beta gamma") (core-buffer-switch "limited")
+       (let ((stopped (catch #t
+                        (lambda ()
+                          (do ((i 0 (+ i 1))) ((= i 500))
+                            (propose-edits (string-append "p" (number->string i)) "a"
+                                           (list (list 0 5 "X"))))
+                          (quote never))
+                        (lambda e (car e)))))
+         (core-buffer-switch "limited")
+         (let ((reached (length (proposal-names))))
+           (set-option "proposal-limit" 200)
+           (propose-edits "extra" "a" (list (list 0 5 "X")))
+           (core-buffer-switch "limited")
+           (let ((raised (length (proposal-names))))
+             (reject-proposals)
+             (core-buffer-switch "limited")
+             (list reached stopped (option "proposal-limit") raised
+                   (length (proposal-names))
+                   (propose-edits "again" "a" (list (list 0 5 "X"))))))))')"
 
 # JSON reader/writer (scm/json.scm): object=alist, array=vector, null='null.
 # These name the awkward cases a real LSP byte stream hits.

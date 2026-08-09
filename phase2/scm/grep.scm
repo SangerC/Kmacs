@@ -9,24 +9,43 @@
 ;;; Searching runs through core-capture, which blocks the event loop, so the
 ;;; result count is capped rather than letting a broad pattern stall a session.
 
+;; Each entry is (prefix . columns) -- the shell-quoted pattern is appended to
+;; the prefix, and `columns` says whether that searcher's output carries a
+;; column field.
+;;
+;; It has to be declared rather than inferred. `path:line:column:text` and
+;; `path:line:text` are not distinguishable when the TEXT begins with digits
+;; and a colon: `grep` reporting `f.c:5:42: warning` looks exactly like `rg`
+;; reporting a match at column 42, so guessing put the cursor 41 columns along
+;; and cut "42: " off the front of the preview. The loop below already knows
+;; which searcher it ran; it just was not telling anyone.
+;;
+;; `guess` stays available for a searcher registered by someone else, and is
+;; what every such template got before -- but the built-ins are not guesses.
 (define *grep-command-templates*
-  ;; each is a prefix; the shell-quoted pattern is appended
-  (list "rg --vimgrep --no-heading --color never --"
-        "grep -rnI --"))
+  (list (cons "rg --vimgrep --no-heading --color never --" #t)
+        (cons "grep -rnI --" #f)))
 
 (define-option "grep-result-limit" 2000
   (lambda (value) (and (integer? value) (> value 0))))
 
-(define (register-grep-command template)
-  (set! *grep-command-templates* (cons template *grep-command-templates*))
-  template)
+(define (register-grep-command template . rest)
+  (let ((columns (if (null? rest) 'guess (car rest))))
+    (set! *grep-command-templates*
+          (cons (cons template columns) *grep-command-templates*))
+    template))
+
+;; a template may be a bare string, which means `guess`
+(define (grep--prefix entry) (if (pair? entry) (car entry) entry))
+(define (grep--columns entry) (if (pair? entry) (cdr entry) 'guess))
 
 ;; Both `rg --vimgrep` (path:line:column:text) and `grep -rn`
 ;; (path:line:text) are accepted. A path may itself contain a colon, so the
 ;; fields are taken from the LEFT and validated: the shape is decided by
 ;; whether the third field is numeric, not by counting separators.
-(define (grep--parse-line line)
-  (let ((limit (string-length line)))
+(define (grep--parse-line line . rest)
+  (let ((limit (string-length line))
+        (columns (if (null? rest) 'guess (car rest))))
     (define (colon-at from)
       (let loop ((at from))
         (cond ((>= at limit) #f)
@@ -42,7 +61,8 @@
                   (let ((line-number (string->number (substring line (+ first 1) second))))
                     (if (and line-number (> line-number 0))
                         (let* ((path (grep--strip-prefix (substring line 0 first)))
-                               (third (colon-at (+ second 1)))
+                               (third (and (not (eq? columns #f))
+                                           (colon-at (+ second 1))))
                                (column (and third
                                             (string->number
                                               (substring line (+ second 1) third)))))
@@ -75,10 +95,11 @@
   (let loop ((templates *grep-command-templates*))
     (if (null? templates)
         '()
-        (let* ((result (core-capture
+        (let* ((entry (car templates))
+               (result (core-capture
                          ;; the explicit "." makes the searcher walk the tree
                          ;; rather than depending on how it treats stdin
-                         (string-append (car templates) " "
+                         (string-append (grep--prefix entry) " "
                                         (fuzzy--shell-quote pattern) " .")))
                (status (car result)))
           (if (= status 127)
@@ -91,10 +112,11 @@
                       ;; varies between runs; order by path then line so the
                       ;; list reads like a file listing and is reproducible
                       (sort! (reverse out) grep--before?)
-                      (let ((entry (grep--parse-line (car lines))))
+                      (let ((parsed (grep--parse-line (car lines)
+                                                       (grep--columns entry))))
                         (parse (cdr lines)
-                               (if entry (+ count 1) count)
-                               (if entry (cons entry out) out)))))))))))
+                               (if parsed (+ count 1) count)
+                               (if parsed (cons parsed out) out)))))))))))
 
 (define (grep--before? a b)
   (cond ((string<? (car a) (car b)) #t)

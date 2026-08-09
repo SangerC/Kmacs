@@ -890,6 +890,85 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### A searcher that knows whether it reports columns
+
+`path:line:column:text` and `path:line:text` cannot be told apart when the text
+itself begins with digits and a colon. `grep` reporting
+
+```
+f.c:5:42: warning here
+```
+
+looks exactly like `rg` reporting a match at column 42, so the parser guessed
+wrong: it put the cursor 41 columns along and cut `42: ` off the front of the
+preview.
+
+The guess was never necessary. The loop that runs the searchers already knows
+which one it ran — it simply was not telling the parser. Each template now
+declares whether its output carries a column, the two built-ins declare it
+truthfully, and a searcher registered by someone else still guesses, which is
+what every template got before.
+
+### Only propose should not mean propose without end
+
+`readonly` grants `propose-edits`, which is the point of the profile. It also
+means a confined client can create a buffer — each proposal forks one — from a
+profile that is not granted `core-buffer-create`.
+
+Measured before deciding, because the obvious framing is the wrong one. A fork
+shares structure with its source, so **two and a half thousand proposals over a
+121 KB buffer cost 0.72 MiB**. This is not a memory exhaustion, and capping it
+as though it were would be a number picked to look prudent.
+
+What they actually cost is the user. A pending proposal renders into their
+buffer every frame and stays until a *person* answers it — 600 of them is 9 ms
+a frame, and creating 2,000 takes 659 ms because the registry insert is linear.
+Unlike a big string or an expensive regex, which a confined client can also ask
+for, the cost of a proposal is permanent and lands on someone else.
+
+So the bound is stated as what it is: a pending proposal is a claim on the
+user's attention, and one client may have 64 of them outstanding. It is an
+option rather than a constant, and it is counted **per client** — a global cap
+would let one agent fill the table and deny the user, or a second agent, the
+ability to propose at all, which is a worse hole than the one it closes.
+Answering a proposal returns the budget.
+
+### Keeping the harnesses
+
+The harnesses that found everything above now live in `phase2/qa/`, because the
+harness is worth more than the finding. A written test asserts an answer
+somebody already knew; a harness asks a question nobody had asked, and it can
+be re-asked with a new seed after every change.
+
+They are too slow for `make test` at volume — ninety seconds — so `make qa`
+runs them in full and `make test` runs two cases of each. That smoke pass is
+not a weaker test, it is a different one: **test code that is not run stops
+working.** One of these had already rotted between sessions — the view model
+gained a field, the harness kept building the old shape, and it crashed on
+import the next time anyone reached for it. Two cases of everything on every
+`make test` turns that into a build failure the day it happens.
+
+Packaging them properly turned up three things worth fixing:
+
+- They located the editor by absolute path, which is fine in a scratchpad and
+  wrong in a repository. Anchored to the harness's own location instead.
+- `differential_paint` read its frames from a **recorded dump**, which is the
+  same rot in slower motion: a dump goes stale the moment the view model
+  changes, and a stale dump is a test that quietly stops covering what it
+  names. It captures its frames from the editor under test now.
+- `fuzz_parsers` spawned an editor per case — sixty-two seconds, which is the
+  difference between a harness that runs on every change and one that runs when
+  somebody remembers. Batched into one process per parser: **2.4 seconds for
+  the same 1,950 parses.** Batching costs the ability to say which case failed,
+  so a failing batch is re-run one case at a time; the slow path is only ever
+  paid on the way to a real finding, and it still names the input.
+
+And one thing worth fixing that the packaging exposed by accident. Breaking a
+parser to check the re-run path broke the *image load* instead, so every probe
+was skipped and the sweep reported success **on zero parses**. That is the
+"passes by doing nothing" failure again, wearing a different hat — it now
+treats nothing-checked as a failure.
+
 ### The pass over the fixes
 
 A campaign that changes eight files leaves eight files nobody has QA'd. So the

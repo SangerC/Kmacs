@@ -21,6 +21,29 @@
 (define (proposal-creator state)
   (if (> (length state) 4) (list-ref state 4) ""))
 
+;; How many proposals one client may have waiting at once.
+;;
+;; Not a memory bound -- a fork shares structure with its source, so two and a
+;; half thousand of them over a 121 KB buffer cost less than a megabyte. The
+;; reason to bound it is that a pending proposal is a claim on the USER'S
+;; attention: it renders into their buffer every frame and stays until a person
+;; answers it. A confined client can only propose, which is the design, but
+;; "only propose" should not mean "propose without end" -- unanswered, they
+;; slow every frame and bury whatever the user was actually being asked.
+;;
+;; Counted PER CLIENT rather than globally, because a global cap would let one
+;; agent fill the table and deny the user, or another agent, the ability to
+;; propose at all -- a worse hole than the one it closes.
+(define-option "proposal-limit" 64
+  (lambda (value) (and (integer? value) (> value 0))))
+
+(define (proposal-count-for client)
+  (let loop ((rest *proposals*) (count 0))
+    (cond ((null? rest) count)
+          ((string=? (proposal-creator (cdr (car rest))) client)
+           (loop (cdr rest) (+ count 1)))
+          (else (loop (cdr rest) count)))))
+
 (define (proposal--may-reject? state)
   (or (string=? (or (core-current-client) "") (proposal-creator state))
       (capability-grants? (core-current-profile) 'accept-proposal)))
@@ -137,6 +160,10 @@
         (filetype (buffer-filetype))
         (validated (validate-proposal-edits edits)))
     (when (proposal key) (error 'proposal-exists "proposal name already exists"))
+    (let ((client (or (core-current-client) "")))
+      (when (>= (proposal-count-for client) (option "proposal-limit"))
+        (error 'too-many-proposals
+               "this client already has the maximum pending proposals")))
     (save-selection-context)
     (core-buffer-fork key)
     (unless (string=? filetype "") (set-buffer-filetype filetype))

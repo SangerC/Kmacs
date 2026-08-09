@@ -47,8 +47,12 @@ test: $(BIN)
 	./tmux-test.sh
 	./property-test.sh
 	./surface-test.sh
+	./qa/run.sh smoke
+
+qa: $(BIN)
+	./qa/run.sh full
 
 clean:
 	rm -rf bin
 
-.PHONY: all test clean
+.PHONY: all test qa clean
