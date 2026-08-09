@@ -890,6 +890,56 @@ core-line-starts         2.6 ms      2.6 ms
 
 Flat in file size, which is the property that actually matters.
 
+### Thirty-two procedures nobody could press a key to reach
+
+The LSP migration is described above as complete, and it was: transport,
+framing, positions, lifecycle, incremental sync, diagnostics, navigation,
+hover, rename, code actions, formatting, completion, symbols. Thirty-two
+signed procedures, a 28-step plan, its own test suite.
+
+**Zero commands. Zero key bindings. Nothing that started a server.**
+
+Every one of them was reachable by an agent through `invoke-tool`, or by a
+human typing an eval expression. That is the whole gap between a finished
+subsystem and a feature, and it is invisible to a test suite: every test called
+the procedures directly, so all of them passed.
+
+`config/plugins/65-lsp.scm` closes it — a server registry per filetype,
+autostart on open, eleven commands, and a leader on `space L`. Writing it
+turned up four defects that only exist at the seam:
+
+**Three were mine, and testing found each one.** The first draft called ten
+procedures with no arguments when every one of them takes a filetype — so the
+thunk is handed the resolved filetype now, rather than each command
+re-deriving it. It invented a `space` leader when the real one is a literal
+`" "` bound to `extension-leader`, and used `l`, which is `downcase`. And it
+forgot `add-hint-mode`, so the new leader opened onto a blank which-key bar —
+the one thing that makes a leader discoverable, missing from the leader whose
+entire purpose was discoverability.
+
+**One was in `lsp.scm`, and it made the feature unusable on the machine most
+people have.** `lsp-ready?` asked whether *every* instance for a filetype was
+ready. That reads as the stricter, safer answer and is neither — a request
+routes to one instance through `lsp-id-of`, so the others are not a
+precondition for anything. What it actually did: a server that fails to spawn,
+the ordinary case where it is not installed, leaves an entry that is never
+ready, and from then on every healthy instance for that filetype is reported
+not-ready and every request refused. Installing the server did not help.
+Neither did restarting the server, because `lsp-stop` asked a dead job to shut
+down, and the raise escaped before the line that forgets it. Only restarting
+the editor helped. Both fixed; `space L !` recovers now, which the test proves
+by taking that exact path.
+
+**And one was about when, not whether.** The handshake completes on the event
+loop, well after the file is open, so there is no moment during `open-file`
+when the document can be announced to the server. Doing it from the initialize
+callback does not work either — that runs with no current client, so "the
+current buffer" means nothing there. The announce hangs off `request-complete`
+instead, which runs after every client request in that client's own context:
+the first keystroke after a server comes up announces the buffer. Diagnostics
+appear from ordinary editing rather than only after you make an LSP request,
+which is the difference between the feature working and appearing not to.
+
 ### A searcher that knows whether it reports columns
 
 `path:line:column:text` and `path:line:text` cannot be told apart when the text

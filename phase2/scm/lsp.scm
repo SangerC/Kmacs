@@ -238,24 +238,43 @@
         (lsp-put! id "ready" #t)))
     id))
 
+;; Whether the instance that would SERVE a request is ready -- not whether
+;; every instance is.
+;;
+;; This asked for all of them, which reads as the stricter and safer answer and
+;; is neither: a request routes to one instance through `lsp-id-of`, so the
+;; other instances' readiness is not a precondition for anything. What it
+;; actually did was let one dead instance poison a filetype permanently. A
+;; server that fails to spawn -- the ordinary case on a machine where it is not
+;; installed -- leaves an entry that is never ready, so every later instance
+;; for that filetype, however healthy, was reported as not ready and every
+;; request refused. Installing the server and restarting did not help; only
+;; restarting the editor did.
 (define (lsp-ready? ft)
-  (let ((ids (lsp-ids-of ft)))
-    (and (pair? ids)
-         (let loop ((rest ids))
-           (or (null? rest)
-               (and (lsp-get (car rest) "ready") (loop (cdr rest))))))))
+  (let ((id (lsp-id-of ft)))
+    (and id (lsp-get id "ready") #t)))
 
 (define (lsp-encoding ft)
   (let ((id (lsp-id-of ft))) (and id (lsp-get id "encoding"))))
 
+;; Shutting down is a courtesy to a server that is listening, and must not be a
+;; precondition for forgetting one that is not. Asking a dead job to shut down
+;; raises, and the raise used to escape before the mapping was cleared -- so
+;; the instance that could not be stopped was also the one that could never be
+;; removed, and `lsp-restart` could not restart anything.
 (define (lsp-stop ft)
   (let ((ids (lsp-ids-of ft)))
     (and (pair? ids)
          (begin
            (for-each
              (lambda (id)
-               (lsp-request id "shutdown" 'null
-                 (lambda (result) (lsp-notify id "exit" 'null) (job-kill id))))
+               (catch #t
+                 (lambda ()
+                   (lsp-request id "shutdown" 'null
+                     (lambda (result) (lsp-notify id "exit" 'null) (job-kill id))))
+                 (lambda failure
+                   ;; already gone: make sure the job is too, and carry on
+                   (catch #t (lambda () (job-kill id)) (lambda ignored #f)))))
              ids)
            (set! *lsp-by-ft* (remove-key ft *lsp-by-ft*))
            #t))))

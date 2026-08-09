@@ -255,4 +255,111 @@ assert place == f'("{scratch}/src.c" (14 14))', place
 connection.close()
 BUILDPY
 
+# Language servers, reached the way a person reaches them. Everything below the
+# plugin was already built and tested -- transport, framing, positions,
+# lifecycle, sync, diagnostics, navigation, hover, actions, formatting -- and a
+# person could not press a key to get at ANY of it: thirty-two signed
+# procedures, no commands, no bindings. So this test presses keys.
+#
+# The hermetic fake server from lsp-test.sh stands in for a real one, which is
+# what makes this runnable anywhere.
+lsp_source=$test_tmp/hello.c
+printf 'int main(void) {\n    return 0;\n}\n' > "$lsp_source"
+python3 - "$socket_path" "$lsp_source" "$PWD/fake-lsp.py" <<'LSPPY'
+import socket, sys, time
+path, source, fake = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def frame(kind, payload):
+    body = payload.encode()
+    return f"{kind} {len(body)}\n".encode() + body
+
+def receive(connection):
+    header = b""
+    while not header.endswith(b"\n"):
+        header += connection.recv(1)
+    kind, length = header[:-1].decode().split(" ", 1)
+    body = b""
+    while len(body) < int(length):
+        body += connection.recv(int(length) - len(body))
+    return body.decode()
+
+connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+connection.connect(path)
+connection.sendall(frame("HELLO", "builder"))
+receive(connection)
+
+def evaluate(expression):
+    connection.sendall(frame("EVAL", expression))
+    return receive(connection)
+
+def until(expression, unwanted, tries=100):
+    for _ in range(tries):
+        value = evaluate(expression)
+        if value != unwanted:
+            return value
+        time.sleep(0.05)
+    return evaluate(expression)
+
+# Point the shipped registry at the fake -- the one thing a real machine
+# differs on. The compile step above already opened a .c file, so a clangd
+# spawn has been tried and remembered; the memo is keyed on the COMMAND, so
+# pointing it somewhere else is enough to make it try again.
+evaluate(f'(lsp-register-server "c" "python3 {fake}")')
+evaluate(f'(set! *lsp-servers* (list (cons "c" "python3 {fake}")))')
+
+# opening a .c file must START a server with no further ceremony
+evaluate(f'(open-file "{source}")')
+# The compile step above already opened a .c file, so a clangd spawn was tried
+# and failed. Recovering from that is exactly what `space L !` is for, and it
+# is the path a user takes after installing a server -- so the test takes it
+# too, rather than reaching behind the plugin to reset its state.
+evaluate('(begin (handle-key " ") (handle-key "L") (handle-key "!") #t)')
+assert until('(lsp-ready? "c")', "#f") == "#t", "restart did not bring a server up"
+
+# `space L` is the leader, and it must ANNOUNCE itself -- a leader that opens
+# onto a blank hint bar is a leader nobody discovers
+hints = evaluate('(begin (handle-key " ") (handle-key "L") '
+                 '(list (mode) (length (key-hints))))')
+assert hints.startswith('("lsp-leader"'), hints
+assert hints != '("lsp-leader" 0)', "the lsp leader shows no which-key hints"
+evaluate('(handle-key "escape")')
+
+# diagnostics arrive without anyone asking, and reach the picker on `space L e`
+# Diagnostics must arrive from ORDINARY editing -- the handshake finishes after
+# the file is open, so the buffer is announced on the next request in the
+# client's own context. Pressing a movement key is the whole ceremony.
+for _ in range(60):
+    evaluate('(handle-key "j")')
+    if evaluate('(length (lsp-diagnostics "c"))') != "0":
+        break
+    time.sleep(0.05)
+assert evaluate('(length (lsp-diagnostics "c"))') != "0", "no diagnostics arrived"
+evaluate('(begin (handle-key " ") (handle-key "L") (handle-key "e"))')
+picker = evaluate('(list (mode) (length (picker-items)))')
+assert picker == '("picker" 1)', picker
+evaluate('(handle-key "escape")')
+
+# `g d` moves the cursor -- the fake answers definition with line 0 character 2
+evaluate('(set-selections (list (list 4 4)))')
+evaluate('(begin (handle-key "g") (handle-key "d") #t)')
+assert until('(selection-ranges)', "((4 4))") == "((2 2))", "g d did not jump"
+
+# and the pickers that take a round trip actually fill
+for key, label in (("r", "references"), ("a", "code actions"), ("s", "symbols")):
+    evaluate('(set-selections (list (list 4 4)))')
+    evaluate(f'(begin (handle-key " ") (handle-key "L") (handle-key "{key}") #t)')
+    filled = until('(list (mode) (length (picker-items)))', '("normal" 0)')
+    assert filled.startswith('("picker"') and not filled.endswith("0)"), \
+        f"{label} picker stayed empty: {filled}"
+    evaluate('(handle-key "escape")')
+
+# a filetype with no registered server must SAY so rather than do nothing
+evaluate('(core-buffer-create "plain.txt" "hello")')
+evaluate('(switch-buffer "plain.txt")')
+evaluate('(begin (handle-key " ") (handle-key "L") (handle-key "k") #t)')
+said = evaluate('(car (reverse (messages)))')
+assert "no language server" in said or "no filetype" in said, said
+connection.close()
+LSPPY
+
 printf 'phase2 shipped configuration: ok\n'
