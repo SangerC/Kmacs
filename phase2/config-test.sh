@@ -243,6 +243,19 @@ for _ in range(300):
 else:
     raise SystemExit("FAIL: the build's errors were not collected")
 
+for _ in range(300):
+    dashboard = request(
+        connection, "EVAL",
+        '(let ((status (workspace-dashboard-current-status))) '
+        '  (list (jget status "buildStatus") '
+        '        (vector->list (jget status "attention"))))',
+    )[1]
+    if dashboard == '("failed" ("build failed · 2 locations"))':
+        break
+    time.sleep(0.02)
+else:
+    raise SystemExit(f"FAIL: build status did not reach the dashboard: {dashboard}")
+
 output = request(connection, "EVAL",
                  '(begin (switch-buffer "*compile*") (core-buffer-text))')[1]
 assert "cc -c src.c" in output, output

@@ -336,6 +336,9 @@ The workspace dashboard now combines agent activity, modifications, proposals,
 build/test state, and explicit attention messages from every advertisement,
 sorting actionable workspaces first while switching through the same
 context-preserving host policy.
+The shipped compile workflow feeds live running/passing/failed state and build
+failure attention into that dashboard, refreshing its workspace advertisement
+when a build starts and finishes.
 
 ## Layout
 

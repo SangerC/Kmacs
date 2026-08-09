@@ -33,12 +33,28 @@
 (define *compile-index* '())            ; client -> position in the list
 (define *compile-job* #f)
 (define *compile-last* #f)
+(define *compile-status* "unknown")
 
 (define (compile-owner) (or (core-current-client) "batch"))
 
 (define (compile-errors) *compile-errors*)
 
 (define (compile-error-count) (length *compile-errors*))
+
+(define (compile-dashboard-status)
+  (list (cons "buildStatus" *compile-status*)
+        (cons "testStatus" "unknown")
+        (cons "attention"
+          (if (string=? *compile-status* "failed")
+              (vector (string-append "build failed · "
+                        (number->string (compile-error-count)) " locations"))
+              (vector)))))
+
+(define (compile--publish-dashboard)
+  (catch #t (lambda () (workspace-announce-current))
+    (lambda ignored #f)))
+
+(set-workspace-dashboard-status-provider compile-dashboard-status)
 
 ;; --- parsing --------------------------------------------------------------------
 
@@ -180,6 +196,7 @@
   (when *compile-job* (catch #t (lambda () (core-job-kill *compile-job*))
                         (lambda failure #f)))
   (compile--reset)
+  (set! *compile-status* "running")
   (set! *compile-last* command)
   (append-job-buffer-line *compile-buffer* (string-append "$ " command))
   (set! *compile-job*
@@ -188,6 +205,7 @@
             (append-job-buffer-line *compile-buffer* line)
             (compile--record line))))
   (message (string-append "compiling: " command))
+  (compile--publish-dashboard)
   *compile-job*)
 
 ;; The summary is the thing you look up for, so it arrives as a message rather
@@ -196,6 +214,8 @@
   (lambda (id chunk done status)
     (when (and done (equal? id *compile-job*))
       (set! *compile-job* #f)
+      (set! *compile-status* (if (= status 0) "passing" "failed"))
+      (compile--publish-dashboard)
       (notify-all-views)
       (message (string-append
                  (if (= status 0) "compile finished" "compile failed")

@@ -3517,6 +3517,11 @@ workspaces first. `workspace-dashboard` renders one activation row per
 workspace plus child rows for human-readable attention messages; every action
 uses the ordinary context-preserving `workspace-switch` path. Legacy and
 partial advertisements degrade to zero counts and `unknown` statuses.
+The shipped compile plugin installs the first concrete status provider: builds
+publish `running`, `passing`, or `failed`, attach a failure summary with the
+parsed location count, and refresh the workspace advertisement at start and
+completion. Test status remains `unknown` until a test runner supplies policy;
+the dashboard module itself stays independent of `make` or any other command.
 
 Tests inject deterministic providers to verify labels, picker-key selection,
 and malformed entries, then exercise the default provider in a live session.
